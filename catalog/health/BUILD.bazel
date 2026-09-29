@@ -9,6 +9,7 @@ exports_files(
 go_library(
     name = "health",
     srcs = [
+        "accumulator.go",
         "action.go",
         "check.go",
         "classification.go",
