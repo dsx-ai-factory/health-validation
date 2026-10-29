@@ -383,18 +383,20 @@ func TestExperimentalOffAgreesWithTheCatalog(t *testing.T) {
 }
 
 // collect cannot save DCGM health for replay, so those checks must not pick a
-// category: the PCIe one would have no adapter and fail the whole collection.
+// category.
 func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 	for _, tc := range []struct {
 		cfg         *Config
 		name        string
 		wantErr     string
 		wantSkipped []string
+		wantPCIe    bool
 	}{
 		{
 			name:        "enabled alone",
 			cfg:         &Config{Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pci_replay_rate"}}},
 			wantSkipped: []string{"dcgm_health_pci_replay_rate"},
+			wantPCIe:    true,
 		},
 		{
 			name: "enabled beside other checks",
@@ -415,8 +417,9 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 			wantErr: "experimental checks not enabled",
 		},
 		{
-			name: "left off",
-			cfg:  &Config{},
+			name:     "left off",
+			cfg:      &Config{},
+			wantPCIe: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -437,8 +440,8 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 			if !slices.Equal(skipped, tc.wantSkipped) {
 				t.Errorf("skipped = %v, want %v", skipped, tc.wantSkipped)
 			}
-			if wanted[health.PCIe] {
-				t.Errorf("wanted = %v, want no PCIe", wanted)
+			if wanted[health.PCIe] != tc.wantPCIe {
+				t.Errorf("wanted = %v, want PCIe = %v", wanted, tc.wantPCIe)
 			}
 		})
 	}

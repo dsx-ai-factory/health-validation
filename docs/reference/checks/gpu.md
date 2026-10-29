@@ -32,7 +32,7 @@ Reports DCGM error code DCGM_FR_CLOCKS_EVENT_POWER (12) from the Power health sy
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Power system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: clocks event thermal
 
@@ -62,7 +62,7 @@ Reports DCGM error code DCGM_FR_CLOCKS_EVENT_THERMAL (10) from the Thermal healt
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: corrupt inforom
 
@@ -89,7 +89,7 @@ Reports DCGM error code DCGM_FR_CORRUPT_INFOROM (9) from the InfoROM health syst
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the InfoROM is corrupt (DCGM_FR_CORRUPT_INFOROM (9)). $\{dcgm_inforom_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: dbe pending page retirements
 
@@ -116,7 +116,7 @@ Reports DCGM error code DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83) from the Memor
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: page retirements are pending after a double-bit error (DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: gpu recovery drain p2p
 
@@ -143,7 +143,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver hea
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests that peer-to-peer traffic be drained (DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `stop_p2p_traffic` → `reset_gpu` → `service_required`
+**Recommended action:** operational state `drain`; remediation `stop_p2p_traffic` → `reset_gpu` → `service_required`
 
 ## DCGM Health: gpu recovery drain reset
 
@@ -170,7 +170,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver h
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a drain and reset (DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
 
 ## DCGM Health: gpu recovery imex domain
 
@@ -197,7 +197,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver h
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests IMEX domain recovery (DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: gpu recovery reboot
 
@@ -224,7 +224,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a reboot (DCGM_FR_GPU_RECOVERY_REBOOT (126)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `restart_os` → `service_required`
 
 ## DCGM Health: gpu recovery reset
 
@@ -251,7 +251,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a GPU reset (DCGM_FR_GPU_RECOVERY_RESET (125)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
 
 ## DCGM Health: pending page retirements
 
@@ -278,7 +278,7 @@ Reports DCGM error code DCGM_FR_PENDING_PAGE_RETIREMENTS (6) from the Memory hea
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: page retirements are pending (DCGM_FR_PENDING_PAGE_RETIREMENTS (6)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: pending row remap
 
@@ -305,7 +305,7 @@ Reports DCGM error code DCGM_FR_PENDING_ROW_REMAP (85) from the Memory health sy
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: a row remap is pending (DCGM_FR_PENDING_ROW_REMAP (85)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: power unreadable
 
@@ -335,7 +335,7 @@ Reports DCGM error code DCGM_FR_POWER_UNREADABLE (11) from the Power health syst
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Power system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: retired pages dbe limit
 
@@ -362,7 +362,7 @@ Reports DCGM error code DCGM_FR_RETIRED_PAGES_DBE_LIMIT (8) from the Memory heal
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the total of pages retired for uncorrectable errors is unacceptable (DCGM_FR_RETIRED_PAGES_DBE_LIMIT (8)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: retired pages limit
 
@@ -389,7 +389,7 @@ Reports DCGM error code DCGM_FR_RETIRED_PAGES_LIMIT (7) from the Memory health s
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the total of retired pages is unacceptable (DCGM_FR_RETIRED_PAGES_LIMIT (7)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: row remap failure
 
@@ -416,7 +416,7 @@ Reports DCGM error code DCGM_FR_ROW_REMAP_FAILURE (80) from the Memory health sy
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: row remapping failed (DCGM_FR_ROW_REMAP_FAILURE (80)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: sram threshold
 
@@ -443,7 +443,7 @@ Reports DCGM error code DCGM_FR_SRAM_THRESHOLD (118) from the Memory health syst
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the SRAM error count exceeds the threshold (DCGM_FR_SRAM_THRESHOLD (118)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: temp violation
 
@@ -473,7 +473,7 @@ Reports DCGM error code DCGM_FR_TEMP_VIOLATION (42) from the Thermal health syst
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: thermal violations
 
@@ -503,7 +503,7 @@ Reports DCGM error code DCGM_FR_THERMAL_VIOLATIONS (40) from the Thermal health 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: uncorrectable row remap
 
@@ -530,7 +530,7 @@ Reports DCGM error code DCGM_FR_UNCORRECTABLE_ROW_REMAP (84) from the Memory hea
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an uncorrectable row was remapped (DCGM_FR_UNCORRECTABLE_ROW_REMAP (84)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: uncorrectable row remap limit
 
@@ -557,7 +557,7 @@ Reports DCGM error code DCGM_FR_UNCORRECTABLE_ROW_REMAP_LIMIT (132) from the Mem
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: uncorrectable row remaps exceed the limit (DCGM_FR_UNCORRECTABLE_ROW_REMAP_LIMIT (132)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: gpu code not described by the catalog
 
@@ -608,7 +608,7 @@ Reports DCGM error code DCGM_FR_VOLATILE_DBE_DETECTED (4) from the Memory health
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an uncorrectable volatile double-bit error was detected (DCGM_FR_VOLATILE_DBE_DETECTED (4)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: volatile sbe detected
 
@@ -635,7 +635,7 @@ Reports DCGM error code DCGM_FR_VOLATILE_SBE_DETECTED (5) from the Memory health
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the volatile single-bit error rate is unacceptable (DCGM_FR_VOLATILE_SBE_DETECTED (5)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## GPU Average Power Draw
 
@@ -668,7 +668,7 @@ Verifies each GPU's one-second average power draw is within the expected range.
 - **CRITICAL** when `average_power_draw_w > max_power_w`
   - Message: GPU $\{gpu_id\}: average power draw $\{average_power_draw_w\} W is above maximum $\{max_power_w\} W.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## GPU Compute Apps
 
@@ -692,7 +692,7 @@ Fails when any compute process still holds a GPU.
 - **CRITICAL** when `compute_process_count > 0`
   - Message: GPU $\{gpu_id\}: $\{compute_process_count\} compute process(es) still holding the GPU: $\{compute_process_cmdlines\}
 
-**Recommended action:** operational state `drain`, then `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `restart_os` → `service_required`
 
 ## GPU Performance State
 
@@ -723,7 +723,7 @@ Verifies each GPU is operating within the accepted performance state range.
 - **CRITICAL** when `gpu_pstate != max_performance_pstate && !(gpu_pstate >= max_performance_pstate && gpu_pstate <= min_performance_pstate)`
   - Message: GPU $\{gpu_id\}: performance state P$\{gpu_pstate\}, expected P$\{max_performance_pstate\} to P$\{min_performance_pstate\}.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## GPU Power Limit
 
@@ -755,7 +755,7 @@ Verifies each GPU's current and enforced power limits.
 - **CRITICAL** when `enforced_power_limit_w != expected_power_limit_w`
   - Message: GPU $\{gpu_id\}: enforced power limit $\{enforced_power_limit_w\} W, expected $\{expected_power_limit_w\} W.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## GPU Sensor Throttle
 
@@ -783,5 +783,5 @@ Monitors GPU hardware throttling via NVML clocks-event-reasons. Active hardware 
 - **CRITICAL** when `hw_slowdown == true`
   - Message: GPU $\{gpu_id\}: hardware slowdown is active. GPU is being clamped by hardware protection logic.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 

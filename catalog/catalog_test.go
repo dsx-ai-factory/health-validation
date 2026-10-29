@@ -138,6 +138,7 @@ func TestCatalog_B300Coverage(t *testing.T) {
 		"nvlink_capabilities",
 		"nvlink_p2p",
 		"rdma_linkflap_fatal",
+		"rdma_topo",
 	}
 	// The DCGM health checks that apply to B300 are the node-scoped ones: its
 	// NVLink domain is not shared, so the shared-fabric variants stay off.
