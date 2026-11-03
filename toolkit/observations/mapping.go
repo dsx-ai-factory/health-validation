@@ -69,6 +69,7 @@ var mappings = []mapping{
 	{signal: cpusignals.OnlineCount, measurement: cpu.CPUMeasurement{}, catalog: []string{cpu.SignalOnlineCPUCount}, unit: "1"},
 	{signal: cpusignals.NUMANodeOnlineCount, measurement: cpu.CPUMeasurement{}, catalog: []string{cpu.SignalNUMANodeCount}, unit: "1"},
 	{signal: gpuinventory.GPUCount, measurement: node.NodeMeasurement{}, catalog: []string{node.SignalGPUCount}, unit: "1"},
+	{signal: gpuinventory.DriverVersionSignal, measurement: node.NodeMeasurement{}, catalog: []string{node.SignalDriverVersion}},
 	{signal: pcisignals.MaxLinkWidth, unsupportedIsNeutral: true, measurement: pcie.LinkMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkWidth}, derived: []string{pcie.SignalPCIeMaxLinkWidthSupported}, unit: "1"},
 	{signal: pcisignals.MaxLinkGeneration, unsupportedIsNeutral: true, measurement: pcie.LinkMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkGeneration}, derived: []string{pcie.SignalPCIeMaxLinkGenerationSupported}, unit: "1"},
 	// An average only on some architectures (instantaneous on GA100 and
