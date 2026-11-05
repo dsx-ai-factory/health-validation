@@ -11,7 +11,13 @@ var _ health.DerivedSignaler = XidMeasurement{}
 // computed from Events rather than collected, so any sensor that yields
 // Xid events gets them interpreted the same way instead of each
 // reimplementing the NVIDIA-specific parts.
-func (m XidMeasurement) DerivedSignals(health.Host) map[string]any {
+func (m XidMeasurement) DerivedSignals(host health.Host) map[string]any {
+	resolutions := nvlink5ResolutionCounts(m.Events, m.EntityID(), host.DriverVersion)
+	if resolutions == nil {
+		// Empty rather than nil, so the signal reads {} in a verdict's
+		// observed values like the other two instead of null.
+		resolutions = make(map[string]int64)
+	}
 	groups, links := m.nvlinkErrorCounts()
 	return map[string]any{
 		SignalSubXidCodeCounts:            subXidCodeCounts(m.Events),
@@ -21,5 +27,6 @@ func (m XidMeasurement) DerivedSignals(health.Host) map[string]any {
 		SignalHopperNVLinkErrorCounts:     groups,
 		SignalHopperNVLinkECCCounts:       links["ecc"],
 		SignalHopperNVLinkRecurringCounts: links["recurring"],
+		SignalNVLink5ResolutionCounts:     resolutions,
 	}
 }
