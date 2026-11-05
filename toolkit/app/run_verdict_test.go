@@ -90,14 +90,14 @@ func fixtureCases() []fixtureCase {
 			{check: "gpu_xid_149_4", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 		}},
 		{name: "Xid 145 nonfatal", node: xid(xid145Line), exit: exitOK, want: []fixtureResult{
-			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
+			{check: "gpu_xid_145", severity: health.Info, action: health.NoAction, entities: []string{"0000:5f:00"}},
 		}},
 		{name: "Xid 149 fatal with unknown pid", node: xid("NVRM: Xid (PCI:0018:01:00): 149, pid='<unknown>', name=<unknown>, NETIR_LINK_EVT Fatal XC0 i0 Link 08 (0x004505c6 0x00000000)"), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_xid_149", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 			{check: "gpu_xid_149_4", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 		}},
 		{name: "Xid 145 nonfatal with unknown pid", node: xid("NVRM: Xid (PCI:0000:5f:00): 145, pid='<unknown>', name=<unknown>, RLW_REMAP Nonfatal XC0 i0 Link 02"), exit: exitOK, want: []fixtureResult{
-			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
+			{check: "gpu_xid_145", severity: health.Info, action: health.NoAction, entities: []string{"0000:5f:00"}},
 		}},
 		{name: "Xid 154", node: xid(xid154Line), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_xid_154", severity: health.Critical, action: resetGPU, entities: []string{"0000:01:00"}},
