@@ -372,7 +372,7 @@ func TestBuildCatalogAppliesConfigOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cat, _, err := buildCatalog(mustLoadConfig(t, path), nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(mustLoadConfig(t, path), nil, "GB200", health.OperatorInfra)
 	if err != nil {
 		t.Fatalf("buildCatalog: %v", err)
 	}
@@ -538,7 +538,7 @@ func TestBuildCatalogResolvesTimeout(t *testing.T) {
 	if err := os.WriteFile(path, []byte("collection_timeout_seconds: 45\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, timeout, err := buildCatalog(mustLoadConfig(t, path), nil, "", health.DriverVersion{}, health.OperatorInfra)
+	_, timeout, err := buildCatalog(mustLoadConfig(t, path), nil, "", health.OperatorInfra)
 	if err != nil {
 		t.Fatalf("buildCatalog: %v", err)
 	}
@@ -546,7 +546,7 @@ func TestBuildCatalogResolvesTimeout(t *testing.T) {
 		t.Errorf("timeout = %v, want 45s", timeout)
 	}
 
-	_, timeout, err = buildCatalog(nil, nil, "", health.DriverVersion{}, health.OperatorInfra)
+	_, timeout, err = buildCatalog(nil, nil, "", health.OperatorInfra)
 	if err != nil {
 		t.Fatalf("buildCatalog: %v", err)
 	}

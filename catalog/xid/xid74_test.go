@@ -138,7 +138,7 @@ func TestXid74_UnknownOrEmptyStatus(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := xid74Measurement(xid74Event("0000:01:00", 0, tt.registers))
-			counts := m.DerivedSignals(health.Host{})[xid.SignalHopperNVLinkErrorCounts].(map[string]int64)
+			counts := refined(t, m).HopperNVLinkErrorCounts
 			for _, other := range []string{"unknown_or_empty_status", "unexpected_in_production"} {
 				want := int64(0)
 				if other == tt.key {
@@ -416,7 +416,7 @@ func TestXid74_MultipleLinksInOneMessage(t *testing.T) {
 	if v.Severity != health.Critical || !strings.Contains(messages(v), "fabric error") {
 		t.Errorf("verdict = %+v, want the second link's fabric reset", v)
 	}
-	counts := xid.XidMeasurement{Events: []xid.XidEvent{{XidCode: 74, Message: message}}}.DerivedSignals(health.Host{})[xid.SignalHopperNVLinkErrorCounts].(map[string]int64)
+	counts := refined(t, xid.XidMeasurement{Events: []xid.XidEvent{{XidCode: 74, Message: message}}}).HopperNVLinkErrorCounts
 	if counts["total"] != 1 || counts["ignored"] != 1 || counts["fabric_reset"] != 1 {
 		t.Errorf("counts = %v, want one event with both links decoded", counts)
 	}

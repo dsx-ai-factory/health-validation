@@ -176,7 +176,7 @@ func TestBuildCatalogExperimentalChecks(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cat, _, err := buildCatalog(tc.cfg, []health.CheckDefinition{experimentalCustomCheck()}, "GB200", health.DriverVersion{}, health.TenantGuest)
+			cat, _, err := buildCatalog(tc.cfg, []health.CheckDefinition{experimentalCustomCheck()}, "GB200", health.TenantGuest)
 			if !tc.wantBuildOK {
 				if err == nil {
 					t.Fatal("buildCatalog accepted the config, want an error")
@@ -214,7 +214,7 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 		{name: "enabled for all", cfg: selectsOnlyPort(ExperimentalConfig{Enabled: true})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cat, _, err := buildCatalog(tc.cfg, nil, "", health.DriverVersion{}, health.TenantGuest)
+			cat, _, err := buildCatalog(tc.cfg, nil, "", health.TenantGuest)
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
@@ -238,7 +238,7 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 	// With nothing selected explicitly, every check that will run decides the
 	// categories, and the experimental one alone is not enough to add its own.
 	cfg := &Config{}
-	cat, _, err := buildCatalog(cfg, nil, "", health.DriverVersion{}, health.TenantGuest)
+	cat, _, err := buildCatalog(cfg, nil, "", health.TenantGuest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestExperimentalOffAgreesWithTheCatalog(t *testing.T) {
 		"all and one": {Experimental: ExperimentalConfig{Enabled: true, Checks: []string{portCheck}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cat, _, err := buildCatalog(cfg, []health.CheckDefinition{experimentalCustomCheck()}, "GB200", health.DriverVersion{}, health.TenantGuest)
+			cat, _, err := buildCatalog(cfg, []health.CheckDefinition{experimentalCustomCheck()}, "GB200", health.TenantGuest)
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
@@ -420,7 +420,7 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cat, _, err := buildCatalog(tc.cfg, nil, "", health.DriverVersion{}, health.TenantGuest)
+			cat, _, err := buildCatalog(tc.cfg, nil, "", health.TenantGuest)
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}

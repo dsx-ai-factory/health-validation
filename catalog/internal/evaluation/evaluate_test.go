@@ -53,7 +53,7 @@ func TestEvaluateRejectsUndeclaredCELInput(t *testing.T) {
 				m.AddError(errors.New("pstate unavailable"), gpu.SignalGPUPstate)
 			}
 			t.Run("single", func(t *testing.T) {
-				v, err := engine.EvaluateCheck(cd, m, health.Host{}, p)
+				v, err := engine.EvaluateCheck(cd, m, p)
 				wantUndeclared(t, err)
 				if !reflect.DeepEqual(v, health.CheckVerdict{}) {
 					t.Errorf("verdict = %+v, want an empty verdict", v)
@@ -61,7 +61,7 @@ func TestEvaluateRejectsUndeclaredCELInput(t *testing.T) {
 			})
 			t.Run("batch", func(t *testing.T) {
 				checks := map[string]*health.CheckDefinition{cd.ID: cd}
-				results, err := engine.EvaluateBatch(checks, []health.Measurement{m}, health.Host{}, func(string) Params { return p })
+				results, err := engine.EvaluateBatch(checks, []health.Measurement{m}, func(string) Params { return p })
 				wantUndeclared(t, err)
 				if results != nil {
 					t.Errorf("results = %+v, want none", results)
@@ -87,7 +87,7 @@ func TestEvaluateUsesDeclaredInputsForRulesAndMessages(t *testing.T) {
 	}
 	m := gpu.GPUMeasurement{GPUID: "GPU-0", GPUPstate: 8, PowerLimitW: 300, ComputeProcessCount: 2}
 	p := Params{Architecture: "GB200", Overrides: map[string]any{"expected_pstate": int64(5)}}
-	v, err := NewEvaluationEngine().EvaluateCheck(cd, m, health.Host{}, p)
+	v, err := NewEvaluationEngine().EvaluateCheck(cd, m, p)
 	if err != nil {
 		t.Fatalf("EvaluateCheck: %v", err)
 	}
