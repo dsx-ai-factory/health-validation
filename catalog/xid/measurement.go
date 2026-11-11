@@ -175,6 +175,8 @@ type XidMeasurement struct {
 	HopperNVLinkErrorCounts     map[string]int64 `json:"hopper_nvlink_error_counts,omitempty"`
 	HopperNVLinkECCCounts       map[int64]int64  `json:"hopper_nvlink_ecc_counts,omitempty"`
 	HopperNVLinkRecurringCounts map[int64]int64  `json:"hopper_nvlink_recurring_counts,omitempty"`
+	// coverage is set by the [Accumulator] that refined the measurement.
+	coverage coverage
 	// GPUID is the GPU's UUID as NVML reports it, empty when the PCI
 	// address did not resolve to one.
 	GPUID string `json:"gpu_id"`
