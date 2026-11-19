@@ -406,6 +406,15 @@ Changes to behavior and APIs outside the
   gains a `maturity_level` attribute. It does not separate default-off checks
   from operator-disabled ones: both record `skip_reason=CHECK_DISABLED`, and
   only `skip_detail` in the JSON verdict names the cause. ([#323](https://github.com/dsx-ai-factory/health-validation/pull/323))
+- `gpu_xid_74` reports Xid 74 (NVLink error). On H100 and H200 it decodes the
+  NVLink error registers in the driver message. Error bits are CRITICAL and
+  recommend a GPU reset or node reboot, then service; the fabric-reset bit
+  recommends a node reboot, then service. Secondary and signal-integrity bits
+  are CRITICAL only when no other documented error bit is set, and INFO
+  otherwise. Bits that need action only when they recur are WARNING with
+  `monitor`. Ignorable and corrected-ECC bits are INFO. Undecodable or
+  undocumented register dumps are WARNING with `monitor`. On A100 every Xid 74
+  is CRITICAL with `GenericDrain`; Blackwell skips the check.
 - `app.GPUAdapter` builds one measurement of your own type per GPU from
   collect signals, for checks added with `WithChecks`, leaving the built-in GPU
   domain in place. `docs/extending.md` describes the wiring.
