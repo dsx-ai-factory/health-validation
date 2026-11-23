@@ -135,6 +135,7 @@ var measurementTypes = []health.Measurement{
 	xid.XidMeasurement{},
 	infiniband.LinkFlapMeasurement{},
 	infiniband.PortMeasurement{},
+	infiniband.FabricMeasurement{},
 }
 
 // identity is how a measurement type names the entity it describes: the

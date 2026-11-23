@@ -92,6 +92,7 @@ func TestFromMeasurementsExportsEveryField(t *testing.T) {
 		xid.XidMeasurement{},
 		infiniband.LinkFlapMeasurement{},
 		infiniband.PortMeasurement{Device: "mlx5_0", Port: 1},
+		infiniband.FabricMeasurement{},
 	} {
 		t.Run(fmt.Sprintf("%T", m), func(t *testing.T) {
 			var want []string

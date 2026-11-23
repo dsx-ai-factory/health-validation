@@ -9,6 +9,7 @@ import (
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
+	"github.com/dsx-ai-factory/health-validation/collect/observation"
 )
 
 // linkFlapSinceUnknown labels a link-flap failure whose window is unknown,
@@ -17,13 +18,30 @@ const linkFlapSinceUnknown = "boot"
 
 // InfiniBand is the category's one built-in adapter. It builds the stock
 // CLI's link-flap measurement and the port measurements from the collect
-// sysfs port sensor.
-func InfiniBand() *domainAdapter {
+// sysfs port sensor, and from those plus each device's identity the node's
+// fabric measurement, whose per-GPU average divides by gpuCount (nil fails
+// that average alone).
+func InfiniBand(gpuCount GPUCounter) *infiniBandAdapter {
 	a := newDomainAdapter(health.InfiniBand, erroredInfiniBand)
+	for signal, fields := range fabricFeeds {
+		a.feeds[signal] = append(a.feeds[signal], fields...)
+	}
 	a.complete = func(measurements []health.Measurement) []health.Measurement {
 		return completePorts(completeLinkFlap(measurements))
 	}
-	return a
+	return &infiniBandAdapter{domainAdapter: a, gpuCount: gpuCount}
+}
+
+type infiniBandAdapter struct {
+	*domainAdapter
+	gpuCount GPUCounter
+}
+
+// Build adds the fabric measurement, which the converter cannot build: it
+// joins every port with its device's identity, which no port field carries.
+func (a *infiniBandAdapter) Build(obs []*observation.Observation) []health.Measurement {
+	measurements := a.domainAdapter.Build(obs)
+	return append(measurements, buildFabric(measurements, obs, a.gpuCount))
 }
 
 // erroredInfiniBand fails every measurement type of the category, so a
@@ -32,6 +50,7 @@ func InfiniBand() *domainAdapter {
 func erroredInfiniBand(err error) []health.Measurement {
 	return append([]health.Measurement{
 		infiniband.ErroredLinkFlap(linkFlapSinceUnknown, err, infiniband.MeasurementSignals()...),
+		infiniband.ErroredFabric(err),
 	}, erroredPorts(err)...)
 }
 

@@ -153,6 +153,17 @@ func roundTripFixture() []health.Measurement {
 	slowPort := infiniband.PortMeasurement{Device: "mlx5_1", Port: 2, State: "ACTIVE", PhysicalState: "LinkUp", LinkLayer: "Ethernet"}
 	slowPort.AddError(errors.New("rate: permission denied"), infiniband.SignalIBRateGbps)
 
+	fabric := infiniband.FabricMeasurement{
+		Ports: []string{"mlx5_0/1", "mlx5_1/2"}, ActivePorts: []string{"mlx5_0/1"}, DownPorts: []string{"mlx5_1/2"},
+		LinkLayers:     []string{"Ethernet", "InfiniBand"},
+		PortLinkLayers: map[string]string{"mlx5_0/1": "InfiniBand", "mlx5_1/2": "Ethernet"},
+		PortStates:     map[string]string{"mlx5_0/1": "ACTIVE", "mlx5_1/2": "DOWN"}, PortPhysicalStates: map[string]string{"mlx5_0/1": "LinkUp", "mlx5_1/2": "Disabled"},
+		PortBoardIDs:    map[string]string{"mlx5_0/1": "MT_0000000838", "mlx5_1/2": "MT_0000000838"},
+		ExcludedDevices: map[string]string{"mlx5_2": "OEM-branded board (PSID DEL0000000042)"},
+		ActiveGbps:      400, ActiveGbpsPerGPU: 100, GPUCount: 4,
+	}
+	fabric.AddError(errors.New("mlx5_1/2: rate: permission denied"), infiniband.SignalFabricPortRatesGbps)
+
 	return []health.Measurement{
 		gpu.GPUMeasurement{
 			GPUID: "GPU-0", AveragePowerDrawW: 412.5, PowerLimitW: 700, EnforcedPowerLimitW: 700,
@@ -184,6 +195,7 @@ func roundTripFixture() []health.Measurement {
 		slowPort,
 		infiniband.ErroredPort("mlx5_2", 0, errors.New("ports: permission denied"), infiniband.SignalIBState, infiniband.SignalIBPhysicalState, infiniband.SignalIBRateGbps, infiniband.SignalIBLinkLayer),
 		infiniband.ErroredPort("", 0, errors.New("sysfs unreadable"), infiniband.PortMeasurementSignals...),
+		fabric,
 	}
 }
 

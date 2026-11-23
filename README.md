@@ -232,6 +232,9 @@ The catalog includes these check families:
 | `gpu_pcie_max_link` | pcie | Whether each GPU's maximum PCIe width matches exactly and its maximum generation meets the minimum | `expected_pcie_max_link_width`, `expected_pcie_max_link_generation` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
 | `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `ib_fabric_link_layer` | infiniband | Whether every east/west compute-fabric port reports the same link layer (WARNING, monitor). Experimental: off unless enabled | None |
+| `ib_fabric_ports` | infiniband | Whether every east/west compute-fabric port, identified by board ID and hca_type, is ACTIVE with its link up, and at least one exists. Experimental: off unless enabled | `excluded_ports` |
+| `ib_fabric_bandwidth_per_gpu` | infiniband | Active east/west bandwidth averaged over the node's GPUs against an optional floor. Experimental: off unless enabled | `min_fabric_gbps_per_gpu` |
 | `dcgm_health_<code>` | gpu, nvlink, pcie | One check per DCGM error code (`DCGM_FR_*`) its passive-health watch raises, such as `dcgm_health_row_remap_failure`, plus `dcgm_health_unknown_<category>` for codes the catalog does not list (WARNING for WARN, CRITICAL for FAIL; every result names the GPU by UUID and PCI address). Experimental: off unless enabled | None |
 | `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |

@@ -323,7 +323,9 @@ func TestExperimentalCheckOffReadsNothing(t *testing.T) {
 		{name: "default", wantReads: 0},
 		{name: "enabled by ID", config: "experimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
 		{name: "enabled for all", config: "experimental:\n  enabled: true\n", wantReads: 1},
-		{name: "enabled but disabled", config: "disabled_checks:\n  - " + portCheck + "\nexperimental:\n  enabled: true\n", wantReads: 0},
+		// Every sysfs-fed InfiniBand check is disabled, or the fabric checks
+		// would read the ports the disabled port check does not.
+		{name: "enabled but disabled", config: "disabled_checks:\n  - " + portCheck + "\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\nexperimental:\n  enabled: true\n", wantReads: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
