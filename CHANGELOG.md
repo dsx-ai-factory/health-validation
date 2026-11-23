@@ -51,7 +51,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   UNKNOWN rather than counting as zero. The three checks are experimental, so
   they run only where the config enables them. The stock CLI then requests
   `infiniband.board_id` and `infiniband.hca_type` from the sysfs source when a
-  fabric check will run.
+  fabric check will run. The checks declare B200, B300, GB200, GB300, and VR,
+  the platforms whose reference architectures the classification assumes.
+  ([#403](https://github.com/dsx-ai-factory/health-validation/pull/403))
 
 ## [v0.4.0] - 2026-11-25
 

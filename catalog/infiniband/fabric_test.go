@@ -59,7 +59,7 @@ func TestFabricDefinitions(t *testing.T) {
 		if !slices.Contains(fabricChecks, def.ID) || def.Category != health.InfiniBand {
 			t.Errorf("%s: unexpected identity (category %v)", def.ID, def.Category)
 		}
-		if got, want := def.Architectures, []string{"GB200", "GB300"}; !slices.Equal(got, want) {
+		if got, want := def.Architectures, []string{"B200", "B300", "GB200", "GB300", "VR"}; !slices.Equal(got, want) {
 			t.Errorf("%s: Architectures = %v, want %v", def.ID, got, want)
 		}
 		for _, signal := range def.RequiredSignals {

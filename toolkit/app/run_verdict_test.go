@@ -134,9 +134,10 @@ var (
 	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"0000:01:00"}}
 )
 
-// experimentalOffByDefault is the skip a GB200 or GB300 fixture reports
-// without a config that enables the experimental InfiniBand checks. Other
-// architectures report the architecture skip instead.
+// experimentalOffByDefault is the skip an experimental InfiniBand check
+// reports on a fixture whose architecture it declares, without a config that
+// enables it: the port check on GB200 and GB300, the fabric checks on every
+// fixture architecture but H100. Elsewhere it is the architecture skip.
 var experimentalOffByDefault = map[string]health.SkipReason{
 	"ib_port_state":               health.CheckDisabled,
 	"ib_fabric_link_layer":        health.CheckDisabled,
@@ -179,8 +180,11 @@ func TestRunFixtureVerdicts(t *testing.T) {
 				}
 			}
 			wantSkips := map[string]health.SkipReason{}
-			if strings.Contains(tc.node.model, "NVIDIA GB") {
-				wantSkips = maps.Clone(experimentalOffByDefault)
+			for id, reason := range experimentalOffByDefault {
+				if strings.Contains(tc.node.model, "H100") || (id == "ib_port_state" && !strings.Contains(tc.node.model, "NVIDIA GB")) {
+					continue
+				}
+				wantSkips[id] = reason
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {
