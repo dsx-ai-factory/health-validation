@@ -11,7 +11,7 @@ import (
 
 // fabricArchitectures are the platforms whose compute fabric is built from
 // NVIDIA-branded ConnectX boards, which [ClassifyDevice] assumes.
-var fabricArchitectures = []string{"GB200", "GB300"}
+var fabricArchitectures = []string{"B200", "B300", "GB200", "GB300", "VR"}
 
 // fabricAction is the remediation for a compute-fabric port fault. A GPU
 // reset cannot bring a NIC port up, so the generic sequence's first step is
