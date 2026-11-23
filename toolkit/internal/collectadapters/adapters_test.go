@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	cpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/cpu"
 	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
+	ibsignals "github.com/dsx-ai-factory/health-validation/collect/signals/infiniband"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
 	"github.com/dsx-ai-factory/health-validation/toolkit/observations"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -343,10 +344,12 @@ func TestCPUAdapterMergesSources(t *testing.T) {
 
 func TestAdapterRequestsMatchConverterMappings(t *testing.T) {
 	var got []string
-	for _, adapter := range []*domainAdapter{GPU(), NVLink(), CPU(), Node(), XID(nil).domainAdapter, InfiniBand()} {
+	for _, adapter := range []*domainAdapter{GPU(), NVLink(), CPU(), Node(), XID(nil).domainAdapter, InfiniBand(nil).domainAdapter} {
 		got = slices.AppendSeq(got, maps.Keys(adapter.Signals()))
 	}
-	want := observations.MappedSignals()
+	// The InfiniBand adapter also reads each device's identity for the
+	// fabric measurement it builds itself, outside the converter.
+	want := append(observations.MappedSignals(), ibsignals.BoardID.ID(), ibsignals.HCAType.ID())
 	slices.Sort(got)
 	slices.Sort(want)
 	if !reflect.DeepEqual(got, want) {

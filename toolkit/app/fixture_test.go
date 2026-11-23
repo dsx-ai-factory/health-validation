@@ -114,10 +114,12 @@ type healthyIBSensor struct{}
 
 func (healthyIBSensor) ID() string { return "test.infiniband" }
 
-// Signals are the port signals the InfiniBand adapter maps.
+// Signals are the port signals the InfiniBand adapter maps, plus the device
+// identity the fabric measurement classifies by.
 func (healthyIBSensor) Signals() collect.Signals {
 	mapped := observations.MappedSignalsFor(health.InfiniBand)
-	return slices.DeleteFunc(ibsignals.PortSignals(), func(s collect.Signal) bool { return !slices.Contains(mapped, s.ID()) })
+	ports := slices.DeleteFunc(ibsignals.PortSignals(), func(s collect.Signal) bool { return !slices.Contains(mapped, s.ID()) })
+	return append(ports, ibsignals.BoardID, ibsignals.HCAType)
 }
 
 func (s healthyIBSensor) Measure(_ context.Context, opts ...collect.OpOption) (*observation.ObservationBatch, error) {
@@ -131,7 +133,10 @@ func (s healthyIBSensor) Measure(_ context.Context, opts ...collect.OpOption) (*
 		ibsignals.PhysicalStateName.ID(): {Kind: &observation.Value_StringValue{StringValue: "LinkUp"}},
 		ibsignals.RateGbps.ID():          {Kind: &observation.Value_DoubleValue{DoubleValue: 400}},
 		ibsignals.LinkLayer.ID():         {Kind: &observation.Value_StringValue{StringValue: "InfiniBand"}},
+		ibsignals.BoardID.ID():           {Kind: &observation.Value_StringValue{StringValue: "MT_0000000838"}},
+		ibsignals.HCAType.ID():           {Kind: &observation.Value_StringValue{StringValue: "MT4129"}},
 	}
+	deviceSignals := ibsignals.DeviceSignals()
 	batch := &observation.ObservationBatch{CollectionId: op.Cycle().CollectionID()}
 	now := timestamppb.New(op.Cycle().StartedAt())
 	for _, signal := range selected {
@@ -139,11 +144,15 @@ func (s healthyIBSensor) Measure(_ context.Context, opts ...collect.OpOption) (*
 		if !ok {
 			continue
 		}
+		target := observation.InfiniBandPortTarget("mlx5_0", 1)
+		if slices.Contains(deviceSignals, signal) {
+			target = observation.InfiniBandDeviceTarget("mlx5_0")
+		}
 		batch.Observations = append(batch.Observations, &observation.Observation{
 			SignalId:   signal.ID(),
 			Unit:       signal.Unit(),
 			Source:     s.ID(),
-			Target:     observation.InfiniBandPortTarget("mlx5_0", 1),
+			Target:     target,
 			ObservedAt: now,
 			Outcome:    &observation.Observation_Value{Value: value},
 		})

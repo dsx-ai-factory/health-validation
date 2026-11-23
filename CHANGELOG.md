@@ -32,6 +32,26 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `collect` exit `2` before collecting check signals, and makes `serve` exit
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+- `ib_fabric_ports`, `ib_fabric_link_layer`, and `ib_fabric_bandwidth_per_gpu`
+  evaluate the new `infiniband.FabricMeasurement`, one per node, which the
+  InfiniBand collect adapter builds from the port measurements plus each
+  device's `board_id` and `hca_type`. East/west compute-fabric ports are
+  identified from device identity alone (`infiniband.ClassifyDevice`: an
+  NVIDIA-branded ConnectX board by PSID prefix `MT_` or `NVD`, excluding
+  BlueField DPUs and SR-IOV virtual functions by `hca_type`), so an
+  OEM-branded north/south NIC's unused port fails nothing without
+  configuration, and a down rail is found even though it is down. The port
+  check fails CRITICAL per down east/west port, naming it and the active
+  bandwidth left, or when no east/west port exists (`excluded_ports` names a
+  rail deliberately down on every node); the link-layer check warns when the
+  set mixes InfiniBand and Ethernet; the per-GPU check compares the active
+  bandwidth averaged over the node's GPUs against `min_fabric_gbps_per_gpu`,
+  off by default. A port whose state or rate could not be read, a device whose
+  identity could not, or an east/west device with no port observed reports
+  UNKNOWN rather than counting as zero. The three checks are experimental, so
+  they run only where the config enables them. The stock CLI then requests
+  `infiniband.board_id` and `infiniband.hca_type` from the sysfs source when a
+  fabric check will run.
 
 ## [v0.4.0] - 2026-11-25
 

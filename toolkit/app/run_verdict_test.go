@@ -135,9 +135,14 @@ var (
 )
 
 // experimentalOffByDefault is the skip a GB200 or GB300 fixture reports
-// without a config that enables the experimental port check. Other
+// without a config that enables the experimental InfiniBand checks. Other
 // architectures report the architecture skip instead.
-var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
+var experimentalOffByDefault = map[string]health.SkipReason{
+	"ib_port_state":               health.CheckDisabled,
+	"ib_fabric_link_layer":        health.CheckDisabled,
+	"ib_fabric_ports":             health.CheckDisabled,
+	"ib_fabric_bandwidth_per_gpu": health.CheckDisabled,
+}
 
 // Each fixture node reports exactly its expected non-PASS results, passes
 // every other check it runs, and skips only checks its architecture, cadence,
