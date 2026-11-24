@@ -35,6 +35,7 @@ func TestBuiltinMeasurementsSignalUniqueness(t *testing.T) {
 		infiniband.PortMeasurement{},
 		node.NodeMeasurement{},
 		nvlink.NVLinkMeasurement{},
+		pcie.PCIeMeasurement{},
 		pcie.RDMATopoMeasurement{},
 		xid.XidMeasurement{},
 	); err != nil {
@@ -59,6 +60,7 @@ func TestBuiltinChecksAreCovered(t *testing.T) {
 		infiniband.PortMeasurement{},
 		node.NodeMeasurement{},
 		nvlink.NVLinkMeasurement{},
+		pcie.PCIeMeasurement{},
 		pcie.RDMATopoMeasurement{},
 		xid.XidMeasurement{},
 	); err != nil {
@@ -173,6 +175,7 @@ func TestBuiltinMeasurementsDerivedSignals(t *testing.T) {
 		infiniband.PortMeasurement{},
 		node.NodeMeasurement{},
 		nvlink.NVLinkMeasurement{},
+		pcie.PCIeMeasurement{},
 		pcie.RDMATopoMeasurement{},
 		xid.XidMeasurement{},
 	); err != nil {
