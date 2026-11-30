@@ -570,9 +570,9 @@ dcgm_health:
 ```
 
 Only an enabled check makes `run` and `serve` read the DCGM health report. A
-failure of one GPU or one system reports UNKNOWN for just that GPU's check, with
-the DCGM status in the message. A failure of the whole report reports UNKNOWN
-for every GPU. Several of these checks overlap existing ones (`gpu_sensor_throttle`
+failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
+the message. A failure of one health system, or of the whole report, reports
+UNKNOWN for every GPU it covers. Several of these checks overlap existing ones (`gpu_sensor_throttle`
 and `gpu_xid_154` among them), so a single fault can appear under more than one
 check ID.
 

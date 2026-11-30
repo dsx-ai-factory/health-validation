@@ -256,28 +256,35 @@ func TestDCGMHealthGroupErrorFailsOnlyItsOwnGPU(t *testing.T) {
 	}
 }
 
-// A group error that names no GPU stays a source failure beside the GPUs that
-// did report, so the failed read is not silently dropped.
-func TestDCGMHealthGroupErrorWithoutGPUSitsBesideHealthyGPUs(t *testing.T) {
-	empty := &observation.DCGMHealthGroupResult{EntityKind: 1, Systems: healthsignals.SystemPCIe, CollectionError: &observation.CollectionError{SourceError: "DCGM_ST_TIMEOUT"}}
-	got := buildFor(t, health.PCIe, reportObservation(report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0")), empty)))
-	if len(got) != 2 {
-		t.Fatalf("measurements = %d, want the GPU and one source failure", len(got))
+// A group error that names no GPU covers the systems it names on every GPU
+// that did report, and leaves their other systems' results alone.
+func TestDCGMHealthGroupErrorWithoutGPUIsScopedToItsSystems(t *testing.T) {
+	empty := &observation.DCGMHealthGroupResult{EntityKind: 1, Systems: healthsignals.SystemPower, CollectionError: &observation.CollectionError{SourceError: "DCGM_ST_TIMEOUT"}}
+	r := reportObservation(report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0",
+		incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"))), empty))
+	got := buildFor(t, health.GPU, r)
+	if len(got) != 1 || keyOf(got[0]).SourceLevel() {
+		t.Fatalf("measurements = %+v, want only GPU-A", got)
 	}
-	var sources int
-	for _, m := range got {
-		if keyOf(m).SourceLevel() {
-			sources++
-			if !strings.Contains(errorText(m), "DCGM_ST_TIMEOUT") {
-				t.Errorf("source failure = %q, want the DCGM status", errorText(m))
-			}
-		}
+	a := got[0]
+	if want := sorted(dcgmhealth.SystemSignals(dcgmhealth.SystemPower)); !slices.Equal(failedSignals(a), want) || !strings.Contains(errorText(a), "DCGM_ST_TIMEOUT") {
+		t.Errorf("failed signals = %v (%q), want only the power system", failedSignals(a), errorText(a))
 	}
-	if sources != 1 || len(byGPU(t, got, "GPU-A").Errors()) != 0 {
-		t.Errorf("measurements = %+v, want GPU-A healthy and one source failure", got)
+	if values := signalValues(a); values[dcgmhealth.SignalMemoryResult] != dcgmhealth.ResultFail {
+		t.Errorf("memory result = %v, want its FAIL kept", values[dcgmhealth.SignalMemoryResult])
 	}
-	if _, err := catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra), catalog.WithAllExperimentalChecks()).EvaluateAll(got...); err != nil {
-		t.Errorf("EvaluateAll rejected the mix: %v", err)
+}
+
+// A system error scopes the same way, and keeps the other systems' results.
+func TestDCGMHealthSystemErrorKeepsOtherSystemsResults(t *testing.T) {
+	r := report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0", incident(healthsignals.SystemThermal, observation.DCGMHealthResultWarn, "hot"))))
+	r.SystemErrors = map[uint64]*observation.CollectionError{healthsignals.SystemPower: {SourceError: "DCGM_ST_GENERIC_ERROR"}}
+	a := buildFor(t, health.GPU, reportObservation(r))[0]
+	if want := sorted(dcgmhealth.SystemSignals(dcgmhealth.SystemPower)); !slices.Equal(failedSignals(a), want) {
+		t.Errorf("failed signals = %v, want only the power system", failedSignals(a))
+	}
+	if values := signalValues(a); values[dcgmhealth.SignalThermalResult] != dcgmhealth.ResultWarn {
+		t.Errorf("thermal result = %v, want its WARN kept", values[dcgmhealth.SignalThermalResult])
 	}
 }
 
@@ -291,7 +298,15 @@ func TestDCGMHealthNativeOnlyGPUIsNamedByIndex(t *testing.T) {
 	group.CollectionError = &observation.CollectionError{SourceError: "DCGM_ST_CONNECTION_NOT_VALID"}
 	got := build(t, reportObservation(report(group)))
 	if len(got) != 1 || keyOf(got[0]) != health.ProvisionalEntity("dcgm", "native-3") || !strings.Contains(errorText(got[0]), "native-3") {
-		t.Errorf("measurements = %+v (%q), want a provisional failure naming native-3", got, errorText(got[0]))
+		t.Fatalf("measurements = %+v (%q), want a provisional failure naming native-3", got, errorText(got[0]))
+	}
+	for _, want := range []string{"UUID unavailable", "DCGM_ST_CONNECTION_NOT_VALID"} {
+		if !strings.Contains(errorText(got[0]), want) {
+			t.Errorf("error %q missing %q: the DCGM status must survive a missing UUID", errorText(got[0]), want)
+		}
+	}
+	if !slices.Equal(failedSignals(got[0]), sorted(dcgmhealth.MeasurementSignals(health.GPU))) {
+		t.Errorf("failed signals = %v, want every signal", failedSignals(got[0]))
 	}
 }
 

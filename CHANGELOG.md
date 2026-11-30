@@ -15,8 +15,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `_thermal`, `_power` and `_driver` (gpu), evaluate DCGM's passive-health report for
   every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
   UUID and PCI address in `observed_values`. They are off unless the config
-  enables them under `experimental`. A collection failure on one GPU or system
-  affects only that GPU's check, and the error message includes the DCGM status.
+  enables them under `experimental`. A collection failure on one GPU affects only
+  that GPU, while a failure of one system or of the whole report affects every
+  GPU it covers. Error messages include the DCGM status.
   The new `dcgm_health` config block sets `update_interval_seconds` and
   `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
 

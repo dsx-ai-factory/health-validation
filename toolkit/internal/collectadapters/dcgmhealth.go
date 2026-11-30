@@ -89,6 +89,12 @@ func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measu
 	return a.build(report)
 }
 
+// nodeFailure is an error naming health systems rather than one GPU.
+type nodeFailure struct {
+	detail  string
+	systems uint64
+}
+
 // gpuHealth accumulates one GPU's results across the report's groups.
 type gpuHealth struct {
 	messages  map[uint64][]string
@@ -103,8 +109,7 @@ type gpuHealth struct {
 func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health.Measurement {
 	gpus := make(map[string]*gpuHealth)
 	var order []string
-	mine := a.systemBits()
-	var unowned []string
+	var nodeFailures []nodeFailure
 
 	for _, group := range report.GetGroupResults() {
 		if group.GetEntityKind() != dcgmGPUEntityKind {
@@ -157,19 +162,27 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 			for _, key := range members {
 				gpus[key].fail(systems, detail)
 			}
-			// A group that names no GPU has no one to blame, so it stays a source failure.
-			if len(members) == 0 && systems&mine != 0 {
-				unowned = append(unowned, fmt.Sprintf("systems %#x: %s", systems, detail))
+			// A group that names no GPU has no one to blame, so it covers every GPU.
+			if len(members) == 0 {
+				nodeFailures = append(nodeFailures, nodeFailure{detail: detail, systems: systems})
 			}
 		}
 	}
 	for system, failure := range report.GetSystemErrors() {
-		detail := describeCollectionError(failure)
+		nodeFailures = append(nodeFailures, nodeFailure{detail: describeCollectionError(failure), systems: system})
+	}
+
+	// A failure no GPU owns covers the systems it names on every GPU, and
+	// leaves their other systems alone. Only with no GPU at all is it a source
+	// failure.
+	mine := a.systemBits()
+	var unowned []string
+	for _, failure := range nodeFailures {
 		for _, key := range order {
-			gpus[key].fail(system, detail)
+			gpus[key].fail(failure.systems, failure.detail)
 		}
-		if len(order) == 0 && system&mine != 0 {
-			unowned = append(unowned, fmt.Sprintf("systems %#x: %s", system, detail))
+		if len(order) == 0 && failure.systems&mine != 0 {
+			unowned = append(unowned, fmt.Sprintf("systems %#x: %s", failure.systems, failure.detail))
 		}
 	}
 
@@ -241,7 +254,17 @@ func (g *gpuHealth) describe(detail string) error {
 func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHealthReport) health.Measurement {
 	m := dcgmhealth.New(category, g.uuid, g.pci)
 	if g.uuid == "" {
-		m.AddError(g.describe("GPU UUID unavailable"), dcgmhealth.MeasurementSignals(category)...)
+		details := []string{"GPU UUID unavailable"}
+		for _, s := range healthSystems {
+			if slices.Contains(dcgmhealth.SystemsFor(category), s.system) {
+				for _, detail := range g.failures[s.bit] {
+					if !slices.Contains(details, detail) {
+						details = append(details, detail)
+					}
+				}
+			}
+		}
+		m.AddError(g.describe(strings.Join(details, "; ")), dcgmhealth.MeasurementSignals(category)...)
 		m.SetEntityKey(health.ProvisionalEntity("dcgm", g.slot))
 		return m.Value()
 	}

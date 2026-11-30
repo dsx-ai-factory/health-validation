@@ -1647,8 +1647,8 @@ func TestBuiltinCollectFeedsEveryBuiltinCheck(t *testing.T) {
 			}
 		}
 		// Identity-only overlap does not count: gpu_id comes from every target.
-		if feeding > 1 {
-			t.Errorf("built-in check %s: %d built-in collect adapters feed it, want at most 1", cd.ID, feeding)
+		if feeding != 1 {
+			t.Errorf("built-in check %s: %d built-in collect adapters feed it, want exactly 1", cd.ID, feeding)
 		}
 		if !slices.ContainsFunc(adapters, func(a CollectAdapter) bool { return a.Category() == cd.Category }) {
 			t.Errorf("built-in check %s: category %s has no built-in collect adapter", cd.ID, cd.Category)
