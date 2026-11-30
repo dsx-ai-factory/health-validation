@@ -29,21 +29,23 @@ type criticalXid struct {
 var (
 	ampereArchitectures         = []string{"A100"}
 	hopperArchitectures         = []string{"H100", "H200"}
-	graceBlackwellArchitectures = []string{"GB200", "GB300"}
 	hgxBlackwellArchitectures   = []string{"B200", "B300"}
-	blackwellArchitectures      = slices.Concat(graceBlackwellArchitectures, hgxBlackwellArchitectures)
+	graceBlackwellArchitectures = []string{"GB200", "GB300"}
+	// blackwellArchitectures lists the HGX B-x00 family before GB-x00, matching
+	// the Xid catalog columns.
+	blackwellArchitectures = slices.Concat(hgxBlackwellArchitectures, graceBlackwellArchitectures)
 	// rubinArchitectures is added wherever GB300 is: NVIDIA's Xid catalog
 	// marks every Xid that applies to GB-x00 as applying to Rubin too.
 	rubinArchitectures = []string{"VR"}
 
-	allArchitectures                  = slices.Concat(blackwellArchitectures, hopperArchitectures, ampereArchitectures, rubinArchitectures)
+	allArchitectures                  = slices.Concat(ampereArchitectures, hopperArchitectures, blackwellArchitectures, rubinArchitectures)
 	blackwellRubinArchitectures       = slices.Concat(blackwellArchitectures, rubinArchitectures)
-	hopperBlackwellRubinArchitectures = slices.Concat(blackwellArchitectures, hopperArchitectures, rubinArchitectures)
-	ampereHopperArchitectures         = slices.Concat(hopperArchitectures, ampereArchitectures)
+	hopperBlackwellRubinArchitectures = slices.Concat(hopperArchitectures, blackwellArchitectures, rubinArchitectures)
+	ampereHopperArchitectures         = slices.Concat(ampereArchitectures, hopperArchitectures)
 	// graceBlackwellRubinArchitectures covers Xids NVIDIA's catalog marks
 	// GB-x00 and Rubin and that do not occur on an HGX B200 or B300 baseboard.
 	graceBlackwellRubinArchitectures = slices.Concat(graceBlackwellArchitectures, rubinArchitectures)
-	hgxArchitectures                 = slices.Concat(hgxBlackwellArchitectures, hopperArchitectures, ampereArchitectures)
+	hgxArchitectures                 = slices.Concat(ampereArchitectures, hopperArchitectures, hgxBlackwellArchitectures)
 )
 
 // resetAndService is the remediation sequence for a Xid code
