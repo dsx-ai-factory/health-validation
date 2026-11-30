@@ -147,6 +147,35 @@ func TestCatalog_B300Coverage(t *testing.T) {
 	}
 }
 
+// TestCatalog_VRFollowsGB300 checks that every built-in check that runs on
+// GB300 also runs on VR, so a new GB300 check cannot leave VR out by
+// accident. gb300NotVR names the exceptions and why; one that gains VR, or
+// no longer exists, must be removed from it.
+func TestCatalog_VRFollowsGB300(t *testing.T) {
+	gb300NotVR := map[string]string{
+		"ib_port_state": "scoped to GB200 and GB300 in #201, pending validation on other GPUs",
+	}
+	seen := map[string]bool{}
+	for _, cd := range New().List(Filter{}) {
+		reason, listed := gb300NotVR[cd.ID]
+		if listed {
+			seen[cd.ID] = true
+		}
+		vr := slices.Contains(cd.Architectures, "VR")
+		switch {
+		case listed && vr:
+			t.Errorf("%s now runs on VR (was excluded: %s); remove it from gb300NotVR", cd.ID, reason)
+		case !listed && !vr && slices.Contains(cd.Architectures, "GB300"):
+			t.Errorf("%s runs on GB300 but not VR; add VR, or add it to gb300NotVR with a reason", cd.ID)
+		}
+	}
+	for id := range gb300NotVR {
+		if !seen[id] {
+			t.Errorf("gb300NotVR lists %s, which is not a built-in check", id)
+		}
+	}
+}
+
 func TestCatalog_Len(t *testing.T) {
 	cat := NewEmpty()
 	if cat.Len() != 0 {
