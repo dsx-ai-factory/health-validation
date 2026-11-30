@@ -5,8 +5,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
-### Added
+### Features
 
+- The verdict gRPC server serves gRPC reflection, so a client can read the
+  verdict schema from the running service instead of keeping a copy of
+  `verdict.proto`. `docs/agent-mode.md` describes it.
+  ([#370](https://github.com/dsx-ai-factory/health-validation/pull/370))
 - Seven experimental checks, `dcgm_health_pcie` (pcie category), `_nvlink` (nvlink), and `_memory`, `_inforom`,
   `_thermal`, `_power` and `_driver` (gpu), evaluate DCGM's passive-health report for
   every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
