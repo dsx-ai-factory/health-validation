@@ -5,6 +5,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Seven experimental checks, `dcgm_health_pcie` (pcie category), `_nvlink` (nvlink), and `_memory`, `_inforom`,
+  `_thermal`, `_power` and `_driver` (gpu), evaluate DCGM's passive-health report for
+  every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
+  UUID and PCI address in `observed_values`. They are off unless the config
+  enables them under `experimental`. A collection failure on one GPU or system
+  affects only that GPU's check, and the error message includes the DCGM status.
+  The new `dcgm_health` config block sets `update_interval_seconds` and
+  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350))
+
 ## [v0.4.0] - 2026-11-25
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,

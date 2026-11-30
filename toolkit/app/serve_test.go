@@ -23,6 +23,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -508,6 +510,7 @@ type stalledDiscoveryHost struct {
 	release <-chan struct{}
 }
 
+func (stalledDiscoveryHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (host stalledDiscoveryHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) {
 		<-host.release

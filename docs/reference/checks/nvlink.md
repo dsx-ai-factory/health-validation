@@ -4,6 +4,33 @@
 
 NVLink covers NVLink interconnect health: replay counters, link errors, and fabric state.
 
+## DCGM Health: NVLink
+
+`dcgm_health_nvlink`
+
+Reports the DCGM passive-health result for the NVLink system of each GPU. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_result`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `dcgm_nvlink_result >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a NVLink health failure. $\{dcgm_nvlink_incidents\}
+- **WARNING** when `dcgm_nvlink_result >= 10 && dcgm_nvlink_result < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a NVLink health warning. $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
 ## NVLink Active Links
 
 `nvlink_active`

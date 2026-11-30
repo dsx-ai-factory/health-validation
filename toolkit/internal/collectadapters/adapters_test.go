@@ -145,7 +145,10 @@ func TestNVLinkAdapterWithoutGPUsFailsEveryCheck(t *testing.T) {
 	}
 	cat := catalog.New(catalog.WithArchitecture("GB200"))
 	category := health.NVLink
-	checks := cat.List(catalog.Filter{Category: &category, Architecture: "GB200"})
+	// Experimental checks are skipped unless enabled, so they are not evaluated.
+	checks := slices.DeleteFunc(cat.List(catalog.Filter{Category: &category, Architecture: "GB200"}), func(cd *health.CheckDefinition) bool {
+		return cd.MaturityLevel == health.Experimental
+	})
 	want := health.Drain(health.RemediationActionCheckCollection)
 	for name, obs := range map[string][]*observation.Observation{"no observations": nil, "no targets": noTargets} {
 		t.Run(name, func(t *testing.T) {

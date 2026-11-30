@@ -18,6 +18,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/cpu"
 	"github.com/dsx-ai-factory/health-validation/catalog/gpu"
@@ -73,9 +75,9 @@ func TestMigratedDomainsDefaultToCollectSensors(t *testing.T) {
 		sources  []string
 		adapters []string
 	}{
-		{name: "default", app: New(), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink"}},
+		{name: "default", app: New(), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink", "dcgm_health_gpu", "dcgm_health_nvlink", "dcgm_health_pcie"}},
 		// A claim replaces a built-in source's signals, not the source list.
-		{name: "CPU claimed", app: withCPU(New(), healthyCPU()), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink"}},
+		{name: "CPU claimed", app: withCPU(New(), healthyCPU()), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink", "dcgm_health_gpu", "dcgm_health_nvlink", "dcgm_health_pcie"}},
 	}
 	for _, test := range tests {
 		sources, adapters := builtins(test.app)
@@ -352,7 +354,7 @@ func TestCollectSkipsUnselectedBridgeSources(t *testing.T) {
 	source := &collectAppSensor{}
 	a := New().WithCollect(source, claimAll(source)...).WithCollectAdapters(customCountAdapter())
 	builtinSources, builtinAdapters := a.builtinCollect(nil)
-	sensors, err := a.collectSensors(time.Second, builtinSources, builtinAdapters, requiredSignals{health.PCIe: nil})
+	sensors, err := a.collectSensors(time.Second, builtinSources, builtinAdapters, requiredSignals{health.Storage: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1631,13 +1633,25 @@ func TestCollectSensorsRequestsOnlyRunnableCheckSignals(t *testing.T) {
 func TestBuiltinCollectFeedsEveryBuiltinCheck(t *testing.T) {
 	identity := []string{gpu.SignalGPUID, infiniband.SignalIBDevice, infiniband.SignalIBPort}
 	sources, adapters := New().builtinCollect(nil)
-	adaptersByCategory := make(map[health.Category]int)
-	for _, adapter := range adapters {
-		adaptersByCategory[adapter.Category()]++
-	}
 	for _, cd := range catalog.New().List(catalog.Filter{}) {
-		if got := adaptersByCategory[cd.Category]; got != 1 {
-			t.Errorf("built-in check %s: category %s has %d built-in collect adapters, want 1", cd.ID, cd.Category, got)
+		var feeding int
+		for _, adapter := range adapters {
+			if adapter.Category() != cd.Category {
+				continue
+			}
+			for _, catalogSignals := range adapter.Signals() {
+				if slices.ContainsFunc(cd.RequiredSignals, func(s string) bool { return slices.Contains(catalogSignals, s) }) {
+					feeding++
+					break
+				}
+			}
+		}
+		// Identity-only overlap does not count: gpu_id comes from every target.
+		if feeding > 1 {
+			t.Errorf("built-in check %s: %d built-in collect adapters feed it, want at most 1", cd.ID, feeding)
+		}
+		if !slices.ContainsFunc(adapters, func(a CollectAdapter) bool { return a.Category() == cd.Category }) {
+			t.Errorf("built-in check %s: category %s has no built-in collect adapter", cd.ID, cd.Category)
 		}
 	}
 	var produced []string
@@ -1808,6 +1822,7 @@ type modelHost struct {
 	gpus  int
 }
 
+func (modelHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (h modelHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) { return inventoryReader{gpus: h.gpus, model: h.model}, nil })
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
@@ -139,6 +140,16 @@ var (
 // architectures report the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
+// dcgmHealthOffByDefault holds the experimental DCGM health checks, which apply
+// to every architecture.
+var dcgmHealthOffByDefault = func() map[string]health.SkipReason {
+	out := make(map[string]health.SkipReason)
+	for _, cd := range dcgmhealth.Checks() {
+		out[cd.ID] = health.CheckDisabled
+	}
+	return out
+}()
+
 // Each fixture node reports exactly its expected non-PASS results, passes
 // every other check it runs, and skips only checks its architecture, cadence,
 // execution context, or config rules out. A collection regression therefore
@@ -173,9 +184,9 @@ func TestRunFixtureVerdicts(t *testing.T) {
 					skipped[s.CheckID] = s.SkipReason
 				}
 			}
-			wantSkips := map[string]health.SkipReason{}
+			wantSkips := maps.Clone(dcgmHealthOffByDefault)
 			if strings.Contains(tc.node.model, "NVIDIA GB") {
-				wantSkips = maps.Clone(experimentalOffByDefault)
+				maps.Copy(wantSkips, experimentalOffByDefault)
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

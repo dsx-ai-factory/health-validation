@@ -53,6 +53,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	"github.com/dsx-ai-factory/health-validation/internal/version"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectbridge"
@@ -92,6 +93,8 @@ func exitCodeForVerdict(nv health.NodeVerdict) int {
 type hostBackend interface {
 	gpuSensors() []collect.Sensor
 	gpuInventory() *gpuinventory.Inventory
+	// setDCGMHealthWatch sets DCGM health sampling for the next DCGM source.
+	setDCGMHealthWatch(*dcgmsource.HealthWatchOptions)
 	// releaseCycle runs after all agent collection calls finish.
 	releaseCycle() error
 	close() error
@@ -545,6 +548,7 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	a.host.setDCGMHealthWatch(cfg.DCGMHealth.watchOptions())
 	allSensors, err := a.sensors(cycle, required, xidJournal)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: register collect sensors: %v\n", a.prog, err)

@@ -15,6 +15,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//catalog/cpu",
+        "//catalog/dcgmhealth",
         "//catalog/gpu",
         "//catalog/health",
         "//catalog/infiniband",
@@ -46,6 +47,7 @@ go_test(
     deps = [
         "//catalog/catalogtest",
         "//catalog/cpu",
+        "//catalog/dcgmhealth",
         "//catalog/gpu",
         "//catalog/health",
         "//catalog/infiniband",

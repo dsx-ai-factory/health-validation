@@ -41,6 +41,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 	if err != nil {
 		return health.NodeVerdict{}, err
 	}
+	a.host.setDCGMHealthWatch(cfg.DCGMHealth.watchOptions())
 	inventory := a.host.gpuInventory()
 	snapshot := inventory.Snapshot(ctx, cycle)
 	arch, discoveryErr := gpuinventory.Architecture(snapshot)

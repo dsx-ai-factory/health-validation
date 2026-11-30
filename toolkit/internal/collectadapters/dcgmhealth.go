@@ -1,0 +1,279 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package collectadapters
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
+	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	"github.com/dsx-ai-factory/health-validation/collect/observation"
+	healthsignals "github.com/dsx-ai-factory/health-validation/collect/signals/dcgmhealth"
+)
+
+const (
+	dcgmHealthSource = "dcgm_health"
+	// dcgmGPUEntityKind is DCGM's entity kind for a GPU group.
+	dcgmGPUEntityKind = 1
+)
+
+// healthSystems maps each DCGM health-system bit to the system it fills.
+var healthSystems = []struct {
+	system dcgmhealth.System
+	bit    uint64
+}{
+	{dcgmhealth.SystemPCIe, healthsignals.SystemPCIe},
+	{dcgmhealth.SystemNVLink, healthsignals.SystemNVLink},
+	{dcgmhealth.SystemMemory, healthsignals.SystemMemory},
+	{dcgmhealth.SystemInfoROM, healthsignals.SystemInfoROM},
+	{dcgmhealth.SystemThermal, healthsignals.SystemThermal},
+	{dcgmhealth.SystemPower, healthsignals.SystemPower},
+	{dcgmhealth.SystemDriver, healthsignals.SystemDriver},
+}
+
+// DCGMHealth builds one measurement of category per GPU from the node-wide DCGM
+// passive-health report, for the health systems whose checks live in category
+// (GPU, NVLink or PCIe). A failure on one GPU affects only that GPU's systems;
+// a failure of the report or of one system for the whole node fails every GPU
+// it covers, and the error text carries the DCGM status.
+func DCGMHealth(category health.Category) *dcgmHealthAdapter {
+	return &dcgmHealthAdapter{category: category, name: dcgmHealthSource + "_" + category.String()}
+}
+
+type dcgmHealthAdapter struct {
+	name     string
+	category health.Category
+}
+
+func (a *dcgmHealthAdapter) Name() string { return a.name }
+
+func (a *dcgmHealthAdapter) Category() health.Category { return a.category }
+
+func (a *dcgmHealthAdapter) Signals() map[string][]string {
+	return map[string][]string{healthsignals.Report.ID(): dcgmhealth.MeasurementSignals(a.category)}
+}
+
+func (a *dcgmHealthAdapter) Errored(err error) []health.Measurement {
+	return []health.Measurement{a.sourceFailure(err)}
+}
+
+func (a *dcgmHealthAdapter) sourceFailure(err error) health.Measurement {
+	m := dcgmhealth.Errored(a.category, dcgmHealthSource, "", err)
+	m.SetEntityKey(health.SourceEntity(adapterSource(a.category) + "." + dcgmHealthSource))
+	return m.Value()
+}
+
+func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measurement {
+	var report *observation.DCGMHealthReport
+	for _, o := range obs {
+		if o.GetSignalId() != healthsignals.Report.ID() {
+			continue
+		}
+		switch {
+		case o.GetCollectionError() != nil:
+			return a.Errored(fmt.Errorf("DCGM health collection failed: %s", describeCollectionError(o.GetCollectionError())))
+		case o.GetNoValue() != nil:
+			return a.Errored(fmt.Errorf("DCGM health has no value: %s", o.GetNoValue().GetDetail()))
+		case o.GetValue().GetDcgmHealthReport() != nil:
+			report = o.GetValue().GetDcgmHealthReport()
+		}
+	}
+	if report == nil {
+		return a.Errored(errors.New("no DCGM health report was collected"))
+	}
+	return a.build(report)
+}
+
+// gpuHealth accumulates one GPU's results across the report's groups.
+type gpuHealth struct {
+	messages  map[uint64][]string
+	worst     map[uint64]int64
+	failures  map[uint64][]string
+	uuid      string
+	pci       string
+	slot      string
+	requested uint64
+}
+
+func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health.Measurement {
+	gpus := make(map[string]*gpuHealth)
+	var order []string
+	mine := a.systemBits()
+	var unowned []string
+
+	for _, group := range report.GetGroupResults() {
+		if group.GetEntityKind() != dcgmGPUEntityKind {
+			continue
+		}
+		systems := group.GetSystems()
+		var members []string
+		for _, entity := range group.GetEntityResults() {
+			ref := entity.GetEntity().GetGpu()
+			if ref == nil {
+				continue
+			}
+			key, slot := ref.GetUuid(), ref.GetBusId()
+			if key == "" {
+				// A GPU with no UUID is told apart by its local ID or address; with
+				// neither, by position, so two of them never merge.
+				key = "local:" + ref.GetSourceLocalId() + "|" + ref.GetBusId()
+				slot = cmp.Or(ref.GetBusId(), ref.GetSourceLocalId())
+				if slot == "" && ref.GetNative() != nil {
+					key = fmt.Sprintf("native:%d", ref.GetNative().GetEntityId())
+					slot = fmt.Sprintf("native-%d", ref.GetNative().GetEntityId())
+				}
+				if slot == "" {
+					key, slot = fmt.Sprintf("unnamed:%d", len(order)), fmt.Sprintf("unnamed-%d", len(order))
+				}
+			}
+			g := gpus[key]
+			if g == nil {
+				g = &gpuHealth{
+					uuid: ref.GetUuid(), pci: ref.GetBusId(), slot: slot,
+					messages: map[uint64][]string{}, worst: map[uint64]int64{}, failures: map[uint64][]string{},
+				}
+				gpus[key] = g
+				order = append(order, key)
+			}
+			members = append(members, key)
+			g.requested |= systems
+			if entity.GroupMember != nil && !entity.GetGroupMember() {
+				g.fail(systems, "GPU is not a member of the DCGM health group")
+			}
+			for _, e := range entity.GetCollectionErrors() {
+				g.fail(e.GetSystems(), describeCollectionError(e.GetError()))
+			}
+			for _, incident := range entity.GetIncidents() {
+				g.add(incident, systems)
+			}
+		}
+		if failure := group.GetCollectionError(); failure != nil {
+			detail := describeCollectionError(failure)
+			for _, key := range members {
+				gpus[key].fail(systems, detail)
+			}
+			// A group that names no GPU has no one to blame, so it stays a source failure.
+			if len(members) == 0 && systems&mine != 0 {
+				unowned = append(unowned, fmt.Sprintf("systems %#x: %s", systems, detail))
+			}
+		}
+	}
+	for system, failure := range report.GetSystemErrors() {
+		detail := describeCollectionError(failure)
+		for _, key := range order {
+			gpus[key].fail(system, detail)
+		}
+		if len(order) == 0 && system&mine != 0 {
+			unowned = append(unowned, fmt.Sprintf("systems %#x: %s", system, detail))
+		}
+	}
+
+	out := make([]health.Measurement, 0, len(order)+1)
+	for _, key := range order {
+		out = append(out, gpus[key].finish(a.category, report))
+	}
+	// One source failure however many errors there were: two measurements
+	// under one source key would be ambiguous.
+	if len(unowned) != 0 {
+		out = append(out, a.sourceFailure(fmt.Errorf("DCGM health failed for %s", strings.Join(unowned, "; "))))
+	}
+	if len(out) == 0 {
+		return a.Errored(errors.New("DCGM health report names no GPUs"))
+	}
+	return out
+}
+
+// systemBits is the union of the health-system bits this adapter's category carries.
+func (a *dcgmHealthAdapter) systemBits() uint64 {
+	var bits uint64
+	for _, s := range healthSystems {
+		if slices.Contains(dcgmhealth.SystemsFor(a.category), s.system) {
+			bits |= s.bit
+		}
+	}
+	return bits
+}
+
+func (g *gpuHealth) add(incident *observation.DCGMHealthIncident, groupSystems uint64) {
+	systems := incident.GetSystem()
+	if systems == healthsignals.SystemAll {
+		systems = groupSystems
+	}
+	if incident.NativeHealth == nil {
+		g.fail(systems, "DCGM incident has no native health result: "+incident.GetMessage())
+		return
+	}
+	result := int64(incident.GetNativeHealth())
+	if result != dcgmhealth.ResultWarn && result != dcgmhealth.ResultFail && result != dcgmhealth.ResultPass {
+		g.fail(systems, fmt.Sprintf("DCGM incident has unrecognized health result %d: %s", result, incident.GetMessage()))
+		return
+	}
+	for _, s := range healthSystems {
+		if systems&s.bit == 0 {
+			continue
+		}
+		g.worst[s.bit] = max(g.worst[s.bit], result)
+		if !slices.Contains(g.messages[s.bit], incident.GetMessage()) {
+			g.messages[s.bit] = append(g.messages[s.bit], incident.GetMessage())
+		}
+	}
+}
+
+func (g *gpuHealth) fail(systems uint64, detail string) {
+	for _, s := range healthSystems {
+		if systems&s.bit != 0 {
+			g.failures[s.bit] = append(g.failures[s.bit], detail)
+		}
+	}
+}
+
+func (g *gpuHealth) describe(detail string) error {
+	return fmt.Errorf("DCGM health unavailable for GPU %s (PCI %s): %s", cmp.Or(g.uuid, g.slot), g.pci, detail)
+}
+
+// finish builds the measurement for category. A system the report did not cover
+// fails, so it reads UNKNOWN and never a silent PASS.
+func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHealthReport) health.Measurement {
+	m := dcgmhealth.New(category, g.uuid, g.pci)
+	if g.uuid == "" {
+		m.AddError(g.describe("GPU UUID unavailable"), dcgmhealth.MeasurementSignals(category)...)
+		m.SetEntityKey(health.ProvisionalEntity("dcgm", g.slot))
+		return m.Value()
+	}
+	for _, s := range healthSystems {
+		if !slices.Contains(dcgmhealth.SystemsFor(category), s.system) {
+			continue
+		}
+		signals := dcgmhealth.SystemSignals(s.system)
+		for _, detail := range g.failures[s.bit] {
+			m.AddError(g.describe(detail), signals...)
+		}
+		switch {
+		case len(g.failures[s.bit]) != 0:
+		case report.GetRequestedSystems()&s.bit == 0 || g.requested&s.bit == 0:
+			m.AddError(g.describe("system not reported by DCGM"), signals...)
+		default:
+			m.Set(s.system, g.worst[s.bit], strings.Join(g.messages[s.bit], "\n"))
+		}
+	}
+	return m.Value()
+}
+
+// describeCollectionError renders a collect error with the DCGM status it carries.
+func describeCollectionError(err *observation.CollectionError) string {
+	parts := make([]string, 0, 3)
+	for _, p := range []string{err.GetOperation(), err.GetSourceError(), err.GetDetail()} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	if len(parts) == 0 {
+		return "unknown DCGM error"
+	}
+	return strings.Join(parts, ": ")
+}

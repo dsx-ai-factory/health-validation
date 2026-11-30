@@ -231,6 +231,7 @@ The catalog includes these check families:
 | `nvlink_p2p` | nvlink | Peer GPUs reachable over NVLink P2P | `max_unhealthy_p2p_peers` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
 | `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `dcgm_health_<system>` | gpu, nvlink, pcie | The DCGM passive-health result per GPU, one check per system, with `pcie` in the pcie category, `nvlink` in nvlink, and `memory`, `inforom`, `thermal`, `power`, `driver` in gpu (WARNING for WARN, CRITICAL for FAIL; every result names the GPU by UUID and PCI address). Experimental: off unless enabled | None |
 | `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |
 | `gpu_xid_154` | xid | The recovery action Xid 154 last reported per GPU (CRITICAL for a reset, reboot, or P2P drain; WARNING for an action the catalog does not map or an unreadable transition; INFO for none; `occurrences` counts reports per action) | `occurrences` |
@@ -550,6 +551,30 @@ registered check is an error, like `disabled_checks`. Naming a check that has
 since become stable is not, so a config keeps working when a check graduates. A
 check listed under `disabled_checks` stays off however it is enabled. Read
 `skipped_checks` to see which experimental checks did not run.
+
+### DCGM health sampling
+
+The `dcgm_health_<system>` checks read DCGM's passive-health watch, which only
+reports what DCGM has already sampled. Set the sampling interval to match how
+often you poll, and enable the checks under `experimental`:
+
+```yaml
+# operator.yaml
+experimental:
+  checks:
+    - dcgm_health_pcie
+    - dcgm_health_memory
+dcgm_health:
+  update_interval_seconds: 10   # default 30
+  max_keep_age_seconds: 600     # default 600
+```
+
+Only an enabled check makes `run` and `serve` read the DCGM health report. A
+failure of one GPU or one system reports UNKNOWN for just that GPU's check, with
+the DCGM status in the message. A failure of the whole report reports UNKNOWN
+for every GPU. Several of these checks overlap existing ones (`gpu_sensor_throttle`
+and `gpu_xid_154` among them), so a single fault can appear under more than one
+check ID.
 
 ### Publishing metrics
 

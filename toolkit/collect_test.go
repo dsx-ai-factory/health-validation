@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -175,8 +176,17 @@ func TestCollect_MissingSensorWarns(t *testing.T) {
 		}
 	}
 	// Nothing was collected, so every domain the catalog covers is missing —
-	// one line each. Per-check logging would bury the operator in noise.
-	if got, want := strings.Count(logged, "no measurement collected for domain"), len(cat.Categories()); got != want {
+	// one line each, except a domain whose checks are all experimental and so
+	// skipped as disabled. Per-check logging would bury the operator in noise.
+	want := 0
+	for _, category := range cat.Categories() {
+		if slices.ContainsFunc(cat.List(catalog.Filter{}), func(cd *health.CheckDefinition) bool {
+			return cd.Category == category && cd.MaturityLevel != health.Experimental
+		}) {
+			want++
+		}
+	}
+	if got := strings.Count(logged, "no measurement collected for domain"); got != want {
 		t.Errorf("warnings = %d, want %d (one per domain, not per check)", got, want)
 	}
 }

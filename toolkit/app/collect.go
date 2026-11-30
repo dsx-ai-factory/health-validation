@@ -210,6 +210,9 @@ func (a *App) builtinCollect(cycle *collect.Cycle) ([]collect.Sensor, []CollectA
 		}),
 		collectadapters.InfiniBand(),
 		collectadapters.NVLink(),
+		collectadapters.DCGMHealth(health.GPU),
+		collectadapters.DCGMHealth(health.NVLink),
+		collectadapters.DCGMHealth(health.PCIe),
 	}
 	return sources, adapters
 }
