@@ -18,7 +18,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   enables them under `experimental`. A collection failure on one GPU or system
   affects only that GPU's check, and the error message includes the DCGM status.
   The new `dcgm_health` config block sets `update_interval_seconds` and
-  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350))
+  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
 
 ## [v0.4.0] - 2026-11-25
 
