@@ -14,6 +14,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
   remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
   needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
+- Xids 166 (NVLink secure crypto error), 167 (PCIe fatal timeout) and 169
+  (SEC2 micro-controller halt) reset the GPU, and 168 (reduced GPU memory
+  capacity) needs service, as NVIDIA's Xid catalog now says; they were
+  informational. ([#374](https://github.com/dsx-ai-factory/health-validation/pull/374))
 
 ## [v0.4.0] - 2026-11-25
 
