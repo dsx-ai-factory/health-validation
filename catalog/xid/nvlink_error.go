@@ -25,18 +25,18 @@ var (
 	nvlinkRegisterSeparatorRE = regexp.MustCompile(`\s*[,;]\s*|\s+`)
 )
 
-// Keys in nvlink_error_counts that are not register groups.
+// Keys in hopper_nvlink_error_counts that are not register groups.
 const (
-	nvlinkKeyTotal      = "total"
-	nvlinkKeyUnreadable = "unreadable"
-	nvlinkKeyUnmapped   = "unmapped"
+	nvlinkKeyTotal                = "total"
+	nvlinkKeyUnreadable           = "unreadable"
+	nvlinkKeyUnknownOrEmptyStatus = "unknown_or_empty_status"
 	// Suffix for a deferring group seen with other error bits in one report.
 	nvlinkAccompaniedSuffix = "_accompanied"
 )
 
 // nvlinkErrorGroup is one set of Xid 74 register bits that share a meaning.
 type nvlinkErrorGroup struct {
-	// key names the group in nvlink_error_counts.
+	// key names the group in hopper_nvlink_error_counts.
 	key string
 	// label names a deferring group in its accompanied message.
 	label   string
@@ -56,7 +56,7 @@ var nvlinkErrorGroups = []nvlinkErrorGroup{
 	{
 		key:     "fabric_reset",
 		masks:   [7]uint32{3: 1 << 18},
-		message: "NVLink fabric reset required. Reboot the node to reset the NVLink fabric; contact support if the error persists.",
+		message: "NVLink fabric error. Contact support.",
 	},
 	{
 		key:     "ignored",
@@ -99,7 +99,7 @@ var nvlinkErrorGroups = []nvlinkErrorGroup{
 		message: "NVLink error detected. Contact support if it occurs repeatedly on the same link.",
 	},
 	{
-		key:     "unexpected",
+		key:     "unexpected_in_production",
 		masks:   [7]uint32{2: 1 << 13},
 		message: "NVLink error bit not expected in production. Contact support.",
 	},
@@ -181,7 +181,7 @@ func (m XidMeasurement) nvlinkErrorCounts() map[string]int64 {
 				unknown = unknown || value&^nvlinkKnownBits[i] != 0
 			}
 			if unknown || populated == 0 {
-				matched[nvlinkKeyUnmapped] = true
+				matched[nvlinkKeyUnknownOrEmptyStatus] = true
 			}
 			for _, group := range nvlinkErrorGroups {
 				for i, mask := range group.masks {
@@ -227,7 +227,7 @@ func xid74Check() health.CheckDefinition {
 	def := baseCheck(codeCheckID(74), "GPU Xid 74 (NVLink error)",
 		"Detects NVRM Xid 74 in the system journal within the collection window; on H100 and H200, decodes the NVLink error registers to set severity and recommended action.", health.NoAction)
 	def.Architectures = slices.Clone(ampereHopperArchitectures)
-	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalXidCounts, SignalNVLinkErrorCounts}
+	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalXidCounts, SignalHopperNVLinkErrorCounts}
 	def.Thresholds["decode_hopper_registers"] = health.ThresholdSpec{
 		Value:           false,
 		ValueType:       health.ThresholdBool,
@@ -239,7 +239,7 @@ func xid74Check() health.CheckDefinition {
 	occurrences.Description = "Number of matching Xid 74 reports on one GPU within the collection window that triggers a rule. H100/H200 count each classification separately, including accompanied and unaccompanied secondary/signal-integrity bits; reports in different classifications do not add together. Each report counts at most once per classification, regardless of matching bits or links. A100 counts all Xid 74 reports together."
 	def.Thresholds["occurrences"] = occurrences
 	reached := func(key string) string {
-		return fmt.Sprintf("%[1]q in nvlink_error_counts && nvlink_error_counts[%[1]q] >= occurrences", key)
+		return fmt.Sprintf("%[1]q in hopper_nvlink_error_counts && hopper_nvlink_error_counts[%[1]q] >= occurrences", key)
 	}
 	def.Rules = []health.Rule{{
 		Expression:        "!decode_hopper_registers && (" + reached(nvlinkKeyTotal) + ")",
@@ -263,14 +263,14 @@ func xid74Check() health.CheckDefinition {
 		case group.monitor:
 			severity, action = health.Warning, health.Monitor
 		case group.key == "fabric_reset":
-			action = health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)
+			action = health.Drain(health.RemediationActionServiceRequired)
 		}
 		add(group.key, group.message, severity, action)
 		if group.defers {
 			add(group.key+nvlinkAccompaniedSuffix, group.label+" bits accompanied other documented error bits in the report; follow the guidance for those bits.", health.Info, health.NoAction)
 		}
 	}
-	add(nvlinkKeyUnmapped, "NVLink register dump with undocumented bits or no status bits set. Inspect the log line and contact support.", health.Warning, health.Monitor)
+	add(nvlinkKeyUnknownOrEmptyStatus, "NVLink register dump with undocumented bits or no status bits set. Inspect the log line and contact support.", health.Warning, health.Monitor)
 	add(nvlinkKeyUnreadable, "NVLink link number or registers could not be read. Inspect the log line and contact support.", health.Warning, health.Monitor)
 	return def
 }

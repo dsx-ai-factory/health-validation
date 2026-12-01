@@ -59,7 +59,7 @@ func TestXid74_HopperRegisterBits(t *testing.T) {
 		{"occurs repeatedly on the same link", []int{16, 19}, 2, health.Warning},
 		{"occurs repeatedly on the same link", []int{17, 18}, 2, health.Warning},
 		{"Secondary NVLink error", []int{16, 17}, 3, health.Critical},
-		{"fabric reset", []int{18}, 3, health.Critical},
+		{"fabric error", []int{18}, 3, health.Critical},
 		{"ECC/parity error", []int{18, 19, 21, 22, 24, 25, 27, 28}, 4, health.Critical},
 		{"no uncorrectable error occurred", []int{20, 23, 26, 29}, 4, health.Info},
 	}
@@ -77,8 +77,8 @@ func TestXid74_HopperRegisterBits(t *testing.T) {
 					want = health.NoAction
 				} else if tt.severity == health.Warning {
 					want = health.Monitor
-				} else if tt.message == "fabric reset" {
-					want = health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)
+				} else if tt.message == "fabric error" {
+					want = health.Drain(health.RemediationActionServiceRequired)
 				}
 				if !v.RecommendedAction.Equal(want) {
 					t.Errorf("action = %v, want %v", v.RecommendedAction, want)
@@ -88,8 +88,8 @@ func TestXid74_HopperRegisterBits(t *testing.T) {
 	}
 }
 
-// TestXid74_UnreadableAndUnmapped keeps incomplete or unknown register evidence visible.
-func TestXid74_UnreadableAndUnmapped(t *testing.T) {
+// TestXid74_UnreadableAndUnknownOrEmptyStatus keeps incomplete or unknown register evidence visible.
+func TestXid74_UnreadableAndUnknownOrEmptyStatus(t *testing.T) {
 	valid := xid74Event("0000:01:00", 0, [7]uint32{1}).Message
 	for name, message := range map[string]string{
 		"missing":          "",
@@ -120,6 +120,46 @@ func TestXid74_UnreadableAndUnmapped(t *testing.T) {
 		if v := eval74(t, "H100", xid.XidMeasurement{XidCounts: counts}); v.Severity != health.Warning || !v.RecommendedAction.Equal(health.Monitor) {
 			t.Errorf("counts-only %v: verdict = %+v, want WARNING/monitor", counts, v)
 		}
+	}
+}
+
+// TestXid74_UnknownOrEmptyStatus separates unknown or empty dumps from
+// documented non-production bits and preserves their combined threshold.
+func TestXid74_UnknownOrEmptyStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		key       string
+		message   string
+		registers [7]uint32
+		severity  health.Severity
+	}{
+		{"undocumented bit", "unknown_or_empty_status", "undocumented bits", [7]uint32{1 << 31}, health.Warning},
+		{"no status bits", "unknown_or_empty_status", "no status bits set", [7]uint32{}, health.Warning},
+		{"documented non-production bit", "unexpected_in_production", "not expected in production", [7]uint32{2: 1 << 13}, health.Critical},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := xid74Measurement(xid74Event("0000:01:00", 0, tt.registers))
+			counts := m.DerivedSignals(health.Host{})[xid.SignalHopperNVLinkErrorCounts].(map[string]int64)
+			for _, other := range []string{"unknown_or_empty_status", "unexpected_in_production"} {
+				want := int64(0)
+				if other == tt.key {
+					want = 1
+				}
+				if counts[other] != want {
+					t.Errorf("counts[%q] = %d, want %d (counts %v)", other, counts[other], want, counts)
+				}
+			}
+			if v := eval74(t, "H100", m); v.Severity != tt.severity || !strings.Contains(messages(v), tt.message) {
+				t.Errorf("verdict = %+v, want %v with %q", v, tt.severity, tt.message)
+			}
+		})
+	}
+	mixed := xid74Measurement(
+		xid74Event("0000:01:00", 0, [7]uint32{1 << 31}),
+		xid74Event("0000:01:00", 0, [7]uint32{}),
+	)
+	if v := eval74(t, "H100", mixed, occurrencesOverride("gpu_xid_74", 2)); v.Severity != health.Warning || !v.RecommendedAction.Equal(health.Monitor) {
+		t.Errorf("mixed unknown and empty reports: %+v, want WARNING/monitor at occurrences=2", v)
 	}
 }
 
@@ -216,12 +256,38 @@ func TestXid74_DecodeFlagCoversEveryArchitecture(t *testing.T) {
 func TestXid74_MultipleLinksInOneMessage(t *testing.T) {
 	const message = "NVRM: Xid (PCI:0000:01:00): 74, NVLink: fatal error detected on link 3(0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0), link 4(0x0, 0x0, 0x0, 0x40000, 0x0, 0x0, 0x0)"
 	v := eval74(t, "H100", xid74Measurement(xid.XidEvent{XidCode: 74, PCIAddress: "0000:01:00", Message: message}))
-	if v.Severity != health.Critical || !strings.Contains(messages(v), "fabric reset") {
+	if v.Severity != health.Critical || !strings.Contains(messages(v), "fabric error") {
 		t.Errorf("verdict = %+v, want the second link's fabric reset", v)
 	}
-	counts := xid.XidMeasurement{Events: []xid.XidEvent{{XidCode: 74, Message: message}}}.DerivedSignals(health.Host{})[xid.SignalNVLinkErrorCounts].(map[string]int64)
+	counts := xid.XidMeasurement{Events: []xid.XidEvent{{XidCode: 74, Message: message}}}.DerivedSignals(health.Host{})[xid.SignalHopperNVLinkErrorCounts].(map[string]int64)
 	if counts["total"] != 1 || counts["ignored"] != 1 || counts["fabric_reset"] != 1 {
 		t.Errorf("counts = %v, want one event with both links decoded", counts)
+	}
+}
+
+// TestXid74_FabricSupport keeps support required for solo and accompanied bit 18 in both contexts.
+func TestXid74_FabricSupport(t *testing.T) {
+	for _, arch := range []string{"H100", "H200"} {
+		for _, context := range []health.ExecutionContext{health.OperatorInfra, health.TenantGuest} {
+			for _, tt := range []struct {
+				name      string
+				registers [7]uint32
+			}{
+				{"alone", [7]uint32{3: 1 << 18}},
+				{"with link-hardware bit", [7]uint32{0: 1 << 8, 3: 1 << 18}},
+			} {
+				t.Run(fmt.Sprintf("%s/%s/%s", arch, context, tt.name), func(t *testing.T) {
+					m := xid74Measurement(xid74Event("0000:01:00", 0, tt.registers))
+					v := eval74(t, arch, m, catalog.WithExecutionContext(context))
+					if v.Severity != health.Critical || !v.RecommendedAction.Equal(health.Drain(health.RemediationActionServiceRequired)) {
+						t.Fatalf("verdict = %+v, want CRITICAL with service_required only", v)
+					}
+					if !strings.Contains(messages(v), "NVLink fabric error. Contact support.") {
+						t.Errorf("messages = %q, want fabric-error support guidance", messages(v))
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -237,7 +303,7 @@ func TestXid74_MixedBitsAndCheckScope(t *testing.T) {
 	if !ok || v.Severity != health.Critical {
 		t.Fatalf("verdict = %+v, want CRITICAL", v)
 	}
-	if !v.RecommendedAction.Equal(health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)) {
+	if !v.RecommendedAction.Equal(health.Drain(health.RemediationActionServiceRequired)) {
 		t.Errorf("action = %v, want fabric reset to outrank the link-hardware bit's GenericDrain", v.RecommendedAction)
 	}
 	events := v.ObservedValues[xid.SignalEvents].([]xid.XidEvent)
@@ -261,7 +327,7 @@ func TestXid74_LogFormats(t *testing.T) {
 		t.Run(message, func(t *testing.T) {
 			m := xid.XidMeasurement{Events: []xid.XidEvent{{XidCode: 74, Message: prefix + message}}}
 			v := eval74(t, "H100", m)
-			if v.Severity != health.Critical || !v.RecommendedAction.Equal(health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)) {
+			if v.Severity != health.Critical || !v.RecommendedAction.Equal(health.Drain(health.RemediationActionServiceRequired)) {
 				t.Fatalf("verdict = %+v, want the fabric reset", v)
 			}
 		})
@@ -331,12 +397,13 @@ func TestXid74_SoloBits(t *testing.T) {
 	}
 }
 
-// TestXid74_EveryRuleHonorsOccurrences checks fabric-reset, unmapped and unreadable reports against occurrences.
+// TestXid74_EveryRuleHonorsOccurrences checks fabric-reset, undocumented, empty and unreadable reports against occurrences.
 func TestXid74_EveryRuleHonorsOccurrences(t *testing.T) {
 	for name, event := range map[string]xid.XidEvent{
-		"fabric reset": xid74Event("0000:01:00", 0, [7]uint32{3: 1 << 18}),
-		"unmapped":     xid74Event("0000:01:00", 0, [7]uint32{1 << 31}),
-		"unreadable":   {XidCode: 74, PCIAddress: "0000:01:00", Message: "NVRM: Xid (PCI:0000:01:00): 74, NVLink: fatal error on link 2"},
+		"fabric error":      xid74Event("0000:01:00", 0, [7]uint32{3: 1 << 18}),
+		"undocumented bits": xid74Event("0000:01:00", 0, [7]uint32{1 << 31}),
+		"no status bits":    xid74Event("0000:01:00", 0, [7]uint32{}),
+		"unreadable":        {XidCode: 74, PCIAddress: "0000:01:00", Message: "NVRM: Xid (PCI:0000:01:00): 74, NVLink: fatal error on link 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			once := xid74Measurement(event)

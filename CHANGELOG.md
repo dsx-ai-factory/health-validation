@@ -406,9 +406,10 @@ Changes to behavior and APIs outside the
   gains a `maturity_level` attribute. It does not separate default-off checks
   from operator-disabled ones: both record `skip_reason=CHECK_DISABLED`, and
   only `skip_detail` in the JSON verdict names the cause. ([#323](https://github.com/dsx-ai-factory/health-validation/pull/323))
-- `gpu_xid_74` adds NVLink error decoding for Hopper (H100/H200), with
-  CRITICAL/`drain`, WARNING/`monitor` and INFO/`ready` verdicts. Ampere (A100)
-  reports any Xid 74 as CRITICAL with `GenericDrain`; Blackwell skips the check.
+- `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
+  CRITICAL, WARNING or INFO verdicts. On A100, any Xid 74 is CRITICAL with
+  `GenericDrain`. Blackwell skips the check.
+  ([#311](https://github.com/dsx-ai-factory/health-validation/pull/311))
 - `app.GPUAdapter` builds one measurement of your own type per GPU from
   collect signals, for checks added with `WithChecks`, leaving the built-in GPU
   domain in place. `docs/extending.md` describes the wiring.
