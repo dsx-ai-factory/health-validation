@@ -8,7 +8,11 @@ import "github.com/dsx-ai-factory/health-validation/catalog/health"
 // NVLinkCapabilities returns the check definition that verifies every
 // NVLink on each GPU advertises the capabilities required for multi-GPU
 // communication: peer-to-peer access, system-memory access, peer-to-peer
-// and system-memory atomics, SLI, and link validity.
+// and system-memory atomics, and link validity.
+//
+// SLI support is reported but not graded: data-center GPUs such as B200
+// do not support SLI on healthy, full-speed NVLinks, so its absence says
+// nothing about the node's health.
 //
 // Each capability is a per-GPU boolean, healthy when true. The NVML
 // collector initializes every signal to true, clears one to false the
@@ -28,7 +32,7 @@ func NVLinkCapabilities() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "nvlink_capabilities",
 		Name:        "NVLink Capabilities",
-		Description: "Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, SLI, and link validity).",
+		Description: "Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, and link validity). SLI support is reported but not graded.",
 		Category:    health.NVLink,
 
 		Dependencies: []string{"gpu_count"},
@@ -73,11 +77,6 @@ func NVLinkCapabilities() health.CheckDefinition {
 				Expression: "all_links_support_sysmem_atomics == false",
 				Severity:   health.Critical,
 				Message:    "GPU ${gpu_id}: one or more NVLinks do not support system memory atomics.",
-			},
-			{
-				Expression: "all_links_support_sli == false",
-				Severity:   health.Critical,
-				Message:    "GPU ${gpu_id}: one or more NVLinks do not support SLI.",
 			},
 			{
 				Expression: "all_links_support_link == false",

@@ -52,6 +52,18 @@ func TestNVLinkCapabilities(t *testing.T) {
 			wantSeverity: health.Pass,
 		},
 		{
+			// B200 and other data-center GPUs report SLI unsupported on
+			// healthy, full-speed links.
+			name: "SLI unsupported is not graded",
+			cat:  func() *catalog.Catalog { return fabricCatalog() },
+			measurement: func() nvlink.NVLinkMeasurement {
+				m := healthyCapabilities()
+				m.AllLinksSupportSLI = false
+				return m
+			},
+			wantSeverity: health.Pass,
+		},
+		{
 			name: "P2P unsupported on VR",
 			cat:  func() *catalog.Catalog { return fabricCatalog(catalog.WithArchitecture("VR")) },
 			measurement: func() nvlink.NVLinkMeasurement {
@@ -130,7 +142,6 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 		{"sysmem_access", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAccess = false }, "system memory access"},
 		{"p2p_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2PAtomics = false }, "P2P atomics"},
 		{"sysmem_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAtomics = false }, "system memory atomics"},
-		{"sli", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSLI = false }, "do not support SLI."},
 		{"link", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportLink = false }, "Link capability"},
 	}
 	for _, tc := range cases {

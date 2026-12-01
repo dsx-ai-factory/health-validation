@@ -71,7 +71,7 @@ Verifies each GPU's NVLink link count and per-link speed match expected values.
 
 `nvlink_capabilities`
 
-Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, SLI, and link validity).
+Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, and link validity). SLI support is reported but not graded.
 
 | Property | Value |
 |---|---|
@@ -94,8 +94,6 @@ Verifies every NVLink on each GPU reports the capabilities required for multi-GP
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support P2P atomics.
 - **CRITICAL** when `all_links_support_sysmem_atomics == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support system memory atomics.
-- **CRITICAL** when `all_links_support_sli == false`
-  - Message: GPU $\{gpu_id\}: one or more NVLinks do not support SLI.
 - **CRITICAL** when `all_links_support_link == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks are not reported as supported (Link capability).
 
