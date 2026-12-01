@@ -5,8 +5,28 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **Experimental verdict API:** `xid_from` and `xid_to` in `EvaluateRequest` are
+  now `google.protobuf.Timestamp` fields 6 and 7, at microsecond precision,
+  instead of `int64` Unix seconds in fields 4 and 5, which are reserved. Over
+  HTTP, send RFC 3339 times (`xid_from=2026-11-26T10:00:00.4Z`) instead of
+  integers; regenerate gRPC clients. The server rejects requests that still use
+  the old form. A v0.4 server ignores the new gRPC fields, so upgrade servers
+  before gRPC clients. ([#PRNUM](https://github.com/dsx-ai-factory/health-validation/pull/PRNUM))
+- A `WithCollect` sensor that accepts per-request Xid bounds must implement
+  `WithTimeBounds(from, to *time.Time) (collect.Sensor, error)` instead of taking
+  `*int64` Unix seconds. With the old signature, `serve` rejects requests that
+  set bounds. ([#PRNUM](https://github.com/dsx-ai-factory/health-validation/pull/PRNUM))
+- `--xid-to` accepts only decimal Unix seconds, like `--xid-from`. It no longer
+  accepts hexadecimal, octal, binary, or underscore-separated values, and reads
+  a leading zero as decimal. ([#PRNUM](https://github.com/dsx-ai-factory/health-validation/pull/PRNUM))
+
 ### Features
 
+- `--xid-from` and `--xid-to` accept up to six decimal places, such as
+  `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
+  ([#PRNUM](https://github.com/dsx-ai-factory/health-validation/pull/PRNUM))
 - The verdict gRPC server serves gRPC reflection, so a client can read the
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.

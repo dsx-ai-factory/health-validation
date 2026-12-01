@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	healthv1 "github.com/dsx-ai-factory/health-validation/proto/go/health/v1"
 	"github.com/dsx-ai-factory/health-validation/proto/verdictjson"
@@ -248,6 +249,9 @@ func (service *verdictService) Evaluate(ctx context.Context, request *healthv1.E
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
 	}
+	if err := rejectRemovedFields(request); err != nil {
+		return nil, err
+	}
 	verdict, err := service.handler(ctx, request)
 	if err != nil {
 		return nil, transportError(err)
@@ -259,6 +263,24 @@ func (service *verdictService) Evaluate(ctx context.Context, request *healthv1.E
 		response.request, response.verdict = request, verdict
 	}
 	return verdict, nil
+}
+
+// rejectRemovedFields fails a client built before xid_from and xid_to became
+// timestamps. Protobuf would otherwise ignore its bounds and evaluate the
+// default window.
+func rejectRemovedFields(request *healthv1.EvaluateRequest) error {
+	for unknown := request.ProtoReflect().GetUnknown(); len(unknown) > 0; {
+		number, _, size := protowire.ConsumeField(unknown)
+		if size < 0 {
+			return status.Error(codes.InvalidArgument, "malformed evaluate request")
+		}
+		if number == 4 || number == 5 {
+			return status.Errorf(codes.InvalidArgument,
+				"field %d is removed: xid_from and xid_to are now google.protobuf.Timestamp fields 6 and 7; regenerate the client from verdict.proto", number)
+		}
+		unknown = unknown[size:]
+	}
+	return nil
 }
 
 func transportError(err error) error {

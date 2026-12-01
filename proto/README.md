@@ -8,7 +8,8 @@ It is separate from the raw observation API in `collect/proto`.
 
 Each request evaluates one node. Optional request fields select the scheduling
 cadence, execution context, node identifier, and Xid time bounds (`xid_from` /
-`xid_to`, Unix seconds, window `(from, to]`); omission uses the server's
+`xid_to`, `google.protobuf.Timestamp` with at most microsecond precision, window
+`(from, to]`); omission uses the server's
 defaults. All verdict severities are successful responses. An inability to
 produce a verdict is a transport error. HTTP clients use `GET /verdict` with
 optional query parameters or `POST /verdict` with an `EvaluateRequest` JSON body.
@@ -19,8 +20,15 @@ The fields follow the current catalog
 `schema_version` describes the verdict JSON contract; the `v1` protobuf namespace
 versions the RPC and field-number contract. Clients must check `schema_version`
 before acting. Preserve protobuf field numbers on additive changes; reserve
-removed numbers and names. Breaking RPC or protobuf shape changes require a new
-namespace. The API remains experimental alongside agentkit.
+removed numbers, and removed names that are not reused. While the API is
+experimental, alongside agentkit, a breaking RPC or protobuf shape change may be
+made in place if `CHANGELOG.md` lists it as breaking and the server rejects
+removed request fields instead of ignoring them. Once the API is stable,
+breaking changes require a new namespace.
+
+Fields 4 and 5 of `EvaluateRequest` were `xid_from` and `xid_to` as `int64` Unix
+seconds. The server rejects a request that carries them. A server built before
+the change ignores fields 6 and 7, so upgrade servers before clients.
 
 Enum names deliberately match catalog JSON, including lowercase category,
 maturity, and operational-state names. Required scalar fields carry explicit

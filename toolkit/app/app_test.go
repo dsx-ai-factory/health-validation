@@ -1072,19 +1072,27 @@ func TestXidTimeFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tt := range []struct {
-				flags  []string
-				want79 bool
-				want48 bool
+				flags []string
+				// journal overrides the expected journalctl bounds, which widen
+				// fractional flags outward to whole seconds.
+				journal []string
+				want79  bool
+				want48  bool
 			}{
-				{nil, true, true},
-				{[]string{"--xid-from", "0"}, true, true},
+				{nil, nil, true, true},
+				{[]string{"--xid-from", "0"}, nil, true, true},
 				// --xid-to is inclusive: an entry on the end second is kept, a later one is not.
-				{[]string{"--xid-to", "1792600000"}, true, true},
-				{[]string{"--xid-to", "1792599999"}, false, true},
-				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, false, false},
-				{[]string{"--xid-from", "0008:06:00=1792600000"}, false, true},
-				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, false, false},
-				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, false, true},
+				{[]string{"--xid-to", "1792600000"}, nil, true, true},
+				{[]string{"--xid-to", "1792599999"}, nil, false, true},
+				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, nil, false, false},
+				{[]string{"--xid-from", "0008:06:00=1792600000"}, nil, false, true},
+				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, nil, false, false},
+				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, nil, false, true},
+				// Fractional bounds cut inside a second, at the journal's microsecond.
+				{[]string{"--xid-from", "1792599999.5"}, []string{"--since=@1792599999"}, true, false},
+				{[]string{"--xid-to", "1792599999.000001"}, []string{"--until=@1792600000"}, false, true},
+				{[]string{"--xid-from", "1792599999.999999", "--xid-to", "1792600000"}, []string{"--since=@1792599999", "--until=@1792600000"}, true, false},
+				{[]string{"--xid-from", "0008:06:00=1792599999.999999", "--xid-from", "0009:06:00=1792599998.5"}, nil, true, true},
 			} {
 				a := testApp()
 				var stdout, stderr bytes.Buffer
@@ -1134,7 +1142,9 @@ func TestXidTimeFlags(t *testing.T) {
 				}
 				want := []string{"--dmesg", "--boot", "--no-pager", "--quiet", "--output=json", "--output-fields=MESSAGE", "--all"}
 				perGPU := slices.ContainsFunc(tt.flags, func(value string) bool { return strings.Contains(value, "=") })
-				if !perGPU {
+				if tt.journal != nil {
+					want = append(want, tt.journal...)
+				} else if !perGPU {
 					for i, value := range tt.flags {
 						switch value {
 						case "--xid-from":
@@ -1156,8 +1166,15 @@ func TestInvalidXidTimeFlags(t *testing.T) {
 	for _, command := range []string{"run", "collect"} {
 		for _, flags := range [][]string{
 			{"--xid-from", "invalid"},
-			{"--xid-to", "1.5"},
+			{"--xid-to", "1.1234567"},
+			{"--xid-to", "1."},
+			{"--xid-to", ".5"},
+			{"--xid-to", "1.5x"},
+			{"--xid-to", "1e3"},
+			{"--xid-from", "-0.5"},
+			{"--xid-from", "0008:06:00=1.1234567"},
 			{"--xid-from", "9223372036854775808"},
+			{"--xid-from", "9223372036855"},
 			{"--xid-from", "-1"},
 			{"--xid-to", "0"},
 			{"--xid-to", "-1"},
