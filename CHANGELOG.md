@@ -15,6 +15,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
   ([#370](https://github.com/dsx-ai-factory/health-validation/pull/370))
+- Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
+  remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
+  needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
 
 ## [v0.4.0] - 2026-11-25
 
