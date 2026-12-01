@@ -24,7 +24,7 @@ func GPUAveragePowerDraw() health.CheckDefinition {
 		ExecutionClass:    health.Passive,
 		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra, health.TenantGuest},
 		SchedulingCadence: health.Continuous,
-		Architectures:     []string{"GB200", "GB300", "B200", "B300", "VR"},
+		Architectures:     []string{"B200", "B300", "GB200", "GB300", "VR"},
 
 		ConditionScope:    health.NodeScope,
 		Provenance:        health.NVIDIA,
