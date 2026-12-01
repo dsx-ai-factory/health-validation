@@ -835,6 +835,17 @@ func TestAgentValidatesXidBoundsBeforeClaimedSource(t *testing.T) {
 			}
 		}
 	}
+	for _, request := range []*healthv1.EvaluateRequest{
+		{XidFrom: unixMicro(250_400_001), XidTo: unixMicro(250_400_000)},
+		{XidFrom: unixMicro(250_400_000), XidTo: unixMicro(250_400_000)},
+		{XidFrom: unixMicro(-1)},
+		{XidTo: unixMicro(0)},
+		{XidTo: unixMicro(-1)},
+	} {
+		if _, err := agent.evaluate(context.Background(), request); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("request %v: %v, want InvalidArgument", request, err)
+		}
+	}
 	if source.bounded != 0 {
 		t.Fatalf("claimed source received %d invalid bounds", source.bounded)
 	}

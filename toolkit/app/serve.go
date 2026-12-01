@@ -229,6 +229,17 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		if err != nil {
 			return request, err
 		}
+		// A source checks its inherited bounds; these hold whatever it inherits.
+		epoch := time.Unix(0, 0)
+		if from != nil && from.Before(epoch) {
+			return request, status.Error(codes.InvalidArgument, "invalid xid_from: must not be before the Unix epoch")
+		}
+		if to != nil && !to.After(epoch) {
+			return request, status.Error(codes.InvalidArgument, "invalid xid_to: must be after the Unix epoch")
+		}
+		if from != nil && to != nil && !from.Before(*to) {
+			return request, status.Error(codes.InvalidArgument, "xid_from must be before xid_to")
+		}
 		source := agent.journal
 		claimIndex := -1
 		for i, registered := range agent.app.collectSources {
