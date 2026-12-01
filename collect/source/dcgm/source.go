@@ -51,10 +51,6 @@ type StandaloneOptions struct {
 	// HealthWatch optionally configures health sampling and retention. Nil uses
 	// 30 seconds and 10 minutes. Invalid values affect only health registration.
 	HealthWatch *HealthWatchOptions
-	// Endpoints lists hostengine addresses in order of preference. Each new
-	// connection uses the first that answers. When set, Address and IsSocket
-	// are ignored.
-	Endpoints []Endpoint
 	// Address is the hostengine endpoint. Empty defaults to localhost.
 	Address string
 	// GroupNamePrefix identifies this consumer in DCGM group listings.
@@ -62,6 +58,10 @@ type StandaloneOptions struct {
 	// optional policy group index before the "-fields" suffix for metrics,
 	// or "-health" for its health group. Empty uses "shared-signal-collection".
 	GroupNamePrefix string
+	// Endpoints lists hostengine addresses in order of preference. Each new
+	// connection uses the first that answers. When set, Address and IsSocket
+	// are ignored.
+	Endpoints []Endpoint
 	// IsSocket indicates that Address is a Unix domain socket path.
 	IsSocket bool
 	// LiveMetrics reads metric fields from the driver on each read instead of
