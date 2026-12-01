@@ -37,6 +37,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
 
+### Fixes
+
+- `nvlink_capabilities` no longer marks a node CRITICAL when its NVLinks report
+  SLI unsupported, which data-center GPUs such as B200 do on healthy links.
+  SLI support is still reported in the observed values.
+  ([#397](https://github.com/dsx-ai-factory/health-validation/pull/397))
+
 ## [v0.4.0] - 2026-11-25
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
