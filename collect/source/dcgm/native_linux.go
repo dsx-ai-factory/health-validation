@@ -68,14 +68,55 @@ func newDCGMInitializer[M any](
 }
 
 // Init opens the configured client and preserves native initialization failures.
+// Standalone mode tries each endpoint in order and keeps the first that answers.
+// The attempts are sequential under the caller's one timeout, and go-dcgm sets
+// no connect timeout of its own, so a slow endpoint delays the ones after it.
 func (library *nativeLibrary) Init() (func() error, error) {
+	if library.mode != standaloneMode {
+		return library.initEndpoint(Endpoint{})
+	}
+	endpoints := library.options.Endpoints
+	if len(endpoints) == 0 {
+		endpoints = []Endpoint{{Address: library.options.Address, IsSocket: library.options.IsSocket}}
+	}
+	var failures []error
+	for _, endpoint := range endpoints {
+		cleanup, err := library.initEndpoint(endpoint)
+		if err == nil {
+			return cleanup, nil
+		}
+		if len(endpoints) == 1 {
+			return nil, err
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
+	}
+	return nil, combineEndpointFailures(failures)
+}
+
+// combineEndpointFailures keeps every endpoint's detail but takes the status of
+// the first failure that is not a lost connection, since that endpoint
+// answered; collectionError reads only the first *dcgmError it finds.
+func combineEndpointFailures(failures []error) error {
+	joined := errors.Join(failures...)
+	chosen := &dcgmError{}
+	picked := false
+	for _, failure := range failures {
+		var candidate *dcgmError
+		if errors.As(failure, &candidate) && (!picked || chosen.sourceError == connectionNotValidStatus) {
+			chosen, picked = candidate, true
+		}
+	}
+	return &dcgmError{cause: joined, sourceError: chosen.sourceError, category: chosen.category, detail: joined.Error()}
+}
+
+func (library *nativeLibrary) initEndpoint(endpoint Endpoint) (func() error, error) {
 	var args []string
 	if library.mode == standaloneMode {
 		isSocket := "0"
-		if library.options.IsSocket {
+		if endpoint.IsSocket {
 			isSocket = "1"
 		}
-		args = []string{library.options.Address, isSocket}
+		args = []string{endpoint.Address, isSocket}
 	}
 	// go-dcgm already reference-counts Init and Shutdown. Keep one balanced
 	// release with this source instead of adding another counter.

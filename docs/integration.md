@@ -155,7 +155,7 @@ The binary links NVML via cgo, so it is a Linux artifact and needs the NVIDIA
 driver and `libnvidia-ml` on the host at runtime (and `journalctl` on
 PATH for Xid checks). The GPU power, power-limit, pstate, and throttle checks,
 and `nvlink_fabric`, read DCGM: the node must run the DCGM hostengine (`nv-hostengine`, listening on
-`localhost`) and provide the DCGM 4 client library (`libdcgm.so.4`, from the
+`localhost` unless `HV_DCGM_ADDRESS` names another address) and provide the DCGM 4 client library (`libdcgm.so.4`, from the
 DCGM package). If the hostengine is unreachable or the library is missing,
 those checks report a collection failure, never a PASS; the binary does not
 fall back to NVML for them. Place it on each node (config-management, image bake, or a
@@ -805,6 +805,17 @@ it. That pod has its own network namespace unless `dcgm.hostNetwork` is set, so
 address reports `DCGM_ST_CONNECTION_NOT_VALID`, and embedded mode refuses
 because the check finds the pod's `nv-hostengine`. Use standalone mode with
 `--dcgm-address` set to an address that reaches the pod, such as its pod IP.
+
+The `health-validation` CLI connects to `localhost` by default. Set
+`HV_DCGM_ADDRESS` to an ordered, comma-separated list of hostengine addresses,
+each a `host:port` or `unix:<path>`. Every new connection, at startup and after a
+lost connection, tries them in order and uses the first that answers. This
+covers the GPU Operator's service name changing between modes, for example
+`HV_DCGM_ADDRESS=nvidia-dcgm:5555,nvidia-dcgm-dra:5555`. A single address works
+as before. An invalid list fails every DCGM-backed check with an error naming
+the variable. `scan-one-off-evaluate` takes the same list in `--dcgm-address`;
+`--dcgm-socket` still marks a single plain address as a socket but cannot be
+combined with a list or a `unix:` entry.
 
 The check cannot see DCGM embedded in any other process, including another
 one-shot run that started embedded DCGM at the same time, so do not overlap

@@ -6,6 +6,7 @@ package dcgm
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,10 @@ type StandaloneOptions struct {
 	// HealthWatch optionally configures health sampling and retention. Nil uses
 	// 30 seconds and 10 minutes. Invalid values affect only health registration.
 	HealthWatch *HealthWatchOptions
+	// Endpoints lists hostengine addresses in order of preference. Each new
+	// connection uses the first that answers. When set, Address and IsSocket
+	// are ignored.
+	Endpoints []Endpoint
 	// Address is the hostengine endpoint. Empty defaults to localhost.
 	Address string
 	// GroupNamePrefix identifies this consumer in DCGM group listings.
@@ -129,6 +134,7 @@ func NewStandaloneSource(options StandaloneOptions) *Source {
 	}
 	policy, err := freezeWatchPolicy(options.WatchPolicy)
 	options.WatchPolicy = policy
+	options.Endpoints = slices.Clone(options.Endpoints)
 	healthOptions, healthErr := freezeHealthWatchOptions(options.HealthWatch)
 	options.HealthWatch = healthOptions
 	source := newSource(newNative(options, standaloneMode), &defaultNativeCallMu)
