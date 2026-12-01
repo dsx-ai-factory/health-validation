@@ -20,6 +20,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   GPU it covers. Error messages include the DCGM status.
   The new `dcgm_health` config block sets `update_interval_seconds` and
   `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
+- Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
+  remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
+  needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
 
 ## [v0.4.0] - 2026-11-25
 

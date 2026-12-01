@@ -11,5 +11,5 @@ Every check this build registers, grouped by hardware domain. Each page lists a 
 | [PCIe](/health-validation/reference/checks/pcie) | 1 | PCIe covers PCI Express bus health: link width, speed degradation, and error counters. |
 | [InfiniBand](/health-validation/reference/checks/infiniband) | 2 | InfiniBand covers InfiniBand network health: port state, error rates, and link integrity. |
 | [Node](/health-validation/reference/checks/node) | 1 | Node covers host-wide GPU-system signals that are not bound to any single device — GPU count, driver version, and similar inventory checks. |
-| [Xid](/health-validation/reference/checks/xid) | 100 | Xid covers NVRM Xid fault events logged by the NVIDIA driver to the kernel ring buffer. Xid measurements are collected separately from GPU telemetry and route only to Xid checks. |
+| [Xid](/health-validation/reference/checks/xid) | 103 | Xid covers NVRM Xid fault events logged by the NVIDIA driver to the kernel ring buffer. Xid measurements are collected separately from GPU telemetry and route only to Xid checks. |
 | [CPU](/health-validation/reference/checks/cpu) | 2 | CPU covers host processor inventory and availability signals. |
