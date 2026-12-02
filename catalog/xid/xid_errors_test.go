@@ -82,17 +82,17 @@ func TestXidErrors_ArchitectureCoverage(t *testing.T) {
 		checkID       string
 		architectures []string
 	}{
-		{name: "all generations", checkID: "gpu_xid_46", architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "A100", "VR"}},
-		{name: "HGX and PCIe baseboards, not Grace", checkID: "gpu_xid_54", architectures: []string{"B200", "B300", "H100", "H200", "A100"}},
+		{name: "all generations", checkID: "gpu_xid_46", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "HGX and PCIe baseboards, not Grace", checkID: "gpu_xid_54", architectures: []string{"A100", "H100", "H200", "B200", "B300"}},
 		{name: "Hopper only", checkID: "gpu_xid_136", architectures: []string{"H100", "H200"}},
-		{name: "Hopper, Blackwell and Rubin", checkID: "gpu_xid_110", architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "VR"}},
+		{name: "Hopper, Blackwell and Rubin", checkID: "gpu_xid_110", architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
 		{name: "GB-x00 and Rubin, not HGX", checkID: "gpu_xid_142", architectures: []string{"GB200", "GB300", "VR"}},
-		{name: "NVLink5 is Blackwell and Rubin only", checkID: "gpu_xid_144", architectures: []string{"GB200", "GB300", "B200", "B300", "VR"}},
-		{name: "common warning", checkID: "gpu_xid_8", architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "A100", "VR"}},
-		{name: "Ampere and Hopper warning", checkID: "gpu_xid_80", architectures: []string{"H100", "H200", "A100"}},
-		{name: "Hopper, Blackwell and Rubin warning", checkID: "gpu_xid_96", architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "VR"}},
-		{name: "Blackwell and Rubin warning", checkID: "gpu_xid_126", architectures: []string{"GB200", "GB300", "B200", "B300", "VR"}},
-		{name: "informational all generations", checkID: "gpu_xid_154", architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "A100", "VR"}},
+		{name: "NVLink5 is Blackwell and Rubin only", checkID: "gpu_xid_144", architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "common warning", checkID: "gpu_xid_8", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "Ampere and Hopper warning", checkID: "gpu_xid_80", architectures: []string{"A100", "H100", "H200"}},
+		{name: "Hopper, Blackwell and Rubin warning", checkID: "gpu_xid_96", architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "Blackwell and Rubin warning", checkID: "gpu_xid_126", architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "informational all generations", checkID: "gpu_xid_154", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
 	}
 
 	definitions := make(map[string]health.CheckDefinition)
@@ -227,12 +227,12 @@ func TestXidErrors_WarningArchitectureMatrix(t *testing.T) {
 		codes         []int64
 	}{
 		{
-			architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "A100", "VR"},
+			architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"},
 			codes:         []int64{8, 11, 13, 25, 31, 32, 39, 40, 41, 45, 60, 68, 69, 70, 71, 72, 75, 76, 77, 78, 82, 83, 84, 85, 86, 88, 89, 94},
 		},
-		{architectures: []string{"H100", "H200", "A100"}, codes: []int64{80}},
-		{architectures: []string{"GB200", "GB300", "B200", "B300", "H100", "H200", "VR"}, codes: []int64{96, 97, 98, 99, 100, 101, 102, 103, 104, 105}},
-		{architectures: []string{"GB200", "GB300", "B200", "B300", "VR"}, codes: []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139}},
+		{architectures: []string{"A100", "H100", "H200"}, codes: []int64{80}},
+		{architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}, codes: []int64{96, 97, 98, 99, 100, 101, 102, 103, 104, 105}},
+		{architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}, codes: []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139}},
 	}
 
 	definitions := make(map[string]health.CheckDefinition)
@@ -958,6 +958,34 @@ func TestXidErrors_VerdictScopesAndGroupsEvents(t *testing.T) {
 		if string(got) != string(want) {
 			t.Errorf("%s observed values =\n%s\nwant\n%s", test.checkID, got, want)
 		}
+	}
+}
+
+func TestXidErrors_EvaluatesRawEventsBeforeScoping(t *testing.T) {
+	const checkID = "gpu_xid_13"
+	cat := catalog.NewEmpty(catalog.WithArchitecture("GB200"))
+	cat.MustRegister(health.CheckDefinition{
+		ID:              checkID,
+		Category:        health.Xid,
+		RequiredSignals: []string{xid.SignalEvents},
+		Rules:           []health.Rule{{Expression: "size(events) == 3", Severity: health.Warning}},
+	})
+	m := measurementFor(13, 13, 48)
+	m.Events[0].Message = "NVRM: Xid (PCI:0000:01:00): 13, Graphics SM Warp Exception"
+	m.Events[1].Message = m.Events[0].Message
+
+	v, err := cat.Evaluate(checkID, m)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if v.Severity != health.Warning {
+		t.Errorf("severity = %v, want WARNING from three events", v.Severity)
+	}
+	want := m.Events[0]
+	want.Count = 2
+	got, ok := v.ObservedValues[xid.SignalEvents].([]xid.XidEvent)
+	if !ok || !slices.Equal(got, []xid.XidEvent{want}) {
+		t.Errorf("observed events = %+v, want [%+v]", got, want)
 	}
 }
 

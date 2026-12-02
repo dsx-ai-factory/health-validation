@@ -19,6 +19,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
   needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
 
+### Fixes
+
+- `Catalog.Register` validates CEL rules and message placeholders against
+  each check's required signals and thresholds. Registration rejects invalid
+  CEL, undeclared names, names shared by a signal and a threshold, and rule
+  result types that cannot yield a boolean. Evaluation uses the declared inputs
+  and requires a boolean result. To fix an invalid custom check, declare and
+  supply every signal its rules or messages use. Give thresholds distinct names
+  and update their references in rules, messages, and override configuration.
+  Write each rule as a boolean condition. An invalid check makes `run` and
+  `collect` exit `2` before collecting check signals, and makes `serve` exit
+  `2` before listening. `run` discovers GPU architecture before registration.
+  ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+
 ## [v0.4.0] - 2026-11-25
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
