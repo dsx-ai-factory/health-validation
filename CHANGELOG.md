@@ -32,6 +32,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `collect` exit `2` before collecting check signals, and makes `serve` exit
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+- `ib_port_state` takes `excluded_ports`, a list of ports it does not assess,
+  each as `<device>/<port>` (`mlx5_5/1`, the form the verdict's
+  `affected_components[].checks[].entities` uses) or a bare device name for
+  every port on it. For a port that is deliberately down on every node, such
+  as an unused second port on a north-south NIC, where excluding its whole link
+  layer would also drop the live ports beside it. Like `excluded_link_layers`,
+  a misspelled entry excludes nothing; an excluded port whose state cannot be
+  read still reports UNKNOWN. ([#376](https://github.com/dsx-ai-factory/health-validation/pull/376))
 
 ## [v0.4.0] - 2026-11-25
 
