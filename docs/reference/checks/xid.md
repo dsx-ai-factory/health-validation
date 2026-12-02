@@ -6,7 +6,7 @@ Xid covers NVRM Xid fault events logged by the NVIDIA driver to the kernel ring 
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 38 checks share the properties below and each has one rule.
+These 39 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -65,10 +65,11 @@ These 38 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_120`</nobr> | GPU Xid 120 (GSP error) | <nobr>`120 in xid_counts && xid_counts[120] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_140`</nobr> | GPU Xid 140 (ECC unrecovered error) | <nobr>`140 in xid_counts && xid_counts[140] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_158`</nobr> | GPU Xid 158 (GPU fatal timeout) | <nobr>`158 in xid_counts && xid_counts[158] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_168`</nobr> | GPU Xid 168 (reduced GPU memory capacity) | <nobr>`168 in xid_counts && xid_counts[168] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`service_required`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 14 checks share the properties below and each has one rule.
+These 16 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -103,10 +104,12 @@ These 14 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_143`</nobr> | GPU Xid 143 (GPU initialization error) | <nobr>`143 in xid_counts && xid_counts[143] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_151`</nobr> | GPU Xid 151 (key rotation error) | <nobr>`151 in xid_counts && xid_counts[151] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`restart_os`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_156`</nobr> | GPU Xid 156 (resource retirement event) | <nobr>`156 in xid_counts && xid_counts[156] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_167`</nobr> | GPU Xid 167 (PCIe fatal timeout) | <nobr>`167 in xid_counts && xid_counts[167] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_169`</nobr> | GPU Xid 169 (SEC2 micro-controller halt) | <nobr>`169 in xid_counts && xid_counts[169] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 13 checks share the properties below and each has one rule.
+These 14 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -140,6 +143,7 @@ These 13 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_139`</nobr> | GPU Xid 139 Warning | <nobr>`139 in xid_counts && xid_counts[139] >= occurrences`</nobr> | WARNING | <nobr>`monitor`</nobr>: <nobr>`restart_app`</nobr> |
 | <nobr>`gpu_xid_155`</nobr> | GPU Xid 155 (NVLink SW-defined error) | <nobr>`155 in xid_counts && xid_counts[155] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_159`</nobr> | GPU Xid 159 (CHI non-data error) | <nobr>`159 in xid_counts && xid_counts[159] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_166`</nobr> | GPU Xid 166 (NVLink secure crypto error) | <nobr>`166 in xid_counts && xid_counts[166] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `sub_xid_code_counts`, `events`
 
