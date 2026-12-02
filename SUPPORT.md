@@ -8,7 +8,7 @@ Support under an NVIDIA commercial agreement is governed by that agreement.
 
 | Channel | Best for | Who | Response expectation |
 | --- | --- | --- | --- |
-| [Bug report](https://github.com/dsx-ai-factory/health-validation/issues/new?template=bug.yml) | Incorrect behavior, wrong verdicts, or crashes | Anyone | Maintainers aim to triage within 3–5 business days |
+| [Bug report](https://github.com/dsx-ai-factory/health-validation/issues/new?template=bug.yml) | Incorrect behavior, wrong verdicts, or crashes | Anyone | Maintainers aim to set priority within 7 calendar days |
 | [Documentation request or correction](https://github.com/dsx-ai-factory/health-validation/issues/new?template=documentation.yml) | Missing, unclear, or incorrect documentation | Anyone | Best effort |
 | [GitHub Discussions Q&A](https://github.com/dsx-ai-factory/health-validation/discussions/categories/q-a) | Usage questions | Anyone | Best effort |
 | [Feature request](https://github.com/dsx-ai-factory/health-validation/issues/new?template=feature.yml) | New checks, signals, threshold changes, or other improvements | Anyone | Best effort |
@@ -92,8 +92,9 @@ NVIDIA Health Validation is a **Maintained** project. Its maintainers and
 community provide best-effort upstream support. These are response targets,
 not promises to fix a reported problem:
 
-- Maintainers aim to triage new bug issues within **3–5 business days**. Triage
-  may mean acknowledging the report, requesting details, or confirming a defect.
+- Maintainers aim to set priority on new bug issues within **7 calendar days**.
+  Acknowledging the report, requesting details, or confirming a defect may
+  happen in that window; those actions do not replace setting priority.
 - Pull requests aim to receive an initial response within **5 business days**.
   An initial response is not necessarily a full review.
 - Unanswered questions, documentation requests, and feature proposals are
