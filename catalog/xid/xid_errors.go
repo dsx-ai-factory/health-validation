@@ -370,7 +370,7 @@ var warningClasses = []warningClass{
 		action:        health.MonitorWith(health.RemediationActionRestartApp),
 		architectures: blackwellRubinArchitectures,
 		message:       "GPU Xid %d detected: application-level error. Restart the faulting application.",
-		codes:         []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139},
+		codes:         []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139, 170},
 	},
 }
 
@@ -385,7 +385,7 @@ var infoXids = []int64{
 	53, 55, 56, 57, 58, 59, 61, 63, 65, 66, 67, 73, 81, 87, 90, 91, 92, 93,
 	106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124,
 	125, 137, 138, 141, 152, 153, 157, 160, 161,
-	162, 163, 164, 165, 170, 171, 172,
+	162, 163, 164, 165, 171, 172,
 }
 
 // Checks returns every Xid check shipped with the catalog: one CRITICAL

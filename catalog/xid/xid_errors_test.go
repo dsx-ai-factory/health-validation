@@ -284,6 +284,7 @@ func TestXidErrors_NewArchitectureSpecificChecks(t *testing.T) {
 		{name: "Xid 167 on H100", architecture: "H100", checkID: "gpu_xid_167", code: 167, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 168 on A100", architecture: "A100", checkID: "gpu_xid_168", code: 168, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
 		{name: "Xid 169 on H200", architecture: "H200", checkID: "gpu_xid_169", code: 169, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 170 on GB300", architecture: "GB300", checkID: "gpu_xid_170", code: 170, wantSeverity: health.Warning, wantAction: health.MonitorWith(health.RemediationActionRestartApp)},
 		{name: "Xid 177 on VR", architecture: "VR", checkID: "gpu_xid_177", code: 177, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 180 on VR", architecture: "VR", checkID: "gpu_xid_180", code: 180, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 182 on VR", architecture: "VR", checkID: "gpu_xid_182", code: 182, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
@@ -1264,7 +1265,7 @@ func TestXidErrors_VROnlyCodesSkipOnGB300(t *testing.T) {
 	}
 }
 
-// Xids 166-169 have their own checks. On a GPU the catalog does not list
+// Xids 166-170 have their own checks. On a GPU the catalog does not list
 // for the code, the check skips and neither the informational nor the
 // unknown check reports it.
 func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
@@ -1272,6 +1273,7 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 		architecture string
 		code         int64
 		wantSkipped  bool
+		warning      bool
 	}{
 		{architecture: "GB300", code: 166},
 		{architecture: "H100", code: 166, wantSkipped: true},
@@ -1279,6 +1281,8 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 		{architecture: "A100", code: 167, wantSkipped: true},
 		{architecture: "B200", code: 168},
 		{architecture: "A100", code: 169, wantSkipped: true},
+		{architecture: "VR", code: 170, warning: true},
+		{architecture: "H100", code: 170, wantSkipped: true},
 	}
 	for _, tt := range tests {
 		checkID := fmt.Sprintf("gpu_xid_%d", tt.code)
@@ -1297,8 +1301,12 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 				t.Errorf("%s skipped = %v, want %v", checkID, skipped, tt.wantSkipped)
 			}
 			if !tt.wantSkipped {
-				if v, ok := checkResult(nv, checkID); !ok || v.Severity != health.Critical {
-					t.Errorf("%s = %+v, want CRITICAL", checkID, v)
+				want := health.Critical
+				if tt.warning {
+					want = health.Warning
+				}
+				if v, ok := checkResult(nv, checkID); !ok || v.Severity != want {
+					t.Errorf("%s = %+v, want %v", checkID, v, want)
 				}
 			}
 			for _, id := range []string{informationalID, unknownID} {
