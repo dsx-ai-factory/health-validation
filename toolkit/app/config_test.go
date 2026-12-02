@@ -959,3 +959,12 @@ func TestCollectCommandLeavesDCGMHealthUnwatched(t *testing.T) {
 		t.Errorf("host watch = %+v, want none", got)
 	}
 }
+
+func TestDCGMHealthWarmupIsOneUpdateInterval(t *testing.T) {
+	if got := (DCGMHealthConfig{}).warmup(); got != 30*time.Second {
+		t.Errorf("default warmup = %v, want DCGM's 30s interval", got)
+	}
+	if got := (DCGMHealthConfig{UpdateIntervalSeconds: 5}).warmup(); got != 5*time.Second {
+		t.Errorf("warmup = %v, want the configured 5s interval", got)
+	}
+}

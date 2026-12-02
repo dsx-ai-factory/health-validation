@@ -17,16 +17,17 @@ type system struct {
 	result    string
 	incidents string
 	category  health.Category
+	history   bool
 }
 
 var systems = []system{
-	{SystemPCIe, "PCIe", "No other check covers PCIe errors.", SignalPCIeResult, SignalPCIeIncidents, health.PCIe},
-	{SystemNVLink, "NVLink", "Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.", SignalNVLinkResult, SignalNVLinkIncidents, health.NVLink},
-	{SystemMemory, "Memory", "Covers ECC and page retirement, which are otherwise reported only through Xid checks.", SignalMemoryResult, SignalMemoryIncidents, health.GPU},
-	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMIncidents, health.GPU},
-	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalIncidents, health.GPU},
-	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerIncidents, health.GPU},
-	{SystemDriver, "Driver", "Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverIncidents, health.GPU},
+	{SystemPCIe, "PCIe", "No other check covers PCIe errors.", SignalPCIeResult, SignalPCIeIncidents, health.PCIe, true},
+	{SystemNVLink, "NVLink", "Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.", SignalNVLinkResult, SignalNVLinkIncidents, health.NVLink, false},
+	{SystemMemory, "Memory", "Covers ECC and page retirement, which are otherwise reported only through Xid checks.", SignalMemoryResult, SignalMemoryIncidents, health.GPU, false},
+	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMIncidents, health.GPU, false},
+	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalIncidents, health.GPU, true},
+	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerIncidents, health.GPU, true},
+	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverIncidents, health.GPU, false},
 }
 
 // Checks returns one check per DCGM health system. They are experimental, so
@@ -71,6 +72,14 @@ func check(s system) health.CheckDefinition {
 				RecommendedAction: health.Monitor,
 			},
 		},
+	}
+	if s.history {
+		def.Rules = append(def.Rules, health.Rule{
+			Expression:        fmt.Sprintf("%s == %d", s.result, ResultInsufficientHistory),
+			Severity:          health.Info,
+			Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM has too little history to evaluate the %s system yet.", SignalGPUID, SignalPCIAddress, s.name),
+			RecommendedAction: health.Monitor,
+		})
 	}
 	if s.id == SystemNVLink {
 		// DCGM reports the route-unhealthy flag that nvlink_fabric_health

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
@@ -49,6 +50,16 @@ func DCGMHealth(category health.Category) *dcgmHealthAdapter {
 type dcgmHealthAdapter struct {
 	name     string
 	category health.Category
+	warmup   time.Duration
+}
+
+// WithWarmup returns the adapter reading a system that needs sample history
+// (see [dcgmhealth.NeedsHistory]) as having insufficient history, not as a PASS,
+// until its group has been watched for warmup. Zero turns this off.
+func (a *dcgmHealthAdapter) WithWarmup(warmup time.Duration) *dcgmHealthAdapter {
+	scoped := *a
+	scoped.warmup = warmup
+	return &scoped
 }
 
 func (a *dcgmHealthAdapter) Name() string { return a.name }
@@ -71,6 +82,7 @@ func (a *dcgmHealthAdapter) sourceFailure(err error) health.Measurement {
 
 func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measurement {
 	var report *observation.DCGMHealthReport
+	var observedAt time.Time
 	for _, o := range obs {
 		if o.GetSignalId() != healthsignals.Report.ID() {
 			continue
@@ -82,12 +94,13 @@ func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measu
 			return a.Errored(fmt.Errorf("DCGM health has no value: %s", o.GetNoValue().GetDetail()))
 		case o.GetValue().GetDcgmHealthReport() != nil:
 			report = o.GetValue().GetDcgmHealthReport()
+			observedAt = o.GetObservedAt().AsTime()
 		}
 	}
 	if report == nil {
 		return a.Errored(errors.New("no DCGM health report was collected"))
 	}
-	return a.build(report)
+	return a.build(report, observedAt)
 }
 
 // nodeFailure is an error naming health systems rather than one GPU.
@@ -105,9 +118,10 @@ type gpuHealth struct {
 	pci       string
 	slot      string
 	requested uint64
+	warming   uint64
 }
 
-func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health.Measurement {
+func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observedAt time.Time) []health.Measurement {
 	gpus := make(map[string]*gpuHealth)
 	var order []string
 	var nodeFailures []nodeFailure
@@ -117,6 +131,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 			continue
 		}
 		systems := group.GetSystems()
+		warming := a.warmingSystems(group, observedAt)
 		var members []string
 		for _, entity := range group.GetEntityResults() {
 			ref := entity.GetEntity().GetGpu()
@@ -149,6 +164,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 			}
 			members = append(members, key)
 			g.requested |= systems
+			g.warming |= warming
 			if entity.GroupMember != nil && !entity.GetGroupMember() {
 				g.fail(systems, "GPU is not a member of the DCGM health group")
 			}
@@ -202,6 +218,23 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 		return a.Errored(errors.New("DCGM health report names no GPUs"))
 	}
 	return out
+}
+
+// warmingSystems returns the systems of group that need sample history and have
+// been watched for less than the warm-up. A group with no watch start time is
+// not warming: nothing says how long it has been watched.
+func (a *dcgmHealthAdapter) warmingSystems(group *observation.DCGMHealthGroupResult, observedAt time.Time) uint64 {
+	since := group.GetMonitoredSince()
+	if a.warmup <= 0 || since == nil || observedAt.Sub(since.AsTime()) >= a.warmup {
+		return 0
+	}
+	var bits uint64
+	for _, s := range healthSystems {
+		if dcgmhealth.NeedsHistory(s.system) {
+			bits |= s.bit
+		}
+	}
+	return group.GetSystems() & bits
 }
 
 // nonGPUFailures turns the errors and faults of an entity that is no GPU, such
@@ -330,7 +363,13 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 		case report.GetRequestedSystems()&s.bit == 0 || g.requested&s.bit == 0:
 			m.AddError(g.describe("system not reported by DCGM"), signals...)
 		default:
-			m.Set(s.system, g.worst[s.bit], strings.Join(g.messages[s.bit], "\n"))
+			// With no fault to report, a system that needs history it has not
+			// had yet is not a PASS.
+			result := g.worst[s.bit]
+			if result == dcgmhealth.ResultPass && g.warming&s.bit != 0 {
+				result = dcgmhealth.ResultInsufficientHistory
+			}
+			m.Set(s.system, result, strings.Join(g.messages[s.bit], "\n"))
 		}
 	}
 	return m.Value()

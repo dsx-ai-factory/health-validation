@@ -8,7 +8,7 @@ GPU covers GPU device health: driver-reported events (XID), thermal state, drive
 
 `dcgm_health_driver`
 
-Reports the DCGM passive-health result for the Driver system of each GPU. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports the DCGM passive-health result for the Driver system of each GPU. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
 
 | Property | Value |
 |---|---|
@@ -109,6 +109,9 @@ Reports the DCGM passive-health result for the Power system of each GPU. WARN is
 - **WARNING** when `dcgm_power_result >= 10 && dcgm_power_result < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Power health warning. $\{dcgm_power_incidents\}
   - Action: operational state `monitor`
+- **INFO** when `dcgm_power_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM has too little history to evaluate the Power system yet.
+  - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 
@@ -135,6 +138,9 @@ Reports the DCGM passive-health result for the Thermal system of each GPU. WARN 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Thermal health failure. $\{dcgm_thermal_incidents\}
 - **WARNING** when `dcgm_thermal_result >= 10 && dcgm_thermal_result < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Thermal health warning. $\{dcgm_thermal_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_thermal_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM has too little history to evaluate the Thermal system yet.
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`

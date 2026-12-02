@@ -291,3 +291,37 @@ func TestNVLinkCheckFollowsSharedFabricPolicy(t *testing.T) {
 		}
 	}
 }
+
+// A system that needs sample history reads an adapter's insufficient-history
+// result as INFO with no drain, and a reported fault still wins.
+func TestInsufficientHistoryIsInfoWithoutDrain(t *testing.T) {
+	for _, tc := range []struct {
+		system  dcgmhealth.System
+		checkID string
+	}{
+		{dcgmhealth.SystemPCIe, "dcgm_health_pcie"},
+		{dcgmhealth.SystemThermal, "dcgm_health_thermal"},
+		{dcgmhealth.SystemPower, "dcgm_health_power"},
+	} {
+		if !dcgmhealth.NeedsHistory(tc.system) {
+			t.Errorf("NeedsHistory(%s) = false, want true", tc.system)
+		}
+		warming := gpuMeasurements("GPU-A", "0000:19:00.0", map[dcgmhealth.System]reading{tc.system: {"", dcgmhealth.ResultInsufficientHistory}})
+		got := verdictsFor(t, tc.checkID, warming...)
+		if len(got) != 1 || got[0].Severity != health.Info || got[0].RecommendedAction.OperationalState == health.OperationalDrain {
+			t.Fatalf("%s verdicts = %+v, want one INFO that does not drain", tc.checkID, got)
+		}
+		if !strings.Contains(got[0].Messages[0], "too little history") || !strings.Contains(got[0].Messages[0], "GPU-A") {
+			t.Errorf("%s message = %q, want the GPU and the reason", tc.checkID, got[0].Messages[0])
+		}
+		faulted := gpuMeasurements("GPU-A", "0000:19:00.0", map[dcgmhealth.System]reading{tc.system: {"bad", dcgmhealth.ResultFail}})
+		if got := verdictsFor(t, tc.checkID, faulted...); got[0].Severity != health.Critical {
+			t.Errorf("%s with a FAIL = %v, want CRITICAL", tc.checkID, got[0].Severity)
+		}
+	}
+	for _, system := range []dcgmhealth.System{dcgmhealth.SystemNVLink, dcgmhealth.SystemMemory, dcgmhealth.SystemInfoROM, dcgmhealth.SystemDriver, "unknown"} {
+		if dcgmhealth.NeedsHistory(system) {
+			t.Errorf("NeedsHistory(%s) = true, want false", system)
+		}
+	}
+}

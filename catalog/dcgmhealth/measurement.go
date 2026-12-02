@@ -40,6 +40,11 @@ const (
 	ResultPass int64 = 0
 	ResultWarn int64 = 10
 	ResultFail int64 = 20
+
+	// ResultInsufficientHistory is not a DCGM result. An adapter sets it for a
+	// system that needs sample history DCGM has not collected yet, and for which
+	// it found no fault, so an empty report is not read as a PASS.
+	ResultInsufficientHistory int64 = -1
 )
 
 // System is one DCGM health system.
@@ -224,6 +229,17 @@ func SystemsFor(category health.Category) []System {
 		}
 	}
 	return out
+}
+
+// NeedsHistory reports whether a system's result depends on sample history, so
+// that an empty report soon after the watch started does not show it is healthy.
+func NeedsHistory(id System) bool {
+	for _, s := range systems {
+		if s.id == id {
+			return s.history
+		}
+	}
+	return false
 }
 
 // SystemSignals lists the result and incident signals of one system.

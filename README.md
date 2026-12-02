@@ -580,6 +580,16 @@ category, and every GPU keeps its own results. Several
 of these checks overlap existing ones (`gpu_sensor_throttle` and `gpu_xid_154`
 among them), so a single fault can appear under more than one check ID.
 
+PCIe, thermal and power results depend on sample history. Until DCGM has
+watched a group for one update interval, an empty result for those systems
+reports INFO with a monitor action, not PASS and not a drain, and any fault DCGM
+did report still wins. A one-shot `run` reads a fresh watch, so it reports INFO
+for those three systems unless the hostengine was already watching.
+
+`dcgm_health_driver` needs DCGM 4.5.0 or later. Earlier releases accept the
+driver watch without evaluating it, so on them the check reports PASS without
+having looked. The collector does not yet check the hostengine version.
+
 `dcgm_health_nvlink` runs only on GB200, GB300 and VR, and shares
 `nvlink_fabric_health`'s shared-fabric policy (domain scope, ending in `hold`),
 because DCGM reports the same route-unhealthy flag.

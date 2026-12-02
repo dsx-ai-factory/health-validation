@@ -641,3 +641,59 @@ func TestDCGMHealthFaultKeepsItsOwnGPUsReadError(t *testing.T) {
 		t.Errorf("memory = %v %q, want the FAIL with its own read error noted", a[dcgmhealth.SignalMemoryResult], text)
 	}
 }
+
+// warmingReport is a report of one GPU whose group was watched since 'since',
+// read at second 100.
+func warmingReport(since int64, entity *observation.DCGMHealthEntityResult) *observation.Observation {
+	group := gpuGroup(entity)
+	group.MonitoredSince = timestamppb.New(time.Unix(since, 0))
+	o := reportObservation(report(group))
+	o.ObservedAt = timestamppb.New(time.Unix(100, 0))
+	return o
+}
+
+// Until DCGM has sampled for the warm-up, a history-dependent system with no
+// fault is not a PASS, a system that needs no history still is, and a reported
+// fault still wins.
+func TestDCGMHealthWarmingSystemsAreNotAPass(t *testing.T) {
+	clean := gpuEntity("GPU-A", "0000:19:00.0")
+	adapter := DCGMHealth(health.GPU).WithWarmup(30 * time.Second)
+	values := signalValues(adapter.Build([]*observation.Observation{warmingReport(90, clean)})[0])
+	for _, signal := range []string{dcgmhealth.SignalThermalResult, dcgmhealth.SignalPowerResult} {
+		if values[signal] != dcgmhealth.ResultInsufficientHistory {
+			t.Errorf("%s = %v, want insufficient history", signal, values[signal])
+		}
+	}
+	for _, signal := range []string{dcgmhealth.SignalMemoryResult, dcgmhealth.SignalInfoROMResult, dcgmhealth.SignalDriverResult} {
+		if values[signal] != dcgmhealth.ResultPass {
+			t.Errorf("%s = %v, want PASS: it needs no history", signal, values[signal])
+		}
+	}
+
+	faulted := gpuEntity("GPU-A", "0000:19:00.0", incident(healthsignals.SystemPower, observation.DCGMHealthResultWarn, "near limit"))
+	if v := signalValues(adapter.Build([]*observation.Observation{warmingReport(90, faulted)})[0])[dcgmhealth.SignalPowerResult]; v != dcgmhealth.ResultWarn {
+		t.Errorf("power result = %v, want the reported WARN", v)
+	}
+	pcie := signalValues(DCGMHealth(health.PCIe).WithWarmup(30 * time.Second).Build([]*observation.Observation{warmingReport(90, clean)})[0])
+	if pcie[dcgmhealth.SignalPCIeResult] != dcgmhealth.ResultInsufficientHistory {
+		t.Errorf("PCIe result = %v, want insufficient history", pcie[dcgmhealth.SignalPCIeResult])
+	}
+}
+
+func TestDCGMHealthWarmedUpOrUnknownHistoryIsAPass(t *testing.T) {
+	clean := gpuEntity("GPU-A", "0000:19:00.0")
+	noStart := reportObservation(report(gpuGroup(clean)))
+	noStart.ObservedAt = timestamppb.New(time.Unix(100, 0))
+	for name, tc := range map[string]struct {
+		adapter *dcgmHealthAdapter
+		obs     *observation.Observation
+	}{
+		"watched long enough": {DCGMHealth(health.GPU).WithWarmup(30 * time.Second), warmingReport(70, clean)},
+		"no start time":       {DCGMHealth(health.GPU).WithWarmup(30 * time.Second), noStart},
+		"warm-up off":         {DCGMHealth(health.GPU), warmingReport(99, clean)},
+	} {
+		if v := signalValues(tc.adapter.Build([]*observation.Observation{tc.obs})[0])[dcgmhealth.SignalThermalResult]; v != dcgmhealth.ResultPass {
+			t.Errorf("%s: thermal result = %v, want PASS", name, v)
+		}
+	}
+}
