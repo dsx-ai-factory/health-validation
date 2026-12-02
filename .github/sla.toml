@@ -62,6 +62,7 @@ clock_starts = "label_applied"
 duration = 30
 unit = "calendar_days"
 due_soon = 7
+due_soon_unit = "calendar_days"
 
 [issue_fix.targets."priority/P1"]
 duration = 6
