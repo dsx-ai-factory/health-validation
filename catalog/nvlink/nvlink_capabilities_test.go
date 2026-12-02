@@ -168,6 +168,44 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 	}
 }
 
+// Each capability's require_<capability> threshold decides whether it is
+// graded. Turning one off lets that capability be unsupported without
+// failing the check; turning require_sli on grades SLI like the others.
+func TestNVLinkCapabilities_RequireOverrides(t *testing.T) {
+	cases := []struct {
+		name         string
+		clear        func(*nvlink.NVLinkMeasurement)
+		require      bool
+		wantSeverity health.Severity
+	}{
+		{"p2p", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2P = false }, false, health.Pass},
+		{"sysmem_access", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAccess = false }, false, health.Pass},
+		{"p2p_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2PAtomics = false }, false, health.Pass},
+		{"sysmem_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAtomics = false }, false, health.Pass},
+		{"link", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportLink = false }, false, health.Pass},
+		{"sli", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSLI = false }, true, health.Critical},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cat := fabricCatalog(catalog.WithOverrides(catalog.NewOverrideSet(catalog.Override{
+				CheckID:       "nvlink_capabilities",
+				ThresholdName: "require_" + tc.name,
+				Value:         tc.require,
+			})))
+			m := healthyCapabilities()
+			tc.clear(&m)
+
+			v, err := cat.Evaluate("nvlink_capabilities", m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Severity != tc.wantSeverity {
+				t.Errorf("severity = %v, want %v (require_%s=%v, %s unsupported)", v.Severity, tc.wantSeverity, tc.name, tc.require, tc.name)
+			}
+		})
+	}
+}
+
 // Evaluate requires WithArchitecture; omitting it is an error, not a
 // filter-off pass against the base threshold Value.
 func TestNVLinkCapabilities_NoArchitectureErrors(t *testing.T) {

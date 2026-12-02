@@ -72,7 +72,7 @@ This file provides guidance to AI coding agents when working with code in this r
 | `nvlink_fabric_health` | nvlink | Any fabric-health bit asserted (degraded BW, route recovery/unhealthy, access-timeout recovery) | None |
 | `nvlink_fabric` | nvlink | NVLink fabric not fully registered / fabric state unhealthy | None |
 | `nvlink_bandwidth_count_speed` | nvlink | NVLink count ≠ `expected_link_count` or per-link speed ≠ `expected_speed_mbytes_per_sec` | None |
-| `nvlink_capabilities` | nvlink | A required NVLink capability (P2P, sysmem access/atomics, link) is unsupported; SLI is reported but not graded | None |
+| `nvlink_capabilities` | nvlink | A required NVLink capability (P2P, sysmem access/atomics, link; SLI only if `require_sli`) is unsupported; each has a `require_*` threshold | None |
 | `nvlink_p2p` | nvlink | Unhealthy P2P peer count exceeds `max_unhealthy_p2p_peers` | None |
 | `rdma_linkflap_fatal` | infiniband | Count of mlx5 RDMA link outages (down→up ≥ `min_outage_seconds`) reaches `fatal_flap_threshold` | None |
 | `ib_port_state` | infiniband | A port whose link layer is not in `excluded_link_layers` (empty by default, so InfiniBand and Ethernet alike) has logical state ≠ `expected_ib_state` (ACTIVE) or physical state ≠ `expected_ib_physical_state` (LinkUp). Experimental: reports nothing unless enabled in the config | None |
