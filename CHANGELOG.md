@@ -7,6 +7,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Features
 
+- `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
+  CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
+  WARNING until one link reaches `ecc_occurrences` or `repeat_occurrences`.
+  On A100, any Xid 74 is CRITICAL with `GenericDrain`.
+  ([#311](https://github.com/dsx-ai-factory/health-validation/pull/311))
 - The verdict gRPC server serves gRPC reflection, so a client can read the
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
