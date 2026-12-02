@@ -232,7 +232,7 @@ The catalog includes these check families:
 | `nvlink_p2p` | nvlink | Peer GPUs reachable over NVLink P2P | `max_unhealthy_p2p_peers` |
 | `gpu_pcie_max_link` | pcie | Whether each GPU's maximum PCIe width matches exactly and its maximum generation meets the minimum | `expected_pcie_max_link_width`, `expected_pcie_max_link_generation` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
-| `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `excluded_ports`, `expected_ib_state`, `expected_ib_physical_state` |
 | `ib_fabric_link_layer` | infiniband | CRITICAL if east/west ports mix InfiniBand and Ethernet or no east/west port is identified. | None |
 | `ib_fabric_ports` | infiniband | Whether every east/west port is ACTIVE with its link up, and at least one exists. The check identifies physical adapters by `hca_type` and uses the board ID only for ConnectX-7 and ConnectX-8. | `excluded_ports` |
 | `ib_fabric_bandwidth_per_gpu` | infiniband | Active east/west bandwidth averaged over the node's GPUs. The minimum defaults to 400 Gb/s per GPU on B200 and GB200, 800 on B300 and GB300, and 1600 on VR200. | `min_fabric_gbps_per_gpu` |
