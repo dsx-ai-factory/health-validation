@@ -42,6 +42,8 @@ func TestParseConfig(t *testing.T) {
 	configured := defaults
 	configured.dcgmMode = dcgmModeStandalone
 	configured.dcgmAddress = "10.0.0.1"
+	list := defaults
+	list.dcgmAddress = "a:5555,unix:/run/dcgm.sock"
 
 	tests := []struct {
 		name       string
@@ -62,6 +64,11 @@ func TestParseConfig(t *testing.T) {
 		{name: "explicit standalone with address", args: []string{"--dcgm-mode=STANDALONE", "--dcgm-address=10.0.0.1"}, want: configured},
 		{name: "address", args: []string{"--dcgm-address=10.0.0.1"}, want: configured},
 		{name: "standalone socket", args: []string{"--dcgm-address=/run/nvidia-dcgm/socket", "--dcgm-socket"}, want: socket},
+		{name: "address list", args: []string{"--dcgm-address=a:5555,unix:/run/dcgm.sock"}, want: list},
+		{name: "empty list entry", args: []string{"--dcgm-address=a,,b"}, wantErr: true, wantOutput: "empty address"},
+		{name: "socket flag with list", args: []string{"--dcgm-address=a,b", "--dcgm-socket"}, wantErr: true, wantOutput: "--dcgm-socket applies only to a single address"},
+		{name: "socket flag with unix prefix", args: []string{"--dcgm-address=unix:/run/x", "--dcgm-socket"}, wantErr: true, wantOutput: "--dcgm-socket applies only to a single address"},
+		{name: "socket flag with empty address", args: []string{"--dcgm-address=", "--dcgm-socket"}, wantErr: true, wantOutput: "--dcgm-socket requires a non-empty --dcgm-address"},
 		{name: "embedded with socket off", args: []string{"--dcgm-mode=embedded", "--dcgm-socket=false"}, want: embedded},
 		{name: "socket path as argument", args: []string{"--dcgm-socket", "/run/nvidia-dcgm/socket"}, wantErr: true, wantOutput: `unexpected argument "/run/nvidia-dcgm/socket"`},
 		{name: "flags after an argument", args: []string{"--dcgm-mode=embedded", "x", "--dcgm-address=10.0.0.1"}, wantErr: true, wantOutput: `unexpected argument "x"`},
@@ -137,7 +144,7 @@ func TestNewDCGMSourceSelectsConstructor(t *testing.T) {
 		newEmbeddedSource = dcgmsource.NewEmbeddedSource
 	})
 	newStandaloneSource = func(options dcgmsource.StandaloneOptions) *dcgmsource.Source {
-		called = append(called, fmt.Sprintf("standalone %s socket=%t %s", options.Address, options.IsSocket, options.GroupNamePrefix))
+		called = append(called, fmt.Sprintf("standalone %v %s", options.Endpoints, options.GroupNamePrefix))
 		return dcgmsource.NewStandaloneSource(options)
 	}
 	newEmbeddedSource = func(options dcgmsource.EmbeddedOptions) *dcgmsource.Source {
@@ -147,7 +154,7 @@ func TestNewDCGMSourceSelectsConstructor(t *testing.T) {
 
 	for mode, want := range map[string]string{
 		dcgmModeEmbedded:   "embedded hv",
-		dcgmModeStandalone: "standalone /run/x socket=true hv",
+		dcgmModeStandalone: "standalone [unix:/run/x] hv",
 	} {
 		called = nil
 		_, err := newDCGMSource(config{dcgmMode: mode, dcgmAddress: "/run/x", dcgmSocket: true, dcgmGroupNamePrefix: "hv"}, hostProc(nil))

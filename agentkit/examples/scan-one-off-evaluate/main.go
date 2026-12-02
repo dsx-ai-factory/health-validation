@@ -78,10 +78,10 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags := flag.NewFlagSet("scan-one-off-evaluate", flag.ContinueOnError)
 	flags.SetOutput(output)
 	flags.StringVar(&cfg.architecture, "architecture", "H100", "GPU architecture used to resolve Health Validation checks and thresholds")
-	flags.StringVar(&cfg.dcgmAddress, "dcgm-address", "localhost", "DCGM hostengine address or Unix socket path, for standalone mode only")
+	flags.StringVar(&cfg.dcgmAddress, "dcgm-address", "localhost", "ordered, comma-separated DCGM hostengine addresses (host:port or unix:<path>); the first that answers is used, for standalone mode only")
 	flags.StringVar(&cfg.dcgmGroupNamePrefix, "dcgm-group-name-prefix", "health-validation-evaluate", "prefix used to identify this process in DCGM group listings")
 	flags.StringVar(&cfg.dcgmMode, "dcgm-mode", dcgmModeStandalone, "DCGM mode: standalone connects to a running hostengine; embedded starts DCGM inside this process unless another DCGM engine is visible")
-	flags.BoolVar(&cfg.dcgmSocket, "dcgm-socket", false, "treat dcgm-address as a Unix socket path, for standalone mode only")
+	flags.BoolVar(&cfg.dcgmSocket, "dcgm-socket", false, "treat a single dcgm-address as a Unix socket path, for standalone mode only; use unix:<path> in a list")
 	flags.StringVar(&cfg.nodeID, "node-id", hostname, "node identifier written to the verdict")
 	flags.DurationVar(&cfg.timeout, "source-timeout", collect.DefaultCollectionTimeout, "maximum time for one source operation")
 	if err := flags.Parse(args); err != nil {
@@ -96,6 +96,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	cfg.dcgmMode = strings.ToLower(strings.TrimSpace(cfg.dcgmMode))
 	switch cfg.dcgmMode {
 	case dcgmModeStandalone:
+		_, err = dcgmEndpoints(cfg)
 	case dcgmModeEmbedded:
 		if endpointSet {
 			err = errors.New("--dcgm-address and --dcgm-socket apply only to standalone mode")
@@ -165,6 +166,25 @@ var (
 	newEmbeddedSource   = dcgmsource.NewEmbeddedSource
 )
 
+// dcgmEndpoints resolves --dcgm-address, a list that may name sockets with
+// unix:. The legacy --dcgm-socket marks only a single plain address.
+func dcgmEndpoints(cfg config) ([]dcgmsource.Endpoint, error) {
+	endpoints, err := dcgmsource.ParseEndpoints(cfg.dcgmAddress)
+	if err != nil {
+		return nil, fmt.Errorf("--dcgm-address: %w", err)
+	}
+	if cfg.dcgmSocket {
+		if len(endpoints) == 0 {
+			return nil, errors.New("--dcgm-socket requires a non-empty --dcgm-address")
+		}
+		if len(endpoints) != 1 || endpoints[0].IsSocket {
+			return nil, errors.New("--dcgm-socket applies only to a single address without a unix: prefix; use unix:<path> entries in a list instead")
+		}
+		endpoints[0].IsSocket = true
+	}
+	return endpoints, nil
+}
+
 func newDCGMSource(cfg config, fsys fs.FS) (*dcgmsource.Source, error) {
 	if cfg.dcgmMode == dcgmModeEmbedded {
 		if err := refuseEmbedded(fsys); err != nil {
@@ -172,9 +192,12 @@ func newDCGMSource(cfg config, fsys fs.FS) (*dcgmsource.Source, error) {
 		}
 		return newEmbeddedSource(dcgmsource.EmbeddedOptions{GroupNamePrefix: cfg.dcgmGroupNamePrefix}), nil
 	}
+	endpoints, err := dcgmEndpoints(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return newStandaloneSource(dcgmsource.StandaloneOptions{
-		Address:         cfg.dcgmAddress,
-		IsSocket:        cfg.dcgmSocket,
+		Endpoints:       endpoints,
 		GroupNamePrefix: cfg.dcgmGroupNamePrefix,
 	}), nil
 }
