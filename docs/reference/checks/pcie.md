@@ -18,7 +18,7 @@ Reports the DCGM passive-health result for the PCIe system of each GPU. WARN is 
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_pcie_result`</nobr>, <nobr>`dcgm_pcie_incidents`</nobr> |
 
 **Rules**

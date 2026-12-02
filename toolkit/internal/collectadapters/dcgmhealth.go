@@ -284,6 +284,11 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 						details = append(details, detail)
 					}
 				}
+				// A provisional key carries no values, so a reported fault
+				// travels in the error text.
+				if g.worst[s.bit] > dcgmhealth.ResultPass {
+					details = append(details, fmt.Sprintf("DCGM reported %s health result %d: %s", s.system, g.worst[s.bit], strings.Join(g.messages[s.bit], "; ")))
+				}
 			}
 		}
 		m.AddError(g.describe(strings.Join(details, "; ")), dcgmhealth.MeasurementSignals(category)...)

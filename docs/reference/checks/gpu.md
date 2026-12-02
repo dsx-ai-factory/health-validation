@@ -18,7 +18,7 @@ Reports the DCGM passive-health result for the Driver system of each GPU. WARN i
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_result`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
 
 **Rules**
@@ -45,7 +45,7 @@ Reports the DCGM passive-health result for the InfoROM system of each GPU. WARN 
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_inforom_result`</nobr>, <nobr>`dcgm_inforom_incidents`</nobr> |
 
 **Rules**
@@ -72,7 +72,7 @@ Reports the DCGM passive-health result for the Memory system of each GPU. WARN i
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_result`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
 
 **Rules**
@@ -99,7 +99,7 @@ Reports the DCGM passive-health result for the Power system of each GPU. WARN is
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_power_result`</nobr>, <nobr>`dcgm_power_incidents`</nobr> |
 
 **Rules**
@@ -126,7 +126,7 @@ Reports the DCGM passive-health result for the Thermal system of each GPU. WARN 
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_thermal_result`</nobr>, <nobr>`dcgm_thermal_incidents`</nobr> |
 
 **Rules**

@@ -593,3 +593,17 @@ func TestDCGMHealthFaultSurvivesIncompleteReport(t *testing.T) {
 		t.Errorf("GPU-B failed signals = %v, want its memory system: nothing to report there", failed)
 	}
 }
+
+// A GPU with no UUID cannot carry values, but a fault DCGM reported for it must
+// still reach the operator through the error text.
+func TestDCGMHealthMissingUUIDKeepsReportedFault(t *testing.T) {
+	r := reportObservation(report(gpuGroup(gpuEntity("", "0000:19:00.0",
+		incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"),
+		incident(healthsignals.SystemPCIe, observation.DCGMHealthResultWarn, "replay rate high")))))
+	if text := errorText(buildFor(t, health.GPU, r)[0]); !strings.Contains(text, "memory health result 20: row remap failed") || strings.Contains(text, "replay rate") {
+		t.Errorf("GPU error = %q, want the memory fault and not the PCIe one", text)
+	}
+	if text := errorText(buildFor(t, health.PCIe, r)[0]); !strings.Contains(text, "pcie health result 10: replay rate high") {
+		t.Errorf("PCIe error = %q, want the PCIe fault", text)
+	}
+}
