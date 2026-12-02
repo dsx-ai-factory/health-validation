@@ -529,7 +529,6 @@ def report(
     now=pt(2026, 11, 24, 9),
     cfg=None,
     activity=(),
-    handled=(),
     pr_counts=sd.PRCounts(team=3, awaiting=6, rereview=2, feedback=3),
 ) -> sd.Report:
     cfg = cfg or config()
@@ -549,7 +548,6 @@ def report(
         list(queue),
         list(priority),
         list(activity),
-        list(handled),
         pr_counts=pr_counts,
     )
 
@@ -617,6 +615,14 @@ class ReportTest(unittest.TestCase):
         due_soon = prioritized(1, pt(2026, 12, 1), status=sd.DUE_SOON)
         self.assertTrue(report(priority=[due_soon]).needs_attention)
 
+    def test_team_issues_are_not_all_clear(self):
+        r = report([queued(1, pt(2026, 11, 27, 10), pt(2026, 11, 22), team=True)])
+        self.assertEqual((r.queue, len(r.team)), ((), 1))
+        self.assertTrue(r.needs_attention)
+        self.assertNotIn(sd.ALL_CLEAR, sd.to_markdown(r))
+        texts = [b["text"]["text"] for b in sd.to_slack(r)["blocks"] if "text" in b]
+        self.assertNotIn(sd.ALL_CLEAR, texts)
+
     def test_open_now_and_summary(self):
         queue = [
             queued(1, pt(2026, 11, 20, 10), pt(2026, 11, 16), status=sd.BREACHED),
@@ -677,21 +683,16 @@ class ReportTest(unittest.TestCase):
             3,
         )
         closed = sd.Tally("Issues closed", (), 0)
-        handled = [sd.Ref("Issue #9", "https://github.com/o/r/issues/9")]
-        markdown = sd.to_markdown(report(activity=[closed, merged], handled=handled))
+        markdown = sd.to_markdown(report(activity=[closed, merged]))
         self.assertIn(
             "### Last 24 hours (Mon Nov 23, 9:00 PST to Tue Nov 24, 9:00 PST)", markdown
         )
         self.assertIn(
-            "- Issues closed 0 · PRs merged 3 · Handled, still open 1 · New in queue 0",
+            "- Issues closed 0 · PRs merged 3 · New in queue 0",
             markdown,
         )
         self.assertIn(
             "- PRs merged: [PR #300](https://github.com/o/r/pull/300), +2 more",
-            markdown,
-        )
-        self.assertIn(
-            "- Handled, still open: [Issue #9](https://github.com/o/r/issues/9)",
             markdown,
         )
         self.assertNotIn("Issues closed:", markdown)
@@ -704,9 +705,8 @@ class ReportTest(unittest.TestCase):
         closed = sd.Tally("Issues closed", (ref("Issue", 369),), 1)
         merged = sd.Tally("PRs merged", tuple(ref("PR", n) for n in range(1, 12)), 11)
         unmerged = sd.Tally("PRs closed without merging", (), 0)
-        handled = [ref("PR", 381), ref("Issue", 2)]
         queue = [queued(7, None, pt(2026, 11, 23, 12))]
-        r = report(queue, activity=[closed, merged, unmerged], handled=handled)
+        r = report(queue, activity=[closed, merged, unmerged])
         blocks = sd.to_slack(r)["blocks"][1:]
         texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
         issues = "https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen"
@@ -924,13 +924,9 @@ class ReportTest(unittest.TestCase):
             )
             for n in range(1, 120)
         ]
-        handled = [
-            sd.Ref(f"PR #{n}", f"https://github.com/o/r/pull/{n}") for n in range(1, 26)
-        ]
         payload = sd.to_slack(
             report(
                 queue,
-                handled=handled,
                 cfg=config(digest={"max_items_per_section": 100}),
             )
         )
@@ -941,6 +937,17 @@ class ReportTest(unittest.TestCase):
         self.assertLessEqual(len(blocks), 50)
         self.assertLessEqual(sd.table_chars(blocks), sd.SLACK_TABLE_LIMIT)
         self.assertLessEqual(len(tables(blocks)[0]["rows"]), 100)
+
+    def test_slack_tables_stay_under_the_row_limit(self):
+        queue = [queued(n, None, pt(2026, 11, 19)) for n in range(1, 61)]
+        queue += [queued(n, None, pt(2026, 11, 19), team=True) for n in range(61, 121)]
+        priority = [prioritized(n, pt(2027, 1, 1)) for n in range(200, 320)]
+        r = report(queue, priority, cfg=config(digest={"max_items_per_section": 100}))
+        blocks = sd.table_blocks(r, r.max_items)
+        needs, fixes = tables(blocks)
+        self.assertEqual((len(needs["rows"]), len(fixes["rows"])), (100, 100))
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+        self.assertEqual(sum(t.startswith("…and 21 more.") for t in texts), 2)
 
     def test_markdown_escapes_titles(self):
         q = sd.QueueItem(
@@ -1090,7 +1097,6 @@ class CollectTest(unittest.TestCase):
                 "Issues closed": [],
                 "PRs merged": ["PR #300", "PR #301"],
                 "PRs closed without merging": [],
-                "Handled, still open": ["PR #3", "Issue #12"],
                 "New in queue": ["PR #1"],
             },
         )
@@ -1202,6 +1208,8 @@ def committed_config() -> Path:
 class MainTest(unittest.TestCase):
     def run_main(self, env: dict, *args: str) -> tuple[int, str, str, mock.Mock]:
         base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        # Bazel's runfiles lookup reads environment variables that the test clears.
+        config = str(committed_config())
         with (
             tempfile.NamedTemporaryFile("r", suffix=".md") as summary,
             mock.patch.dict(
@@ -1214,7 +1222,7 @@ class MainTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            code = sd.main(["--config", str(committed_config()), *args])
+            code = sd.main(["--config", config, *args])
             return code, out.getvalue(), summary.read(), collect
 
     def test_actions_reads_masks_and_keeps_the_team_out_of_the_summary(self):

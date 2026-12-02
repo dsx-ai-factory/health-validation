@@ -36,6 +36,8 @@ LINKED_LIMIT = 5
 
 # Slack rejects a message whose table cells add up to more than 10,000 characters
 SLACK_TABLE_LIMIT = 9500
+# Slack allows 100 rows per table, including the header row.
+SLACK_TABLE_ROWS = 99
 BLANK = "—"
 
 # Environment variable holding the team's logins, separated by spaces, commas, or new lines.
@@ -230,7 +232,9 @@ class Report:
 
     @property
     def needs_attention(self) -> bool:
-        return bool(self.queue) or any(p.status for p in self.priority)
+        return (
+            bool(self.queue) or bool(self.team) or any(p.status for p in self.priority)
+        )
 
 
 def plural(n: int, noun: str) -> str:
@@ -821,7 +825,6 @@ def unset_query(cfg: Config) -> str:
 ISSUES_CLOSED = "Issues closed"
 PRS_MERGED = "PRs merged"
 PRS_CLOSED = "PRs closed without merging"
-TRIAGED = "Handled, still open"
 NEW_WAITING = "New in queue"
 
 
@@ -837,7 +840,6 @@ def build_report(
     queue: list[QueueItem],
     priority: list[PriorityItem],
     activity: list[Tally],
-    handled: list[Ref],
     server_url: str = "https://github.com",
     pr_counts: PRCounts = PRCounts(),
 ) -> Report:
@@ -857,10 +859,7 @@ def build_report(
     ordered = sorted(queue, key=queue_order)
     waiting = [replace(q, new=since <= q.entered <= now) for q in ordered if not q.team]
     new = [Ref(q.ref, q.url) for q in waiting if q.new]
-    activity = activity + [
-        Tally(TRIAGED, tuple(handled), len(handled)),
-        Tally(NEW_WAITING, tuple(new), len(new)),
-    ]
+    activity = activity + [Tally(NEW_WAITING, tuple(new), len(new))]
     return Report(
         title=title,
         heading=f"{title} daily digest: {local:%a %b} {local.day}",
@@ -1344,7 +1343,7 @@ def table_blocks(r: Report, limit: int) -> list[dict]:
     s = SLACK
     team = f" + {plural(len(r.team), 'team issue')}" if r.team else ""
     blocks = [mrkdwn(f"*Needs action ({len(r.queue)}{team})*")]
-    shown = list(r.queue[:limit]) + list(r.team[:limit])
+    shown = (list(r.queue[:limit]) + list(r.team[:limit]))[:SLACK_TABLE_ROWS]
     if shown:
         blocks.append(table(QUEUE_HEADER, [queue_row(q, r) for q in shown], wrap=2))
     else:
@@ -1367,6 +1366,7 @@ def table_blocks(r: Report, limit: int) -> list[dict]:
             f"*{r.priority_names} on the board by fix due date ({len(r.priority)})*"
         ),
     ]
+    limit = min(limit, SLACK_TABLE_ROWS)
     if r.priority:
         rows = [priority_row(p, r) for p in r.priority[:limit]]
         blocks.append(table(PRIORITY_HEADER, rows))
@@ -1569,12 +1569,8 @@ def collect(
             ]
         return parse_timeline(events, repo)
 
-    def in_window(at: datetime) -> bool:
-        return start <= at <= end
-
     queue: list[QueueItem] = []
     priority: list[PriorityItem] = []
-    handled: list[Ref] = []
     open_prs = drafts = 0
     standing = {"team": 0, "awaiting": 0, "rereview": 0, "feedback": 0, "exempt": 0}
     for pr in client.paginate(f"/repos/{repo}/pulls", page):
@@ -1598,32 +1594,18 @@ def collect(
             standing["rereview"] += 1
         else:
             standing["feedback"] += 1
-        responses = maintainer_responses(acts, login_of(pr), cfg)
-        if responses and in_window(responses[0].at):
-            handled.append(Ref(f"PR #{pr['number']}", pr["html_url"]))
 
     priorities: list[IssuePriority] = []
     for issue in client.paginate(f"/repos/{repo}/issues", page):
         if "pull_request" in issue:
             continue
         acts = timeline(issue["number"])
-        resolved = issue_priority(issue, cfg)
-        label = resolved.label
-        priorities.append(resolved)
+        priorities.append(issue_priority(issue, cfg))
         queued, prioritized = evaluate_issue(issue, acts, cfg, now)
         if queued and not cfg.is_exempt(login_of(issue)):
             queue.append(queued)
         if prioritized:
             priority.append(prioritized)
-        if label and any(
-            in_window(a.at)
-            and (
-                (a.kind == "label" and a.label in cfg.priority_labels)
-                or (a.kind == "field" and cfg.priority_field)
-            )
-            for a in acts
-        ):
-            handled.append(Ref(f"Issue #{issue['number']}", issue["html_url"]))
 
     activity = []
     for name, query in activity_queries(repo, start, end):
@@ -1641,7 +1623,6 @@ def collect(
         queue,
         priority,
         activity,
-        handled,
         server_url,
         PRCounts(**standing),
     )

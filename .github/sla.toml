@@ -21,8 +21,9 @@ business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 # Left empty on purpose: team logins are supplied from secretswhen the digest runs, and it
 # stops if there are none.
 users = []
-# Pull requests and issues by these accounts have no SLA and are left out of
-# Needs action.
+# Pull requests and issues by these accounts have no reply or prioritization
+# deadline and are left out of Needs action. Their P0/P1 issues still have fix
+# deadlines.
 exempt_authors = ["dependabot[bot]"]
 # Comments matching any of these regular expressions are not a response.
 ignore_comment_patterns = ['^\s*/ok to test\b']
