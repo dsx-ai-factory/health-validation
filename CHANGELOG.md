@@ -18,6 +18,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   (SEC2 micro-controller halt) reset the GPU, and 168 (reduced GPU memory
   capacity) needs service, as NVIDIA's Xid catalog now says; they were
   informational. ([#374](https://github.com/dsx-ai-factory/health-validation/pull/374))
+- Xid 170 (NVLink interrupt in confidential-computing mode) is a WARNING that
+  recommends restarting the application on Blackwell and Rubin GPUs, as
+  NVIDIA's Xid catalog now says; it was informational.
+  ([#399](https://github.com/dsx-ai-factory/health-validation/pull/399))
 
 ### Fixes
 
