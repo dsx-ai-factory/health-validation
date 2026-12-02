@@ -571,8 +571,8 @@ dcgm_health:
 ```
 
 Only an enabled check makes `run` and `serve` read the DCGM health report;
-`collect` does not, because a saved batch cannot yet keep per-GPU health for
-replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
+`collect` leaves them out and says so on stderr, because a saved batch cannot
+yet keep per-GPU health for replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
 the message, though a GPU that also reported a fault keeps it. A failure no GPU
 owns, such as one health system's error or a fault on a non-GPU entity like an
 IMEX domain, is reported once as its own UNKNOWN result for each check in the

@@ -90,7 +90,8 @@ func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measu
 		}
 		switch {
 		case o.GetCollectionError() != nil:
-			return a.Errored(fmt.Errorf("DCGM health collection failed: %s", describeCollectionError(o.GetCollectionError())))
+			f := failureOf(o.GetCollectionError())
+			return a.Errored(failureError{msg: "DCGM health collection failed: " + f.detail, timeout: f.timeout})
 		case o.GetNoValue() != nil:
 			return a.Errored(fmt.Errorf("DCGM health has no value: %s", o.GetNoValue().GetDetail()))
 		case o.GetValue().GetDcgmHealthReport() != nil:
@@ -104,9 +105,32 @@ func (a *dcgmHealthAdapter) Build(obs []*observation.Observation) []health.Measu
 	return a.build(report, observedAt)
 }
 
-// nodeFailure is an error naming health systems rather than one GPU.
-type nodeFailure struct {
+// failure is why DCGM data is missing. A timeout is kept apart from other
+// causes so evaluation recommends retrying the collection, not checking it.
+type failure struct {
 	detail  string
+	timeout bool
+}
+
+func failureOf(err *observation.CollectionError) failure {
+	return failure{detail: describeCollectionError(err), timeout: err.GetCategory() == observation.CollectionErrorCategoryTimeout}
+}
+
+// failureError carries a failure's timeout flag into the measurement's errors.
+type failureError struct {
+	msg     string
+	timeout bool
+}
+
+func (e failureError) Error() string { return e.msg }
+
+func (e failureError) Is(target error) bool {
+	return e.timeout && target == health.ErrCollectionTimeout
+}
+
+// nodeFailure is a failure naming health systems rather than one GPU.
+type nodeFailure struct {
+	failure
 	systems uint64
 }
 
@@ -114,7 +138,7 @@ type nodeFailure struct {
 type gpuHealth struct {
 	messages  map[uint64][]string
 	worst     map[uint64]int64
-	failures  map[uint64][]string
+	failures  map[uint64][]failure
 	uuid      string
 	pci       string
 	slot      string
@@ -158,7 +182,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 			if g == nil {
 				g = &gpuHealth{
 					uuid: ref.GetUuid(), pci: ref.GetBusId(), slot: slot,
-					messages: map[uint64][]string{}, worst: map[uint64]int64{}, failures: map[uint64][]string{},
+					messages: map[uint64][]string{}, worst: map[uint64]int64{}, failures: map[uint64][]failure{},
 				}
 				gpus[key] = g
 				order = append(order, key)
@@ -167,28 +191,28 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 			g.requested |= systems
 			g.warming |= warming
 			if entity.GroupMember != nil && !entity.GetGroupMember() {
-				g.fail(systems, "GPU is not a member of the DCGM health group")
+				g.fail(systems, failure{detail: "GPU is not a member of the DCGM health group"})
 			}
 			for _, e := range entity.GetCollectionErrors() {
-				g.fail(e.GetSystems(), describeCollectionError(e.GetError()))
+				g.fail(e.GetSystems(), failureOf(e.GetError()))
 			}
 			for _, incident := range entity.GetIncidents() {
 				g.add(incident, systems)
 			}
 		}
-		if failure := group.GetCollectionError(); failure != nil {
-			detail := describeCollectionError(failure)
+		if groupErr := group.GetCollectionError(); groupErr != nil {
+			f := failureOf(groupErr)
 			for _, key := range members {
-				gpus[key].fail(systems, detail)
+				gpus[key].fail(systems, f)
 			}
 			// A group that names no GPU has no one to blame, so it covers every GPU.
 			if len(members) == 0 {
-				nodeFailures = append(nodeFailures, nodeFailure{detail: detail, systems: systems})
+				nodeFailures = append(nodeFailures, nodeFailure{failure: f, systems: systems})
 			}
 		}
 	}
-	for system, failure := range report.GetSystemErrors() {
-		nodeFailures = append(nodeFailures, nodeFailure{detail: describeCollectionError(failure), systems: system})
+	for system, systemErr := range report.GetSystemErrors() {
+		nodeFailures = append(nodeFailures, nodeFailure{failure: failureOf(systemErr), systems: system})
 	}
 
 	// A failure no GPU owns is reported once, as a source failure of the
@@ -196,10 +220,12 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 	// beside them.
 	mine := a.systemBits()
 	var unowned []string
+	timeoutOnly := true
 	for _, failure := range nodeFailures {
 		if failure.systems&mine == 0 {
 			continue
 		}
+		timeoutOnly = timeoutOnly && failure.timeout
 		text := systemNames(failure.systems&mine) + ": " + failure.detail
 		if !slices.Contains(unowned, text) {
 			unowned = append(unowned, text)
@@ -213,7 +239,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 	// One source failure however many errors there were: two measurements
 	// under one source key would be ambiguous.
 	if len(unowned) != 0 {
-		out = append(out, a.sourceFailure(fmt.Errorf("DCGM health incomplete for %s", strings.Join(unowned, "; "))))
+		out = append(out, a.sourceFailure(failureError{msg: "DCGM health incomplete for " + strings.Join(unowned, "; "), timeout: timeoutOnly}))
 	}
 	if len(out) == 0 {
 		return a.Errored(errors.New("DCGM health report names no GPUs"))
@@ -244,7 +270,7 @@ func (a *dcgmHealthAdapter) warmingSystems(group *observation.DCGMHealthGroupRes
 func nonGPUFailures(entity *observation.DCGMHealthEntityResult, groupSystems uint64) []nodeFailure {
 	var failures []nodeFailure
 	for _, e := range entity.GetCollectionErrors() {
-		failures = append(failures, nodeFailure{detail: describeCollectionError(e.GetError()), systems: e.GetSystems()})
+		failures = append(failures, nodeFailure{failure: failureOf(e.GetError()), systems: e.GetSystems()})
 	}
 	for _, incident := range entity.GetIncidents() {
 		if incident.NativeHealth != nil && int64(incident.GetNativeHealth()) == dcgmhealth.ResultPass {
@@ -254,7 +280,7 @@ func nonGPUFailures(entity *observation.DCGMHealthEntityResult, groupSystems uin
 		if systems == healthsignals.SystemAll {
 			systems = groupSystems
 		}
-		failures = append(failures, nodeFailure{detail: "DCGM reported a fault on a non-GPU entity: " + incident.GetMessage(), systems: systems})
+		failures = append(failures, nodeFailure{failure: failure{detail: "DCGM reported a fault on a non-GPU entity: " + incident.GetMessage()}, systems: systems})
 	}
 	return failures
 }
@@ -287,12 +313,12 @@ func (g *gpuHealth) add(incident *observation.DCGMHealthIncident, groupSystems u
 		systems = groupSystems
 	}
 	if incident.NativeHealth == nil {
-		g.fail(systems, "DCGM incident has no native health result: "+incident.GetMessage())
+		g.fail(systems, failure{detail: "DCGM incident has no native health result: " + incident.GetMessage()})
 		return
 	}
 	result := int64(incident.GetNativeHealth())
 	if result != dcgmhealth.ResultWarn && result != dcgmhealth.ResultFail && result != dcgmhealth.ResultPass {
-		g.fail(systems, fmt.Sprintf("DCGM incident has unrecognized health result %d: %s", result, incident.GetMessage()))
+		g.fail(systems, failure{detail: fmt.Sprintf("DCGM incident has unrecognized health result %d: %s", result, incident.GetMessage())})
 		return
 	}
 	for _, s := range healthSystems {
@@ -306,16 +332,16 @@ func (g *gpuHealth) add(incident *observation.DCGMHealthIncident, groupSystems u
 	}
 }
 
-func (g *gpuHealth) fail(systems uint64, detail string) {
+func (g *gpuHealth) fail(systems uint64, f failure) {
 	for _, s := range healthSystems {
 		if systems&s.bit != 0 {
-			g.failures[s.bit] = append(g.failures[s.bit], detail)
+			g.failures[s.bit] = append(g.failures[s.bit], f)
 		}
 	}
 }
 
-func (g *gpuHealth) describe(detail string) error {
-	return fmt.Errorf("DCGM health unavailable for GPU %s (PCI %s): %s", cmp.Or(g.uuid, g.slot), g.pci, detail)
+func (g *gpuHealth) describe(f failure) error {
+	return failureError{msg: fmt.Sprintf("DCGM health unavailable for GPU %s (PCI %s): %s", cmp.Or(g.uuid, g.slot), g.pci, f.detail), timeout: f.timeout}
 }
 
 // finish builds the measurement for category. A system the report did not cover
@@ -326,9 +352,9 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 		details := []string{"GPU UUID unavailable"}
 		for _, s := range healthSystems {
 			if slices.Contains(dcgmhealth.SystemsFor(category), s.system) {
-				for _, detail := range g.failures[s.bit] {
-					if !slices.Contains(details, detail) {
-						details = append(details, detail)
+				for _, f := range g.failures[s.bit] {
+					if !slices.Contains(details, f.detail) {
+						details = append(details, f.detail)
 					}
 				}
 				// A provisional key carries no values, so a reported fault
@@ -338,7 +364,7 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 				}
 			}
 		}
-		m.AddError(g.describe(strings.Join(details, "; ")), dcgmhealth.MeasurementSignals(category)...)
+		m.AddError(g.describe(failure{detail: strings.Join(details, "; ")}), dcgmhealth.MeasurementSignals(category)...)
 		m.SetEntityKey(health.ProvisionalEntity("dcgm", g.slot))
 		return m.Value()
 	}
@@ -353,16 +379,16 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 			// A fault DCGM did report outranks data it could not read: the check
 			// is at least that severe, and the gap is named beside the fault.
 			notes := slices.Clone(g.messages[s.bit])
-			for _, detail := range failures {
-				notes = append(notes, "DCGM data incomplete: "+detail)
+			for _, f := range failures {
+				notes = append(notes, "DCGM data incomplete: "+f.detail)
 			}
 			m.Set(s.system, g.worst[s.bit], strings.Join(notes, "\n"))
 		case len(failures) != 0:
-			for _, detail := range failures {
-				m.AddError(g.describe(detail), signals...)
+			for _, f := range failures {
+				m.AddError(g.describe(f), signals...)
 			}
 		case report.GetRequestedSystems()&s.bit == 0 || g.requested&s.bit == 0:
-			m.AddError(g.describe("system not reported by DCGM"), signals...)
+			m.AddError(g.describe(failure{detail: "system not reported by DCGM"}), signals...)
 		default:
 			// With no fault to report, a system that needs history it has not
 			// had yet is not a PASS.

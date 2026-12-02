@@ -17,6 +17,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog/node"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // portCheck is the experimental check these tests lean on.
@@ -217,7 +218,7 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
-			wanted, err := collectionCategories(cat, tc.cfg)
+			wanted, _, err := collectionCategories(cat, tc.cfg)
 			if tc.wantErr {
 				// The error says why the selection came to nothing, not only that it did.
 				if err == nil || !strings.Contains(err.Error(), "selects no checks") || !strings.Contains(err.Error(), portCheck) {
@@ -241,7 +242,7 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collectionCategories(cat, cfg); err != nil {
+	if _, _, err := collectionCategories(cat, cfg); err != nil {
 		t.Errorf("collectionCategories with the default selection: %v", err)
 	}
 }
@@ -378,5 +379,91 @@ func TestExperimentalOffAgreesWithTheCatalog(t *testing.T) {
 				t.Fatalf("compared %d experimental checks, want the port check and the custom one", checked)
 			}
 		})
+	}
+}
+
+// collect cannot save DCGM health for replay, so those checks must not pick a
+// category: the PCIe one would have no adapter and fail the whole collection.
+func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
+	for _, tc := range []struct {
+		cfg         *Config
+		name        string
+		wantErr     string
+		wantSkipped []string
+	}{
+		{
+			name:        "enabled alone",
+			cfg:         &Config{Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}}},
+			wantSkipped: []string{"dcgm_health_pcie"},
+		},
+		{
+			name: "enabled beside other checks",
+			cfg: &Config{
+				Checks:       map[string]map[string]any{"dcgm_health_pcie": {}, "gpu_count": {}},
+				Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}},
+			},
+			wantSkipped: []string{"dcgm_health_pcie"},
+		},
+		{
+			name:    "selected alone",
+			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pcie": {}}, Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}}},
+			wantErr: "collect does not read DCGM health: dcgm_health_pcie; use run or serve",
+		},
+		{
+			name:    "selected alone and also not enabled",
+			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pcie": {}, portCheck: {}}},
+			wantErr: "experimental checks not enabled",
+		},
+		{
+			name: "left off",
+			cfg:  &Config{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cat, _, err := buildCatalog(tc.cfg, nil, "", health.DriverVersion{}, health.TenantGuest)
+			if err != nil {
+				t.Fatalf("buildCatalog: %v", err)
+			}
+			wanted, skipped, err := collectionCategories(cat, tc.cfg)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("collectionCategories = %v, %v; want an error containing %q", wanted, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("collectionCategories: %v", err)
+			}
+			if !slices.Equal(skipped, tc.wantSkipped) {
+				t.Errorf("skipped = %v, want %v", skipped, tc.wantSkipped)
+			}
+			if wanted[health.PCIe] {
+				t.Errorf("wanted = %v, want no PCIe", wanted)
+			}
+		})
+	}
+}
+
+// The README's opt-in config must still produce a batch from collect, with a
+// note saying where the DCGM health checks went.
+func TestCollectCommandSkipsDCGMHealthChecksWithANote(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "operator.yaml")
+	if err := os.WriteFile(path, []byte("experimental:\n  checks:\n    - dcgm_health_pcie\n    - dcgm_health_memory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := cadenceRunApp()
+	var stdout, stderr bytes.Buffer
+	if code := a.collectCommand([]string{"--config", path, "--node-id", testNodeID}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("collect exit = %d; stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "dcgm_health_memory, dcgm_health_pcie") && !strings.Contains(stderr.String(), "dcgm_health_pcie, dcgm_health_memory") {
+		t.Errorf("stderr = %q, want a note naming both skipped checks", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "use run or serve") {
+		t.Errorf("stderr = %q, want it to point to run or serve", stderr.String())
+	}
+	var batch observation.ObservationBatch
+	if err := protojson.Unmarshal(stdout.Bytes(), &batch); err != nil || len(batch.GetObservations()) == 0 {
+		t.Errorf("stdout = %q, %v; want a batch", stdout.String(), err)
 	}
 }

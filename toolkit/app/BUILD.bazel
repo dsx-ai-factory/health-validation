@@ -20,6 +20,7 @@ go_library(
     deps = [
         "//agentkit/verdictserver",
         "//catalog",
+        "//catalog/dcgmhealth",
         "//catalog/health",
         "//collect",
         "//collect/observation",

@@ -30,6 +30,16 @@ var systems = []system{
 	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverIncidents, health.GPU, false},
 }
 
+// IsCheck reports whether id is one of the DCGM health checks.
+func IsCheck(id string) bool {
+	for _, s := range systems {
+		if id == "dcgm_health_"+string(s.id) {
+			return true
+		}
+	}
+	return false
+}
+
 // Checks returns one check per DCGM health system. They are experimental, so
 // they run only when the operator enables them.
 func Checks() []health.CheckDefinition {

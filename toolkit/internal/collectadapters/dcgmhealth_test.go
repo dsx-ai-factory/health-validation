@@ -697,3 +697,74 @@ func TestDCGMHealthWarmedUpOrUnknownHistoryIsAPass(t *testing.T) {
 		}
 	}
 }
+
+func timeoutError(source string) *observation.CollectionError {
+	return &observation.CollectionError{SourceError: source, Category: observation.CollectionErrorCategoryTimeout}
+}
+
+// remediations returns, for each UNKNOWN verdict an evaluation of obs gives,
+// the remediation actions it recommends, keyed by check.
+func remediations(t *testing.T, obs *observation.Observation) map[string][]health.RemediationAction {
+	t.Helper()
+	var measurements []health.Measurement
+	for _, category := range dcgmhealth.Categories() {
+		measurements = append(measurements, buildFor(t, category, obs)...)
+	}
+	nv, err := catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra), catalog.WithAllExperimentalChecks()).EvaluateAll(measurements...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]health.RemediationAction{}
+	for _, v := range nv.CheckResults {
+		if v.Severity == health.Unknown && strings.HasPrefix(v.CheckID, "dcgm_health_") {
+			out[v.CheckID] = append(out[v.CheckID], v.RecommendedAction.RemediationActions...)
+		}
+	}
+	return out
+}
+
+// A collection that only timed out is worth retrying; one with any other
+// cause needs its collection checked. Every path that reports a failure must
+// keep the difference.
+func TestDCGMHealthTimeoutOnlyFailuresRecommendRetry(t *testing.T) {
+	retry := []health.RemediationAction{health.RemediationActionRetryCollection}
+	check := []health.RemediationAction{health.RemediationActionCheckCollection}
+	memberErr := gpuEntity("GPU-A", "0000:19:00.0")
+	memberErr.CollectionErrors = []*observation.DCGMHealthEntityError{{Systems: healthsignals.SystemMemory, Error: timeoutError("DCGM_ST_TIMEOUT")}}
+	groupErr := gpuGroup(gpuEntity("GPU-A", "0000:19:00.0"))
+	groupErr.Systems = healthsignals.SystemMemory
+	groupErr.CollectionError = timeoutError("DCGM_ST_TIMEOUT")
+	noMembers := gpuGroup()
+	noMembers.Systems = healthsignals.SystemMemory
+	noMembers.CollectionError = timeoutError("DCGM_ST_TIMEOUT")
+	systemErr := report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0")))
+	systemErr.SystemErrors = map[uint64]*observation.CollectionError{healthsignals.SystemMemory: timeoutError("DCGM_ST_TIMEOUT")}
+	mixed := report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0")))
+	mixed.SystemErrors = map[uint64]*observation.CollectionError{
+		healthsignals.SystemMemory: timeoutError("DCGM_ST_TIMEOUT"), healthsignals.SystemPower: {SourceError: "DCGM_ST_GENERIC_ERROR"},
+	}
+	wholeReport := reportObservation(nil)
+	wholeReport.Outcome = &observation.Observation_CollectionError{CollectionError: timeoutError("DCGM_ST_TIMEOUT")}
+	wholeReportOther := reportObservation(nil)
+	wholeReportOther.Outcome = &observation.Observation_CollectionError{CollectionError: &observation.CollectionError{SourceError: "DCGM_ST_GENERIC_ERROR"}}
+
+	for name, tc := range map[string]struct {
+		obs  *observation.Observation
+		want []health.RemediationAction
+	}{
+		"whole report timed out":          {wholeReport, retry},
+		"whole report failed otherwise":   {wholeReportOther, check},
+		"a GPU's own read timed out":      {reportObservation(report(gpuGroup(memberErr))), retry},
+		"a GPU's group timed out":         {reportObservation(report(groupErr)), retry},
+		"a group naming no GPU timed out": {reportObservation(report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0")), noMembers)), retry},
+		"a system error timed out":        {reportObservation(systemErr), retry},
+		"timeouts mixed with another":     {reportObservation(mixed), check},
+	} {
+		// The memory check is the one every case's failure touches; a group
+		// that read only memory leaves the other systems unreported for a
+		// different reason.
+		if got := remediations(t, tc.obs)["dcgm_health_memory"]; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: dcgm_health_memory recommends %v, want %v", name, got, tc.want)
+		}
+	}
+}

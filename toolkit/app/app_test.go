@@ -40,7 +40,7 @@ const testNodeID = "node-123"
 
 func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.T) {
 	cat := catalog.New()
-	categories, err := collectionCategories(cat, &Config{})
+	categories, _, err := collectionCategories(cat, &Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.
 }
 
 func TestCollectionCategories(t *testing.T) {
-	categories, err := collectionCategories(catalog.New(), &Config{
+	categories, _, err := collectionCategories(catalog.New(), &Config{
 		Checks: map[string]map[string]any{
 			"gpu_count":     {},
 			"nvlink_active": {},

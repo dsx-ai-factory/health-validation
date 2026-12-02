@@ -325,3 +325,16 @@ func TestInsufficientHistoryIsInfoWithoutDrain(t *testing.T) {
 		}
 	}
 }
+
+func TestIsCheck(t *testing.T) {
+	for _, cd := range dcgmhealth.Checks() {
+		if !dcgmhealth.IsCheck(cd.ID) {
+			t.Errorf("IsCheck(%s) = false, want true", cd.ID)
+		}
+	}
+	for _, id := range []string{"gpu_count", "dcgm_health_unknown", ""} {
+		if dcgmhealth.IsCheck(id) {
+			t.Errorf("IsCheck(%q) = true, want false", id)
+		}
+	}
+}
