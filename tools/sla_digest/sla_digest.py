@@ -1,0 +1,1678 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Post a daily Slack digest of pull requests and issues measured against SLAs."""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import json
+import os
+import re
+import sys
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+UNITS = ("business_days", "calendar_days", "months")
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+BREACHED = "overdue"
+DUE_SOON = "due soon"
+
+NO_REPLY = "No maintainer reply"
+NO_PRIORITY = "No priority"
+MISPRIORITIZED = "Misprioritized"
+
+# Linked pull requests listed per P0/P1 issue.
+LINKED_LIMIT = 5
+
+# Slack rejects a message whose table cells add up to more than 10,000 characters
+SLACK_TABLE_LIMIT = 9500
+# Slack allows 100 rows per table, including the header row.
+SLACK_TABLE_ROWS = 99
+BLANK = "—"
+
+# Environment variable holding the team's logins, separated by spaces, commas, or new lines.
+TEAM_USERS_ENV = "SLA_TEAM_USERS"
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Target:
+    duration: int
+    unit: str
+    due_soon: int = 0
+    due_soon_unit: str = ""
+
+
+@dataclass(frozen=True)
+class BusinessCalendar:
+    tz: ZoneInfo
+    days: frozenset[int]
+
+    def is_business_day(self, d: date) -> bool:
+        return d.weekday() in self.days
+
+    def shift(self, at: datetime, n: int, unit: str) -> datetime:
+        """Move `at` by n units, in local wall-clock time."""
+        local = at.astimezone(self.tz)
+        if unit == "calendar_days":
+            return local + timedelta(days=n)
+        if unit == "months":
+            return add_months(local, n)
+        # A clock that starts on a non-business day, such as a Saturday, starts
+        # at the beginning of the next business day.
+        if n >= 0 and not self.is_business_day(local.date()):
+            d = local.date()
+            while not self.is_business_day(d):
+                d += timedelta(days=1)
+            local = datetime.combine(d, time(), self.tz)
+        step = timedelta(days=1 if n >= 0 else -1)
+        remaining = abs(n)
+        while remaining:
+            local += step
+            if self.is_business_day(local.date()):
+                remaining -= 1
+        return local
+
+
+@dataclass(frozen=True)
+class Config:
+    calendar: BusinessCalendar
+    associations: frozenset[str]
+    users: frozenset[str]
+    exempt_authors: frozenset[str]
+    ignore_comment_patterns: tuple[re.Pattern[str], ...]
+    pr_first_response: Target
+    priority_labels: tuple[str, ...]
+    priority_field: str
+    field_priorities: dict[str, str]
+    issue_priority: Target
+    fix_clock_starts: str
+    fix_targets: dict[str, Target]
+    title: str
+    post_when_empty: bool
+    max_items: int
+
+    def is_team(self, login: str) -> bool:
+        login = login.lower()
+        return login in self.users
+
+    def is_exempt(self, login: str) -> bool:
+        return login.lower() in self.exempt_authors
+
+
+@dataclass(frozen=True)
+class LinkedPR:
+    number: int
+    url: str
+    author: str
+    state: str  # open, draft, merged, closed
+    comments: int
+    updated: datetime | None
+
+    @property
+    def is_open(self) -> bool:
+        return self.state in ("open", "draft")
+
+
+@dataclass(frozen=True)
+class Activity:
+    kind: str  # comment, review, ready, label, field, xref
+    at: datetime
+    login: str = ""
+    association: str = ""
+    bot: bool = False
+    state: str = ""
+    body: str = ""
+    label: str = ""
+    linked: LinkedPR | None = None
+
+
+@dataclass(frozen=True)
+class QueueItem:
+    """A pull request or issue waiting on the team."""
+
+    ref: str
+    url: str
+    title: str
+    author: str
+    owner: str
+    missing: str
+    entered: datetime
+    due: datetime | None = None
+    status: str = ""
+    open_prs: tuple[LinkedPR, ...] = ()
+    team: bool = False
+    # An issue that also has no team reply yet.
+    no_reply: bool = False
+    # Started waiting within this digest's time window (marked 🆕).
+    new: bool = False
+
+
+@dataclass(frozen=True)
+class PriorityItem:
+    """An open issue whose priority has a fix deadline."""
+
+    priority: str
+    ref: str
+    url: str
+    title: str
+    owner: str
+    set_at: datetime
+    due: datetime
+    status: str
+    last_reply: datetime | None
+    linked: tuple[LinkedPR, ...]
+    mismatch: str = ""
+
+
+@dataclass(frozen=True)
+class Ref:
+    ref: str
+    url: str
+
+
+@dataclass(frozen=True)
+class Tally:
+    name: str
+    items: tuple[Ref, ...]
+    total: int
+
+
+@dataclass(frozen=True)
+class PRCounts:
+    """Open, non-draft pull requests by where they stand."""
+
+    team: int = 0
+    awaiting: int = 0  # contributor PRs with no team reply yet
+    feedback: int = 0  # contributor PRs the team has replied to
+    exempt: int = 0  # PRs by exempt authors, such as bots
+
+
+@dataclass(frozen=True)
+class Report:
+    title: str
+    heading: str
+    now: datetime
+    tz: ZoneInfo
+    window: str
+    since: datetime
+    web_url: str
+    # (name, count, search qualifier for exactly those issues, or "" if none)
+    issue_counts: tuple[tuple[str, int, str], ...]
+    open_prs: int
+    drafts: int
+    pr_counts: PRCounts
+    team_logins: tuple[str, ...]
+    exempt_logins: tuple[str, ...]
+    queue: tuple[QueueItem, ...]
+    team: tuple[QueueItem, ...]
+    priority_names: str
+    priority: tuple[PriorityItem, ...]
+    activity: tuple[Tally, ...]
+    max_items: int
+    # (kind, search URL for exactly the new items of that kind)
+    new_links: tuple[tuple[str, str], ...] = ()
+    # (issue ref, URL for exactly its merged PRs)
+    merged_links: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def needs_attention(self) -> bool:
+        return (
+            bool(self.queue) or bool(self.team) or any(p.status for p in self.priority)
+        )
+
+
+def plural(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def add_months(at: datetime, n: int) -> datetime:
+    year, month = divmod(at.month - 1 + n, 12)
+    year += at.year
+    month += 1
+    day = min(at.day, calendar.monthrange(year, month)[1])
+    return at.replace(year=year, month=month, day=day)
+
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _table(raw: dict, key: str, allowed: set[str]) -> dict:
+    value = raw.get(key, {})
+    if not isinstance(value, dict):
+        raise ConfigError(f"{key}: expected a table")
+    unknown = set(value) - allowed
+    if unknown:
+        raise ConfigError(f"{key}: unknown keys {sorted(unknown)}")
+    return value
+
+
+def _int(value: object, name: str, minimum: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise ConfigError(f"{name}: expected an integer >= {minimum}")
+    return value
+
+
+def _strings(value: object, name: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{name}: expected a list of strings")
+    return tuple(value)
+
+
+def _logins(value: object, name: str) -> frozenset[str]:
+    return frozenset(u.lower() for u in _strings(value, name))
+
+
+def _target(raw: object, name: str, extra: frozenset[str] = frozenset()) -> Target:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{name}: expected a table")
+    unknown = set(raw) - {"duration", "unit", "due_soon", "due_soon_unit"} - extra
+    if unknown:
+        raise ConfigError(f"{name}: unknown keys {sorted(unknown)}")
+    duration = _int(raw.get("duration"), f"{name}.duration", 1)
+    unit = raw.get("unit")
+    if unit not in UNITS:
+        raise ConfigError(f"{name}.unit: expected one of {', '.join(UNITS)}")
+    due_soon = _int(raw.get("due_soon", 0), f"{name}.due_soon", 0)
+    due_soon_unit = raw.get("due_soon_unit", unit)
+    if due_soon_unit not in UNITS:
+        raise ConfigError(f"{name}.due_soon_unit: expected one of {', '.join(UNITS)}")
+    if due_soon_unit == unit and due_soon >= duration:
+        raise ConfigError(f"{name}.due_soon: must be less than the duration")
+    return Target(duration, unit, due_soon, due_soon_unit)
+
+
+def parse_config(raw: dict) -> Config:
+    top = {
+        "timezone",
+        "business_days",
+        "maintainers",
+        "pr_first_response",
+        "issue_priority",
+        "issue_fix",
+        "digest",
+    }
+    unknown = set(raw) - top
+    if unknown:
+        raise ConfigError(f"unknown keys {sorted(unknown)}")
+
+    try:
+        tz = ZoneInfo(raw.get("timezone", "UTC"))
+    except (KeyError, ValueError) as e:
+        raise ConfigError(f"timezone: {e}") from e
+
+    day_names = _strings(raw.get("business_days", list(WEEKDAYS[:5])), "business_days")
+    if not day_names or any(d not in WEEKDAYS for d in day_names):
+        raise ConfigError(f"business_days: expected a non-empty subset of {WEEKDAYS}")
+    cal = BusinessCalendar(tz, frozenset(WEEKDAYS.index(d) for d in day_names))
+
+    m = _table(
+        raw,
+        "maintainers",
+        {
+            "associations",
+            "users",
+            "exempt_authors",
+            "ignore_comment_patterns",
+        },
+    )
+    try:
+        patterns = tuple(
+            re.compile(p, re.IGNORECASE)
+            for p in _strings(
+                m.get("ignore_comment_patterns", []),
+                "maintainers.ignore_comment_patterns",
+            )
+        )
+    except re.error as e:
+        raise ConfigError(f"maintainers.ignore_comment_patterns: {e}") from e
+
+    if "pr_first_response" not in raw:
+        raise ConfigError("pr_first_response: required")
+    if "issue_priority" not in raw:
+        raise ConfigError("issue_priority: required")
+    pr_target = _target(raw["pr_first_response"], "pr_first_response")
+    ip = raw["issue_priority"]
+    priority_target = _target(
+        ip,
+        "issue_priority",
+        frozenset({"labels", "field", "field_values"}),
+    )
+    labels = _strings(ip.get("labels", []), "issue_priority.labels")
+    if not labels:
+        raise ConfigError("issue_priority.labels: expected at least one label")
+    field = ip.get("field", "")
+    if not isinstance(field, str):
+        raise ConfigError("issue_priority.field: expected a string")
+    field_values = ip.get("field_values", {})
+    if not isinstance(field_values, dict) or not all(
+        isinstance(v, str) for v in field_values.values()
+    ):
+        raise ConfigError("issue_priority.field_values: expected a table of labels")
+    for value, label in field_values.items():
+        if label not in labels:
+            raise ConfigError(
+                f"issue_priority.field_values.{value}: not one of issue_priority.labels"
+            )
+    if field_values and not field:
+        raise ConfigError("issue_priority.field: required with field_values")
+
+    fix = _table(raw, "issue_fix", {"clock_starts", "targets"})
+    clock_starts = fix.get("clock_starts", "label_applied")
+    if clock_starts not in ("label_applied", "opened"):
+        raise ConfigError("issue_fix.clock_starts: expected label_applied or opened")
+    targets_raw = fix.get("targets", {})
+    if not isinstance(targets_raw, dict):
+        raise ConfigError("issue_fix.targets: expected a table")
+    targets = {}
+    for label, value in targets_raw.items():
+        if label not in labels:
+            raise ConfigError(
+                f"issue_fix.targets.{label}: not one of issue_priority.labels"
+            )
+        targets[label] = _target(value, f"issue_fix.targets.{label}")
+
+    d = _table(
+        raw,
+        "digest",
+        {"title", "post_when_empty", "max_items_per_section"},
+    )
+    post_when_empty = d.get("post_when_empty", True)
+    if not isinstance(post_when_empty, bool):
+        raise ConfigError("digest.post_when_empty: expected true or false")
+
+    return Config(
+        calendar=cal,
+        associations=frozenset(
+            _strings(
+                m.get("associations", []),
+                "maintainers.associations",
+            )
+        ),
+        users=_logins(m.get("users", []), "maintainers.users"),
+        exempt_authors=_logins(
+            m.get("exempt_authors", []), "maintainers.exempt_authors"
+        ),
+        ignore_comment_patterns=patterns,
+        pr_first_response=pr_target,
+        priority_labels=labels,
+        priority_field=field,
+        field_priorities=dict(field_values),
+        issue_priority=priority_target,
+        fix_clock_starts=clock_starts,
+        fix_targets=targets,
+        title=str(d.get("title", "")),
+        post_when_empty=post_when_empty,
+        max_items=_int(
+            d.get("max_items_per_section", 25), "digest.max_items_per_section", 1
+        ),
+    )
+
+
+def is_bot(user: dict | None) -> bool:
+    if not user:
+        return False
+    return user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
+
+
+def linked_pr(source: dict, repo: str) -> LinkedPR | None:
+    """Return the same-repository pull request a cross-reference came from."""
+    item = source.get("issue") or {}
+    pull = item.get("pull_request")
+    if source.get("type") != "issue" or pull is None or not item.get("number"):
+        return None
+    full_name = (item.get("repository") or {}).get("full_name", "")
+    if full_name.lower() != repo.lower():
+        return None
+    if pull.get("merged_at"):
+        state = "merged"
+    elif item.get("state") == "closed":
+        state = "closed"
+    else:
+        state = "draft" if item.get("draft") else "open"
+    updated = item.get("updated_at")
+    return LinkedPR(
+        number=item["number"],
+        url=item.get("html_url", ""),
+        author=(item.get("user") or {}).get("login", ""),
+        state=state,
+        comments=int(item.get("comments") or 0),
+        updated=parse_time(updated) if updated else None,
+    )
+
+
+def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
+    kinds = {
+        "ready_for_review": "ready",
+        "labeled": "label",
+        # These events do not say which field changed or to what.
+        "issue_field_added": "field",
+        "issue_field_changed": "field",
+    }
+    out = []
+    for e in events:
+        event = e.get("event")
+        if event in ("commented", "reviewed"):
+            when = (
+                e.get("created_at") if event == "commented" else e.get("submitted_at")
+            )
+            if not when:
+                continue  # A pending review has no submission time.
+            user = e.get("user") or {}
+            out.append(
+                Activity(
+                    kind="comment" if event == "commented" else "review",
+                    at=parse_time(when),
+                    login=user.get("login", ""),
+                    association=e.get("author_association") or "",
+                    bot=is_bot(user),
+                    state=(e.get("state") or "").lower(),
+                    body=e.get("body") or "",
+                )
+            )
+        elif event == "cross-referenced" and e.get("created_at"):
+            linked = linked_pr(e.get("source") or {}, repo)
+            if linked:
+                out.append(
+                    Activity(kind="xref", at=parse_time(e["created_at"]), linked=linked)
+                )
+        elif event in kinds and e.get("created_at"):
+            actor = e.get("actor") or {}
+            out.append(
+                Activity(
+                    kind=kinds[event],
+                    at=parse_time(e["created_at"]),
+                    login=actor.get("login", ""),
+                    bot=is_bot(actor),
+                    label=(e.get("label") or {}).get("name", ""),
+                )
+            )
+    out.sort(key=lambda a: a.at)
+    return out
+
+
+def linked_prs(acts: Iterable[Activity]) -> tuple[LinkedPR, ...]:
+    by_number = {a.linked.number: a.linked for a in acts if a.linked}
+    return tuple(by_number[n] for n in sorted(by_number))
+
+
+def is_response(a: Activity, author: str, cfg: Config) -> bool:
+    if a.kind not in ("comment", "review") or a.bot or not a.login:
+        return False
+    login = a.login.lower()
+    if login == author.lower():
+        return False
+    if login not in cfg.users and a.association not in cfg.associations:
+        return False
+    if a.kind == "comment" and any(
+        p.search(a.body) for p in cfg.ignore_comment_patterns
+    ):
+        return False
+    return True
+
+
+def maintainer_responses(
+    acts: Iterable[Activity], author: str, cfg: Config
+) -> list[Activity]:
+    return [a for a in acts if is_response(a, author, cfg)]
+
+
+def deadline(cal: BusinessCalendar, target: Target, start: datetime) -> datetime:
+    return cal.shift(start, target.duration, target.unit)
+
+
+def sla_status(
+    cal: BusinessCalendar, target: Target, due: datetime, now: datetime
+) -> str:
+    if now >= due:
+        return BREACHED
+    if target.due_soon and now >= cal.shift(
+        due, -target.due_soon, target.due_soon_unit
+    ):
+        return DUE_SOON
+    return ""
+
+
+def login_of(item: dict) -> str:
+    return (item.get("user") or {}).get("login", "")
+
+
+def assignees(item: dict) -> list[str]:
+    return [u["login"] for u in item.get("assignees") or [] if u.get("login")]
+
+
+def pr_start(pr: dict, acts: list[Activity]) -> datetime:
+    """When the first-response clock starts: opened, or last marked ready."""
+    ready = [a.at for a in acts if a.kind == "ready"]
+    return ready[-1] if ready else parse_time(pr["created_at"])
+
+
+def evaluate_pr(
+    pr: dict, acts: list[Activity], cfg: Config, now: datetime
+) -> QueueItem | None:
+    author = login_of(pr)
+    # Drafts and team PRs have no first-reply deadline.
+    if pr.get("draft") or cfg.is_team(author):
+        return None
+    start = pr_start(pr, acts)
+
+    def item(missing: str, entered: datetime, **extra) -> QueueItem:
+        return QueueItem(
+            ref=f"PR #{pr['number']}",
+            url=pr["html_url"],
+            title=pr.get("title", ""),
+            author=author,
+            owner=", ".join(assignees(pr)) or "none",
+            missing=missing,
+            entered=entered,
+            **extra,
+        )
+
+    responses = maintainer_responses(acts, author, cfg)
+    # A reply to the draft doesn't count as the first reply to the finished PR.
+    if any(a.at >= start for a in responses):
+        return None
+    due = deadline(cfg.calendar, cfg.pr_first_response, start)
+    status = sla_status(cfg.calendar, cfg.pr_first_response, due, now)
+    return item(NO_REPLY, start, due=due, status=status)
+
+
+@dataclass(frozen=True)
+class IssuePriority:
+    label: str | None  # the priority label in effect, from a label or the field
+    from_field: bool = False
+    mismatch: str = ""  # set when the label and the field disagree
+    misprioritized: str = ""  # a field value that is not one of field_values
+    labeled: str | None = None  # the priority label on the issue, if any
+    field: str = ""  # the priority field value on the issue, if any
+
+
+def field_value(issue: dict, name: str) -> str:
+    for v in issue.get("issue_field_values") or []:
+        if v.get("issue_field_name") == name:
+            return (v.get("single_select_option") or {}).get("name") or ""
+    return ""
+
+
+def issue_priority(issue: dict, cfg: Config) -> IssuePriority:
+    """The more urgent of the priority label and the priority field.
+
+    `priority_labels` is ordered most urgent first.
+    """
+    names = {label.get("name") for label in issue.get("labels") or []}
+    label = next((p for p in cfg.priority_labels if p in names), None)
+    value = field_value(issue, cfg.priority_field) if cfg.priority_field else ""
+    mapped = cfg.field_priorities.get(value)
+    mismatch = ""
+    if label and value and mapped != label:
+        mismatch = f"label {short_priority(label)}, field {value}"
+    found = [p for p in (label, mapped) if p]
+    best = min(found, key=cfg.priority_labels.index) if found else None
+    return IssuePriority(
+        label=best,
+        from_field=best is not None and best != label,
+        mismatch=mismatch,
+        misprioritized=value if best is None else "",
+        labeled=label,
+        field=value,
+    )
+
+
+def short_priority(label: str) -> str:
+    return label.rsplit("/", 1)[-1]
+
+
+def evaluate_issue(
+    issue: dict, acts: list[Activity], cfg: Config, now: datetime
+) -> tuple[QueueItem | None, PriorityItem | None]:
+    opened = parse_time(issue["created_at"])
+    resolved = issue_priority(issue, cfg)
+    priority = resolved.label
+    linked = linked_prs(acts)
+    open_prs = tuple(p for p in linked if p.is_open)
+    owners = assignees(issue) or list(dict.fromkeys(p.author for p in open_prs))
+    owner = ", ".join(o for o in owners if o) or "none"
+    ref = f"Issue #{issue['number']}"
+    url = issue["html_url"]
+    title = issue.get("title", "")
+
+    if priority is None:
+        author = login_of(issue)
+        team = cfg.is_team(author)
+        due = deadline(cfg.calendar, cfg.issue_priority, opened)
+        queued = QueueItem(
+            ref=ref,
+            url=url,
+            title=title,
+            author=author,
+            owner=owner,
+            missing=(
+                f"{MISPRIORITIZED} ({resolved.misprioritized})"
+                if resolved.misprioritized
+                else NO_PRIORITY
+            ),
+            entered=opened,
+            open_prs=open_prs,
+            team=team,
+            due=due,
+            status=sla_status(cfg.calendar, cfg.issue_priority, due, now),
+            # Team issues need a priority but no first reply.
+            no_reply=not team and not maintainer_responses(acts, author, cfg),
+        )
+        return queued, None
+    target = cfg.fix_targets.get(priority)
+    if target is None:
+        return None, None
+
+    if resolved.from_field:
+        # GitHub doesn't record which field changed, so use the latest change to any field.
+        applied = [a.at for a in acts if a.kind == "field"]
+    else:
+        applied = [a.at for a in acts if a.kind == "label" and a.label == priority]
+    set_at = applied[-1] if applied else opened
+    start = set_at if cfg.fix_clock_starts == "label_applied" else opened
+    due = deadline(cfg.calendar, target, start)
+    replies = maintainer_responses(acts, login_of(issue), cfg)
+    return None, PriorityItem(
+        priority=short_priority(priority),
+        ref=ref,
+        url=url,
+        title=title,
+        owner=owner,
+        set_at=set_at,
+        due=due,
+        status=sla_status(cfg.calendar, target, due, now),
+        last_reply=replies[-1].at if replies else None,
+        linked=linked,
+        mismatch=resolved.mismatch,
+    )
+
+
+def activity_window(
+    cal: BusinessCalendar, now: datetime
+) -> tuple[datetime, datetime, str]:
+    """The time since this hour on the previous business day.
+
+    Back-to-back weekday digests leave no gaps, and Monday's covers the weekend.
+    """
+    end = now.astimezone(cal.tz).replace(microsecond=0)
+    start = cal.shift(end, -1, "business_days")
+    label = "Last 24 hours" if _one_day(start, end) else f"Since {start:%A}"
+    return start, end, f"{label} ({describe_time(start)} to {describe_time(end)})"
+
+
+def _one_day(start: datetime, end: datetime) -> bool:
+    return start.date() == end.date() - timedelta(days=1)
+
+
+def describe_time(at: datetime) -> str:
+    return f"{at:%a %b} {at.day}, {at.hour}:{at:%M %Z}"
+
+
+def activity_queries(
+    repo: str, start: datetime, end: datetime
+) -> list[tuple[str, str]]:
+    span = f"{start.isoformat()}..{end.isoformat()}"
+    base = f"repo:{repo}"
+    return [
+        (ISSUES_CLOSED, f"{base} is:issue is:closed closed:{span}"),
+        (PRS_MERGED, f"{base} is:pr is:merged merged:{span}"),
+        (PRS_CLOSED, f"{base} is:pr is:closed is:unmerged closed:{span}"),
+    ]
+
+
+def search_ref(item: dict) -> Ref:
+    kind = "PR" if "pull_request" in item else "Issue"
+    return Ref(f"{kind} #{item['number']}", item["html_url"])
+
+
+def search_term(value: str) -> str:
+    return f'"{value}"' if " " in value or "," in value else value
+
+
+def field_qualifier(cfg: Config) -> str:
+    return f"field.{search_term(cfg.priority_field.lower())}"
+
+
+def field_values_for(cfg: Config, label: str) -> list[str]:
+    return [v for v, mapped in cfg.field_priorities.items() if mapped == label]
+
+
+def priority_queries(
+    cfg: Config, priorities: list[IssuePriority]
+) -> list[tuple[str, str]]:
+    """A search qualifier per priority label that finds exactly the issues counted.
+
+    GitHub search mishandles OR across a label and a field, so a priority set
+    partly by label and partly by field gets no qualifier (and no link).
+    """
+    out = []
+    for label in cfg.priority_labels:
+        counted = [x.label == label for x in priorities]
+        values = field_values_for(cfg, label)
+        by_field = [x.field in values for x in priorities]
+        by_label = [x.labeled == label for x in priorities]
+        if values and counted == by_field:
+            qualifier = f"{field_qualifier(cfg)}:{','.join(map(search_term, values))}"
+        elif counted == by_label:
+            qualifier = f"label:{search_term(label)}"
+        else:
+            qualifier = ""
+        out.append((label, qualifier))
+    return out
+
+
+def unset_query(cfg: Config) -> str:
+    """Issues with no priority label and no field value that maps to one."""
+    parts = [f"-label:{search_term(p)}" for p in cfg.priority_labels]
+    if cfg.field_priorities:
+        values = ",".join(map(search_term, cfg.field_priorities))
+        parts.append(f"-{field_qualifier(cfg)}:{values}")
+    return " ".join(parts)
+
+
+ISSUES_CLOSED = "Issues closed"
+PRS_MERGED = "PRs merged"
+PRS_CLOSED = "PRs closed without merging"
+NEW_WAITING = "New in queue"
+
+
+def build_report(
+    cfg: Config,
+    repo: str,
+    now: datetime,
+    since: datetime,
+    window: str,
+    priorities: list[IssuePriority],
+    open_prs: int,
+    drafts: int,
+    queue: list[QueueItem],
+    priority: list[PriorityItem],
+    activity: list[Tally],
+    server_url: str = "https://github.com",
+    pr_counts: PRCounts = PRCounts(),
+) -> Report:
+    local = now.astimezone(cfg.calendar.tz)
+    title = cfg.title or repo
+    counts = [
+        (short_priority(p), sum(x.label == p for x in priorities), qualifier)
+        for p, qualifier in priority_queries(cfg, priorities)
+    ]
+    counts.append(
+        ("no priority", sum(x.label is None for x in priorities), unset_query(cfg))
+    )
+
+    def queue_order(q: QueueItem) -> tuple:
+        return (q.due is None, q.due or q.entered, q.entered)
+
+    ordered = sorted(queue, key=queue_order)
+    waiting = [replace(q, new=since <= q.entered <= now) for q in ordered if not q.team]
+    new = [Ref(q.ref, q.url) for q in waiting if q.new]
+    activity = activity + [Tally(NEW_WAITING, tuple(new), len(new))]
+    return Report(
+        title=title,
+        heading=f"{title} daily digest: {local:%a %b} {local.day}",
+        now=now,
+        tz=cfg.calendar.tz,
+        window=window,
+        since=since,
+        web_url=f"{server_url.rstrip('/')}/{repo}",
+        issue_counts=tuple(counts),
+        open_prs=open_prs,
+        drafts=drafts,
+        pr_counts=pr_counts,
+        team_logins=tuple(sorted(cfg.users)),
+        exempt_logins=tuple(sorted(cfg.exempt_authors)),
+        queue=tuple(waiting),
+        team=tuple(q for q in ordered if q.team),
+        priority_names="/".join(
+            short_priority(p) for p in cfg.priority_labels if p in cfg.fix_targets
+        ),
+        priority=tuple(sorted(priority, key=lambda p: p.due)),
+        activity=tuple(activity),
+        max_items=cfg.max_items,
+    )
+
+
+@dataclass(frozen=True)
+class Style:
+    link: Callable[[str, str], str]
+    text: Callable[[str], str]
+
+
+def slack_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def markdown_escape(text: str) -> str:
+    return (
+        text.replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+SLACK = Style(lambda ref, url: f"<{url}|{ref}>", slack_escape)
+MARKDOWN = Style(lambda ref, url: f"[{ref}]({url})", markdown_escape)
+
+
+def shorten(text: str, limit: int = 90) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def short_date(at: datetime, r: Report) -> str:
+    local = at.astimezone(r.tz)
+    if local.year == r.now.astimezone(r.tz).year:
+        return f"{local:%m-%d}"
+    return f"{local:%Y-%m-%d}"
+
+
+def days_until(at: datetime, r: Report) -> int:
+    return (at.astimezone(r.tz).date() - r.now.astimezone(r.tz).date()).days
+
+
+def search_url(r: Report, page: str, query: str) -> str:
+    return f"{r.web_url}/{page}?q={urllib.parse.quote_plus(query)}"
+
+
+def issues_link(r: Report, s: Style, text: str, qualifier: str = "") -> str:
+    query = f"is:issue is:open {qualifier}".strip()
+    return s.link(text, search_url(r, "issues", query))
+
+
+def prs_link(r: Report, s: Style, text: str, qualifier: str = "") -> str:
+    query = f"is:pr is:open {qualifier}".strip()
+    return s.link(text, search_url(r, "pulls", query))
+
+
+def author_term(login: str) -> str:
+    # Search names app accounts app/<name>, not <name>[bot].
+    if login.endswith("[bot]"):
+        return f"author:app/{login.removesuffix('[bot]')}"
+    return f"author:{login}"
+
+
+def author_qualifiers(r: Report) -> tuple[str, str, str]:
+    """Search qualifiers for non-draft PRs by the team, by exempt authors, and by
+    everyone else ("" when a group is empty)."""
+
+    def any_of(logins: tuple[str, ...]) -> str:
+        terms = [author_term(login) for login in logins]
+        return f"-is:draft ({' OR '.join(terms)})" if terms else ""
+
+    excluded = " ".join(
+        f"-{author_term(login)}" for login in r.team_logins + r.exempt_logins
+    )
+    return (
+        any_of(r.team_logins),
+        any_of(r.exempt_logins),
+        f"-is:draft {excluded}".strip(),
+    )
+
+
+def bots_part(r: Report, s: Style, exempt_q: str) -> str:
+    """The exempt-author PR count, or "" when no authors are exempt."""
+    if not exempt_q:
+        return ""
+    return prs_link(r, s, plural(r.pr_counts.exempt, "bot"), exempt_q)
+
+
+def open_now_line(r: Report, s: Style) -> str:
+    issues = sum(n for _, n, _ in r.issue_counts)
+    by_priority = " · ".join(
+        issues_link(r, s, f"{name} {n}", qualifier) if qualifier else f"{name} {n}"
+        for name, n, qualifier in r.issue_counts
+    )
+    c = r.pr_counts
+    contributors = c.awaiting + c.feedback
+    team_q, exempt_q, contributors_q = author_qualifiers(r)
+    team = f"{c.team} team"
+    team = prs_link(r, s, team, team_q) if team_q else team
+    if bots := bots_part(r, s, exempt_q):
+        team += f" · {bots}"
+    contributed = prs_link(r, s, f"{contributors} from contributors", contributors_q)
+    # The reply-based groups have no GitHub search equivalent, so no links.
+    standing = (
+        f"{c.awaiting} awaiting first reply · {c.feedback} with reviewer feedback"
+    )
+    return (
+        f"{issues_link(r, s, f'Issues {issues}')} ({by_priority}) · "
+        f"{prs_link(r, s, f'PRs {r.open_prs}')} "
+        f"({prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')} · {team} · "
+        f"{contributed}: {standing}) · "
+        f"Total {issues + r.open_prs}"
+    )
+
+
+def activity_lines(r: Report, s: Style) -> list[str]:
+    lines = [" · ".join(f"{t.name} {t.total}" for t in r.activity)]
+    for t in r.activity:
+        if not t.total:
+            continue
+        lines.append(f"{t.name}: {ref_list(t, r.max_items, s, x_ref)}")
+    return lines
+
+
+def x_ref(x: Ref) -> str:
+    return x.ref
+
+
+def ref_list(t: Tally, limit: int, s: Style, text: Callable[[Ref], str]) -> str:
+    refs = [s.link(text(x), x.url) for x in t.items[:limit]]
+    if t.total > len(refs):
+        refs.append(f"+{t.total - len(refs)} more")
+    return ", ".join(refs)
+
+
+def slack_time(at: datetime) -> str:
+    return f"{at:%a %b} {at.day} {at:%H:%M}"
+
+
+def slack_window(r: Report) -> str:
+    start, end = r.since.astimezone(r.tz), r.now.astimezone(r.tz)
+    return f"{slack_time(start)} → {slack_time(end)} {end:%Z}"
+
+
+# Marks for the configured priorities, most urgent first.
+PRIORITY_MARKS = ("🔴", "🟠", "🟡")
+
+
+def slack_open_now(r: Report) -> str:
+    s = SLACK
+    issues = sum(n for _, n, _ in r.issue_counts)
+    marks = list(PRIORITY_MARKS[: len(r.issue_counts) - 1]) + ["⚪"]
+    names = [name for name, _, _ in r.issue_counts[:-1]] + ["not prioritized"]
+    by_priority = [
+        f"{mark} " + (issues_link(r, s, f"{n} {name}", q) if q else f"{n} {name}")
+        for mark, name, (_, n, q) in zip(marks, names, r.issue_counts)
+    ]
+    c = r.pr_counts
+    team_q, exempt_q, contributors_q = author_qualifiers(r)
+    team = f"{c.team} team"
+    team = prs_link(r, s, team, team_q) if team_q else team
+    contributors = prs_link(
+        r,
+        s,
+        plural(c.awaiting + c.feedback, "contributor"),
+        contributors_q,
+    )
+    by_author = [
+        f"📝 {prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')}",
+        f"👥 {team}",
+        f"🌍 {contributors}",
+    ]
+    if bots := bots_part(r, s, exempt_q):
+        by_author.append(f"🤖 {bots}")
+    total_issues = issues_link(r, s, plural(issues, "issue"))
+    total_prs = prs_link(r, s, plural(r.open_prs, "PR"))
+    return "\n".join(
+        (
+            f"*Open now: {issues + r.open_prs}*",
+            "  ·  ".join([f"*{total_issues}*", *by_priority]),
+            "  ·  ".join([f"*{total_prs}*", *by_author]),
+        )
+    )
+
+
+def slack_activity(r: Report) -> str:
+    by_name = {t.name: t for t in r.activity}
+
+    def total(name: str) -> int:
+        return by_name[name].total if name in by_name else 0
+
+    heading = (
+        "Last 24h"
+        if _one_day(r.since.astimezone(r.tz), r.now.astimezone(r.tz))
+        else f"Since {r.since.astimezone(r.tz):%A}"
+    )
+    span = (
+        f"{r.since.astimezone(r.tz).isoformat()}.."
+        f"{r.now.astimezone(r.tz).replace(microsecond=0).isoformat()}"
+    )
+    closed = SLACK.link(
+        f"Closed issues {total(ISSUES_CLOSED)}",
+        search_url(r, "issues", f"is:issue is:closed closed:{span}"),
+    )
+    merged = SLACK.link(
+        f"Merged PRs {total(PRS_MERGED)}",
+        search_url(r, "pulls", f"is:pr is:merged merged:{span}"),
+    )
+    new = by_name[NEW_WAITING].items if NEW_WAITING in by_name else ()
+    new_prs = sum(x.ref.startswith("PR ") for x in new)
+    links = dict(r.new_links)
+
+    def new_count(kind: str, n: int) -> str:
+        text = plural(n, kind.lower() if kind == "Issue" else kind)
+        return SLACK.link(text, links[kind]) if kind in links else text
+
+    return (
+        f"*{heading}* ({slack_window(r)})\n"
+        f"✅ {closed}   🚀 {merged}   "
+        f"🆕 {NEW_WAITING} {len(new)} "
+        f"({new_count('Issue', len(new) - new_prs)} · {new_count('PR', new_prs)})"
+    )
+
+
+def pr_links(prs: Iterable[LinkedPR], s: Style) -> str:
+    return ", ".join(s.link(f"PR #{p.number}", p.url) for p in prs)
+
+
+def queue_line(q: QueueItem, r: Report, s: Style) -> str:
+    parts = [f"{s.link(q.ref, q.url)} {s.text(shorten(q.title))}", q.missing]
+    if q.no_reply:
+        parts.append(NO_REPLY)
+    if q.due:
+        due = f"SLA due {short_date(q.due, r)}"
+        parts.append(f"{due} ({q.status})" if q.status else due)
+    parts += [f"owner: {s.text(q.owner)}", f"author: {s.text(q.author)}"]
+    if q.open_prs:
+        parts.append(f"open PRs: {pr_links(q.open_prs, s)}")
+    return " · ".join(parts)
+
+
+def fix_due(p: PriorityItem, r: Report) -> str:
+    days = days_until(p.due, r)
+    if p.due <= r.now:
+        left = f"overdue by {plural(-days, 'day')}" if days < 0 else "overdue"
+    else:
+        left = f"{plural(days, 'day')} left"
+    return f"fix due {short_date(p.due, r)} ({left})"
+
+
+def linked_detail(p: LinkedPR, r: Report, s: Style) -> str:
+    detail = [p.state, plural(p.comments, "comment")]
+    if p.updated:
+        detail.append(f"last activity {short_date(p.updated, r)}")
+    return f"{s.link(f'PR #{p.number}', p.url)} ({', '.join(detail)})"
+
+
+def linked_summary(prs: tuple[LinkedPR, ...], r: Report, s: Style) -> str:
+    """Open pull requests first, then the most recently active."""
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    ordered = sorted(
+        prs, key=lambda p: (not p.is_open, -(p.updated or oldest).timestamp())
+    )
+    shown = [linked_detail(p, r, s) for p in ordered[:LINKED_LIMIT]]
+    if len(prs) > LINKED_LIMIT:
+        shown.append(f"+{len(prs) - LINKED_LIMIT} more")
+    return ", ".join(shown) or "none"
+
+
+def priority_line(p: PriorityItem, r: Report, s: Style) -> str:
+    reply = short_date(p.last_reply, r) if p.last_reply else "none"
+    linked = linked_summary(p.linked, r, s)
+    return " · ".join(
+        [
+            f"{p.priority} (priority mismatch: {p.mismatch})"
+            if p.mismatch
+            else p.priority,
+            f"{s.link(p.ref, p.url)} {s.text(shorten(p.title))}",
+            f"owner: {s.text(p.owner)}",
+            f"priority set {short_date(p.set_at, r)}",
+            fix_due(p, r),
+            f"last team reply {reply}",
+            f"linked PRs: {linked}",
+        ]
+    )
+
+
+def capped(lines: list[str], limit: int) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    return lines[:limit] + [f"…and {len(lines) - limit} more"]
+
+
+def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
+    queue = [queue_line(q, r, s) for q in r.queue] or ["Nothing needs action."]
+    sections = [
+        ("Open now", [open_now_line(r, s)]),
+        (r.window, activity_lines(r, s)),
+        (f"Needs action ({len(r.queue)})", capped(queue, r.max_items)),
+    ]
+    if r.team:
+        sections.append(
+            (
+                f"Team issues without a priority ({len(r.team)})",
+                capped([queue_line(q, r, s) for q in r.team], r.max_items),
+            )
+        )
+    if r.priority_names:
+        lines = [priority_line(p, r, s) for p in r.priority]
+        sections.append(
+            (
+                f"{r.priority_names} issues by fix due date ({len(r.priority)})",
+                capped(lines, r.max_items) or [f"No open {r.priority_names} issues."],
+            )
+        )
+    return sections
+
+
+ALL_CLEAR = "✅ Nothing is waiting on the team, and every P0/P1 fix is on track."
+
+
+def mrkdwn(text: str) -> dict:
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+
+
+def raw_cell(text: str) -> dict:
+    return {"type": "raw_text", "text": text or BLANK}
+
+
+def rich_cell(*parts: str | tuple[str, str]) -> dict:
+    """Plain strings are text; (text, url) pairs are links."""
+    elements = [
+        {"type": "link", "text": p[0], "url": p[1]}
+        if isinstance(p, tuple)
+        else {"type": "text", "text": p}
+        for p in parts
+        if p
+    ] or [{"type": "text", "text": BLANK}]
+    return {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": elements}],
+    }
+
+
+def table(header: tuple[str, ...], rows: list[list[dict]], wrap: int = -1) -> dict:
+    block: dict = {"type": "table", "rows": [[raw_cell(h) for h in header]] + rows}
+    if wrap >= 0:
+        # Slack rejects null here, though its docs show it; {} gives a column the default.
+        block["column_settings"] = [{}] * wrap + [{"is_wrapped": True}]
+    return block
+
+
+def status_marker(status: str) -> str:
+    return {BREACHED: "🔴", DUE_SOON: "🟡"}.get(status, "")
+
+
+def number_link(ref: str, url: str) -> tuple[str, str]:
+    return f"#{ref.rsplit('#', 1)[-1]}", url
+
+
+def pr_number_links(prs: Iterable[LinkedPR]) -> list[str | tuple[str, str]]:
+    parts: list[str | tuple[str, str]] = []
+    for i, p in enumerate(prs):
+        parts += ([" "] if i else []) + [(f"#{p.number}", p.url)]
+    return parts
+
+
+WAITING_FOR = {NO_REPLY: "First reply", NO_PRIORITY: "Priority"}
+
+
+def waiting_for(q: QueueItem) -> str:
+    if q.missing.startswith(MISPRIORITIZED):
+        text = "Fix priority"
+    else:
+        text = WAITING_FOR.get(q.missing, q.missing)
+    return f"{text} + first reply" if q.no_reply else text
+
+
+def queue_row(q: QueueItem, r: Report) -> list[dict]:
+    kind = q.ref.split()[0]
+    if q.team:
+        kind = "Team PR" if kind == "PR" else "Team issue"
+    due = short_date(q.due, r) if q.due else ""
+    marks = status_marker(q.status) + ("🆕" if q.new else "")
+    return [
+        raw_cell(kind),
+        rich_cell(f"{marks} " if marks else "", number_link(q.ref, q.url)),
+        raw_cell(shorten(q.title, 60)),
+        raw_cell(waiting_for(q)),
+        raw_cell(due),
+        raw_cell(q.author),
+        raw_cell("" if q.owner == "none" else q.owner),
+        rich_cell(*pr_number_links(q.open_prs)),
+    ]
+
+
+def days_left(p: PriorityItem, r: Report) -> str:
+    if p.due > r.now:
+        return str(days_until(p.due, r))
+    days = days_until(p.due, r)
+    return f"overdue {-days}d" if days < 0 else "overdue"
+
+
+def compact_linked(prs: tuple[LinkedPR, ...], merged_url: str = "") -> dict:
+    """Open pull requests as links, then a count of the merged ones."""
+    open_prs = [p for p in prs if p.is_open]
+    parts = pr_number_links(open_prs[:3])
+    if len(open_prs) > 3:
+        parts.append(f" · +{len(open_prs) - 3} open")
+    merged = sum(p.state == "merged" for p in prs)
+    if merged:
+        if parts:
+            parts.append(" · ")
+        text = f"{merged} merged"
+        parts.append((text, merged_url) if merged_url else text)
+    return rich_cell(*parts) if parts else raw_cell("none")
+
+
+def priority_row(p: PriorityItem, r: Report) -> list[dict]:
+    priority = f"{status_marker(p.status)} {p.priority}".strip()
+    if p.mismatch:
+        priority += f" ⚠️ {p.mismatch}"
+    return [
+        raw_cell(priority),
+        rich_cell(number_link(p.ref, p.url)),
+        raw_cell(shorten(p.title, 50)),
+        raw_cell(p.owner),
+        raw_cell(short_date(p.due, r)),
+        raw_cell(days_left(p, r)),
+        raw_cell(short_date(p.last_reply, r) if p.last_reply else "⚠️ none"),
+        compact_linked(p.linked, dict(r.merged_links).get(p.ref, "")),
+    ]
+
+
+QUEUE_HEADER = (
+    "Type",
+    "Item",
+    "Title",
+    "Waiting for",
+    "Due",
+    "Author",
+    "Owner",
+    "Open PRs",
+)
+PRIORITY_HEADER = (
+    "Priority",
+    "Issue",
+    "Title",
+    "Owner",
+    "Fix due",
+    "Days left",
+    "Last team reply",
+    "Linked PRs",
+)
+
+
+def table_blocks(r: Report, limit: int) -> list[dict]:
+    """The Needs action and P0/P1 tables, at most `limit` rows per group."""
+    s = SLACK
+    team = f" + {plural(len(r.team), 'team issue')}" if r.team else ""
+    blocks = [mrkdwn(f"*Needs action ({len(r.queue)}{team})*")]
+    shown = (list(r.queue[:limit]) + list(r.team[:limit]))[:SLACK_TABLE_ROWS]
+    if shown:
+        blocks.append(table(QUEUE_HEADER, [queue_row(q, r) for q in shown], wrap=2))
+    else:
+        blocks.append(mrkdwn("Nothing needs action."))
+    hidden = len(r.queue) + len(r.team) - len(shown)
+    if hidden:
+        issues = search_url(r, "issues", "is:issue is:open")
+        pulls = search_url(r, "pulls", "is:pr is:open")
+        blocks.append(
+            mrkdwn(
+                f"…and {hidden} more. Full lists: {s.link('open issues', issues)}"
+                f" · {s.link('open PRs', pulls)}"
+            )
+        )
+    if not r.priority_names:
+        return blocks
+    blocks += [
+        {"type": "divider"},
+        mrkdwn(
+            f"*{r.priority_names} on the board by fix due date ({len(r.priority)})*"
+        ),
+    ]
+    limit = min(limit, SLACK_TABLE_ROWS)
+    if r.priority:
+        rows = [priority_row(p, r) for p in r.priority[:limit]]
+        blocks.append(table(PRIORITY_HEADER, rows))
+    else:
+        blocks.append(mrkdwn(f"No open {r.priority_names} issues."))
+    if len(r.priority) > limit:
+        url = search_url(r, "issues", "is:issue is:open")
+        blocks.append(
+            mrkdwn(f"…and {len(r.priority) - limit} more. {s.link('Open issues', url)}")
+        )
+    return blocks
+
+
+def table_chars(blocks: list[dict]) -> int:
+    """Characters in table cells, counting link URLs to stay on the safe side."""
+
+    def count(node: object) -> int:
+        if isinstance(node, dict):
+            return sum(
+                len(v) if k in ("text", "url") and isinstance(v, str) else count(v)
+                for k, v in node.items()
+            )
+        if isinstance(node, list):
+            return sum(count(v) for v in node)
+        return 0
+
+    return sum(count(b["rows"]) for b in blocks if b["type"] == "table")
+
+
+def to_slack(r: Report) -> dict:
+    local = r.now.astimezone(r.tz)
+    header = f"📊 {r.title} — Daily Summary · {local:%a %b} {local.day}"
+    blocks: list[dict] = [
+        {"type": "header", "text": {"type": "plain_text", "text": header}},
+        {"type": "divider"},
+    ]
+    if not r.needs_attention:
+        blocks.append(mrkdwn(ALL_CLEAR))
+    blocks += [mrkdwn(slack_open_now(r)), mrkdwn(slack_activity(r))]
+    limit = r.max_items
+    tables = table_blocks(r, limit)
+    while limit > 1 and table_chars(tables) > SLACK_TABLE_LIMIT:
+        limit -= 1
+        tables = table_blocks(r, limit)
+    return {"text": r.heading, "blocks": blocks + tables}
+
+
+def to_markdown(r: Report) -> str:
+    out = [f"## {r.heading}", ""]
+    if not r.needs_attention:
+        out += [ALL_CLEAR, ""]
+    for heading, lines in report_sections(r, MARKDOWN):
+        out.append(f"### {heading}")
+        out += [f"- {line}" for line in lines]
+        out.append("")
+    return "\n".join(out)
+
+
+class GitHubClient:
+    def __init__(self, api_url: str, token: str) -> None:
+        self.api_url = api_url.rstrip("/")
+        self.headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "sla-digest",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def _get(self, url: str) -> tuple[object, str]:
+        request = urllib.request.Request(url, headers=self.headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response), response.headers.get("Link", "")
+
+    def paginate(self, path: str, params: dict[str, str]) -> Iterator[dict]:
+        url: str | None = f"{self.api_url}{path}?{urllib.parse.urlencode(params)}"
+        while url:
+            data, link = self._get(url)
+            yield from data  # type: ignore[misc]
+            match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+            url = match.group(1) if match else None
+
+    def search(self, query: str, limit: int) -> tuple[list[dict], int]:
+        """Return the oldest `limit` matches (at most 100) and the total count."""
+        params = urllib.parse.urlencode(
+            {
+                "q": query,
+                "sort": "created",
+                "order": "asc",
+                "per_page": str(max(1, min(limit, 100))),
+            }
+        )
+        data, _ = self._get(f"{self.api_url}/search/issues?{params}")
+        return data["items"][:limit], int(data["total_count"])  # type: ignore[index]
+
+    def matches(self, query: str) -> set[int] | None:
+        """Numbers matched by `query` as the web search runs it, or None."""
+        params = urllib.parse.urlencode(
+            {"q": query, "advanced_search": "true", "per_page": "100"}
+        )
+        try:
+            data, _ = self._get(f"{self.api_url}/search/issues?{params}")
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+        items = data["items"]  # type: ignore[index]
+        if int(data["total_count"]) != len(items):  # type: ignore[index]
+            return None
+        return {int(i["number"]) for i in items}
+
+
+def exact_search_url(
+    client: GitHubClient,
+    repo: str,
+    r: Report,
+    page: str,
+    qualifier: str,
+    numbers: list[int],
+) -> str:
+    """A search URL for exactly `numbers`, or "" if GitHub search can't give one.
+
+    Search has no number qualifier, and bare numbers also match text, so a
+    number-list search is used only after it returns exactly those items.
+    """
+    if not numbers or len(numbers) > 50:
+        return ""
+    query = f"{qualifier} {' '.join(map(str, numbers))}"
+    if client.matches(f"repo:{repo} {query}") != set(numbers):
+        return ""
+    return search_url(r, page, query)
+
+
+def new_item_links(
+    client: GitHubClient, repo: str, r: Report
+) -> tuple[tuple[str, str], ...]:
+    """Links to exactly the new issues and PRs, where GitHub search finds them."""
+    new = next((t.items for t in r.activity if t.name == NEW_WAITING), ())
+    links = []
+    for kind, page, qualifier in (
+        ("Issue", "issues", "is:issue is:open"),
+        ("PR", "pulls", "is:pr is:open"),
+    ):
+        numbers = [
+            int(x.ref.rsplit("#", 1)[-1]) for x in new if x.ref.startswith(f"{kind} ")
+        ]
+        if url := exact_search_url(client, repo, r, page, qualifier, numbers):
+            links.append((kind, url))
+    return tuple(links)
+
+
+# Most searches spent on "N merged" links; GitHub allows 30 searches a minute.
+MERGED_SEARCHES = 20
+
+
+def merged_links(
+    client: GitHubClient, repo: str, r: Report
+) -> tuple[tuple[str, str], ...]:
+    """(issue ref, link to its merged PRs) for the P0/P1 rows shown.
+
+    Falls back to the issue itself, which lists its linked PRs, when no search
+    finds exactly the merged ones.
+    """
+    links = []
+    searches = 0
+    for p in r.priority[: r.max_items]:
+        merged = [x for x in p.linked if x.state == "merged"]
+        if not merged:
+            continue
+        url = merged[0].url if len(merged) == 1 else ""
+        if not url and searches < MERGED_SEARCHES:
+            searches += 1
+            numbers = sorted(x.number for x in merged)
+            url = exact_search_url(client, repo, r, "pulls", "is:pr is:merged", numbers)
+        links.append((p.ref, url or p.url))
+    return tuple(links)
+
+
+def collect(
+    client: GitHubClient,
+    repo: str,
+    cfg: Config,
+    now: datetime,
+    server_url: str = "https://github.com",
+) -> Report:
+    page = {"state": "open", "per_page": "100"}
+    start, end, window = activity_window(cfg.calendar, now)
+
+    def timeline(number: int, pull: bool = False) -> list[Activity]:
+        params = {"per_page": "100"}
+        events = list(
+            client.paginate(f"/repos/{repo}/issues/{number}/timeline", params)
+        )
+        if pull:
+            # The timeline leaves out reviews that only reply in an existing thread.
+            seen = {e.get("id") for e in events if e.get("event") == "reviewed"}
+            events += [
+                {**r, "event": "reviewed"}
+                for r in client.paginate(
+                    f"/repos/{repo}/pulls/{number}/reviews", params
+                )
+                if r.get("id") not in seen
+            ]
+        return parse_timeline(events, repo)
+
+    queue: list[QueueItem] = []
+    priority: list[PriorityItem] = []
+    open_prs = drafts = 0
+    standing = {"team": 0, "awaiting": 0, "feedback": 0, "exempt": 0}
+    for pr in client.paginate(f"/repos/{repo}/pulls", page):
+        open_prs += 1
+        if pr.get("draft"):
+            drafts += 1
+            continue
+        if cfg.is_exempt(login_of(pr)):
+            standing["exempt"] += 1
+            continue
+        if cfg.is_team(login_of(pr)):
+            standing["team"] += 1
+            continue
+        acts = timeline(pr["number"], pull=True)
+        item = evaluate_pr(pr, acts, cfg, now)
+        if item:
+            queue.append(item)
+            standing["awaiting"] += 1
+        else:
+            standing["feedback"] += 1
+
+    priorities: list[IssuePriority] = []
+    for issue in client.paginate(f"/repos/{repo}/issues", page):
+        if "pull_request" in issue:
+            continue
+        acts = timeline(issue["number"])
+        priorities.append(issue_priority(issue, cfg))
+        queued, prioritized = evaluate_issue(issue, acts, cfg, now)
+        if queued and not cfg.is_exempt(login_of(issue)):
+            queue.append(queued)
+        if prioritized:
+            priority.append(prioritized)
+
+    activity = []
+    for name, query in activity_queries(repo, start, end):
+        items, total = client.search(query, cfg.max_items)
+        activity.append(Tally(name, tuple(search_ref(i) for i in items), total))
+    report = build_report(
+        cfg,
+        repo,
+        now,
+        start,
+        window,
+        priorities,
+        open_prs,
+        drafts,
+        queue,
+        priority,
+        activity,
+        server_url,
+        PRCounts(**standing),
+    )
+    return replace(
+        report,
+        new_links=new_item_links(client, repo, report),
+        merged_links=merged_links(client, repo, report),
+    )
+
+
+def post_slack(webhook_url: str, payload: dict) -> None:
+    request = urllib.request.Request(
+        webhook_url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        if response.status != 200:
+            raise RuntimeError(f"Slack webhook returned HTTP {response.status}")
+
+
+def status_line(r: Report) -> str:
+    """The digest's counts, without any item or login."""
+    parts = [f"{len(r.queue)} need action"]
+    if r.team:
+        parts.append(plural(len(r.team), "team issue"))
+    if r.priority_names:
+        parts.append(f"{len(r.priority)} {r.priority_names}")
+    return f"{r.heading}: {', '.join(parts)}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", default=".github/sla.toml")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="build the digest without posting it"
+    )
+    args = parser.parse_args(argv)
+
+    # Actions logs and job summaries are public, and team membership may be
+    # private: in Actions, hide the logins and show counts only.
+    in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    team = [u for u in re.split(r"[\s,]+", os.environ.get(TEAM_USERS_ENV, "")) if u]
+    if in_actions:
+        for login in sorted({v for u in team for v in (u, u.lower())}):
+            print(f"::add-mask::{login}")
+
+    with open(args.config, "rb") as f:
+        cfg = parse_config(tomllib.load(f))
+    cfg = replace(cfg, users=cfg.users | {u.lower() for u in team})
+    if not cfg.users:
+        print(
+            f"No maintainers: set {TEAM_USERS_ENV} or maintainers.users in "
+            f"{args.config}.",
+            file=sys.stderr,
+        )
+        return 2
+    now = datetime.now(timezone.utc)
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not repo or not token:
+        print("GITHUB_REPOSITORY and GITHUB_TOKEN must be set.", file=sys.stderr)
+        return 2
+    client = GitHubClient(
+        os.environ.get("GITHUB_API_URL", "https://api.github.com"), token
+    )
+    server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    report = collect(client, repo, cfg, now, server_url)
+
+    webhook = os.environ.get("SLACK_WEBHOOK_URL", "")
+    if args.dry_run:
+        outcome = "Dry run: not posted to Slack."
+    elif not report.needs_attention and not cfg.post_when_empty:
+        outcome = "Nothing needs attention: not posted to Slack."
+    elif webhook:
+        post_slack(webhook, to_slack(report))
+        outcome = "Posted to Slack."
+    else:
+        print("::warning::SLACK_WEBHOOK_URL is not set; the digest was not posted.")
+        outcome = "Not posted: SLACK_WEBHOOK_URL is not set."
+
+    body = status_line(report) if in_actions else to_markdown(report)
+    text = f"{body}\n\n{outcome}\n"
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
