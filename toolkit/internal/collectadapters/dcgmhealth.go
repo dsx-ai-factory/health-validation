@@ -38,9 +38,10 @@ var healthSystems = []struct {
 
 // DCGMHealth builds one measurement of category per GPU from the node-wide DCGM
 // passive-health report, for the health systems whose checks live in category
-// (GPU, NVLink or PCIe). A failure on one GPU affects only that GPU's systems;
-// a failure of the report or of one system for the whole node fails every GPU
-// it covers, and the error text carries the DCGM status.
+// (GPU, NVLink or PCIe). A failure on one GPU affects only that GPU's systems.
+// A failure no GPU owns, such as one system's error or a fault on a non-GPU
+// entity, is one separate source failure of the category and leaves every GPU's
+// results alone. The error text carries the DCGM status.
 func DCGMHealth(category health.Category) *dcgmHealthAdapter {
 	return &dcgmHealthAdapter{category: category, name: dcgmHealthSource + "_" + category.String()}
 }
@@ -173,17 +174,18 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 		nodeFailures = append(nodeFailures, nodeFailure{detail: describeCollectionError(failure), systems: system})
 	}
 
-	// A failure no GPU owns covers the systems it names on every GPU, and
-	// leaves their other systems alone. Only with no GPU at all is it a source
-	// failure.
+	// A failure no GPU owns is reported once, as a source failure of the
+	// category, so every GPU keeps its own results and the gap stays visible
+	// beside them.
 	mine := a.systemBits()
 	var unowned []string
 	for _, failure := range nodeFailures {
-		for _, key := range order {
-			gpus[key].fail(failure.systems, failure.detail)
+		if failure.systems&mine == 0 {
+			continue
 		}
-		if len(order) == 0 && failure.systems&mine != 0 {
-			unowned = append(unowned, fmt.Sprintf("systems %#x: %s", failure.systems, failure.detail))
+		text := systemNames(failure.systems&mine) + ": " + failure.detail
+		if !slices.Contains(unowned, text) {
+			unowned = append(unowned, text)
 		}
 	}
 
@@ -194,7 +196,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 	// One source failure however many errors there were: two measurements
 	// under one source key would be ambiguous.
 	if len(unowned) != 0 {
-		out = append(out, a.sourceFailure(fmt.Errorf("DCGM health failed for %s", strings.Join(unowned, "; "))))
+		out = append(out, a.sourceFailure(fmt.Errorf("DCGM health incomplete for %s", strings.Join(unowned, "; "))))
 	}
 	if len(out) == 0 {
 		return a.Errored(errors.New("DCGM health report names no GPUs"))
@@ -221,6 +223,17 @@ func nonGPUFailures(entity *observation.DCGMHealthEntityResult, groupSystems uin
 		failures = append(failures, nodeFailure{detail: "DCGM reported a fault on a non-GPU entity: " + incident.GetMessage(), systems: systems})
 	}
 	return failures
+}
+
+// systemNames lists the systems whose bits are set.
+func systemNames(bits uint64) string {
+	var names []string
+	for _, s := range healthSystems {
+		if bits&s.bit != 0 {
+			names = append(names, string(s.system))
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // systemBits is the union of the health-system bits this adapter's category carries.

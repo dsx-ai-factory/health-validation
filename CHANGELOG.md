@@ -25,9 +25,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
   UUID and PCI address in `observed_values`. They are off unless the config
   enables them under `experimental`. A collection failure on one GPU affects only
-  that GPU, while a failure of one system, or of a non-GPU entity such as an IMEX
-  domain, affects every GPU it covers, except a GPU that reported a fault, which
-  keeps it. Error messages include the DCGM status. `dcgm_health_nvlink` runs on
+  that GPU, which keeps any fault it reported. A failure no GPU owns, such as one
+  system's error or a fault on a non-GPU entity like an IMEX domain, is reported
+  once as a separate UNKNOWN result, and every GPU keeps its own results. Error messages include the DCGM status. `dcgm_health_nvlink` runs on
   GB200, GB300 and VR with `nvlink_fabric_health`'s hold policy, and `collect`
   does not read DCGM health.
   The new `dcgm_health` config block sets `update_interval_seconds` and

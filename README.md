@@ -572,10 +572,11 @@ dcgm_health:
 
 Only an enabled check makes `run` and `serve` read the DCGM health report;
 `collect` does not, because a saved batch cannot yet keep per-GPU health for
-replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM
-status in the message. A failure of one health system, or of one non-GPU entity
-such as an IMEX domain, reports UNKNOWN for every GPU it covers, except a GPU
-that also reported a fault, which keeps it and notes the missing data. Several
+replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
+the message, though a GPU that also reported a fault keeps it. A failure no GPU
+owns, such as one health system's error or a fault on a non-GPU entity like an
+IMEX domain, is reported once as its own UNKNOWN result for each check in the
+category, and every GPU keeps its own results. Several
 of these checks overlap existing ones (`gpu_sensor_throttle` and `gpu_xid_154`
 among them), so a single fault can appear under more than one check ID.
 
