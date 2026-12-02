@@ -23,7 +23,7 @@ type nativeLibrary struct {
 	healthGPUIndices func() ([]uint, error)
 	dcgmInit         func(sessionMode, ...string) (func() error, error)
 	healthSet        func(godcgm.GroupHandle, godcgm.HealthSystem, time.Duration, time.Duration) error
-	// Embedded mode ignores options.Address and options.IsSocket.
+	// Embedded mode ignores options.Endpoints.
 	options StandaloneOptions
 	mode    sessionMode
 }
@@ -71,14 +71,13 @@ func newDCGMInitializer[M any](
 // Standalone mode tries each endpoint in order and keeps the first that answers.
 // The attempts are sequential under the caller's one timeout, and go-dcgm sets
 // no connect timeout of its own, so a slow endpoint delays the ones after it.
+// After the caller times out, the remaining attempts still finish and can leave
+// a working session for the next request, which gets ErrInUse until then.
 func (library *nativeLibrary) Init() (func() error, error) {
 	if library.mode != standaloneMode {
 		return library.initEndpoint(Endpoint{})
 	}
 	endpoints := library.options.Endpoints
-	if len(endpoints) == 0 {
-		endpoints = []Endpoint{{Address: library.options.Address, IsSocket: library.options.IsSocket}}
-	}
 	var failures []error
 	for _, endpoint := range endpoints {
 		cleanup, err := library.initEndpoint(endpoint)

@@ -31,18 +31,18 @@ func TestNativeInitSelectsMode(t *testing.T) {
 		{
 			name:     "standalone tcp",
 			wantArgs: []string{"10.0.0.1:5555", "0"},
-			options:  StandaloneOptions{Address: "10.0.0.1:5555"},
+			options:  StandaloneOptions{Endpoints: []Endpoint{{Address: "10.0.0.1:5555"}}},
 			mode:     standaloneMode,
 		},
 		{
 			name:     "standalone socket",
 			wantArgs: []string{"/run/nvidia-dcgm/socket", "1"},
-			options:  StandaloneOptions{Address: "/run/nvidia-dcgm/socket", IsSocket: true},
+			options:  StandaloneOptions{Endpoints: []Endpoint{{Address: "/run/nvidia-dcgm/socket", IsSocket: true}}},
 			mode:     standaloneMode,
 		},
 		{
 			name:    "embedded",
-			options: StandaloneOptions{Address: "ignored", IsSocket: true},
+			options: StandaloneOptions{Endpoints: []Endpoint{{Address: "ignored", IsSocket: true}}},
 			mode:    embeddedMode,
 		},
 	}
@@ -161,7 +161,7 @@ func TestNewStandaloneSourceCopiesEndpoints(t *testing.T) {
 func TestNativeInitSingleEndpointErrorUnwrapped(t *testing.T) {
 	library := &nativeLibrary{
 		mode:    standaloneMode,
-		options: StandaloneOptions{Address: "a:1"},
+		options: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}}},
 		dcgmInit: func(sessionMode, ...string) (func() error, error) {
 			return nil, errors.New("connect failed")
 		},
@@ -284,12 +284,17 @@ func TestNewStandaloneSourceNativeOptions(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			want: StandaloneOptions{Address: "localhost", HealthWatch: healthDefaults},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "localhost"}}, HealthWatch: healthDefaults},
 		},
 		{
 			name: "explicit",
 			in:   StandaloneOptions{Address: "/run/x", GroupNamePrefix: "hv", IsSocket: true, LiveMetrics: true},
-			want: StandaloneOptions{Address: "/run/x", GroupNamePrefix: "hv", IsSocket: true, LiveMetrics: true, HealthWatch: healthDefaults},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "/run/x", IsSocket: true}}, GroupNamePrefix: "hv", LiveMetrics: true, HealthWatch: healthDefaults},
+		},
+		{
+			name: "endpoints win over address",
+			in:   StandaloneOptions{Address: "ignored", Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}, HealthWatch: healthDefaults},
 		},
 	}
 	for _, test := range tests {

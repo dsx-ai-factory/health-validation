@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const unixPrefix = "unix:"
+const (
+	unixPrefix    = "unix:"
+	unixURLPrefix = "unix://"
+)
 
 // Endpoint is one DCGM hostengine address.
 type Endpoint struct {
@@ -19,7 +22,8 @@ type Endpoint struct {
 
 // ParseEndpoints parses a comma-separated, ordered list of hostengine
 // addresses. Each entry is a host or host:port, or "unix:<path>" for a Unix
-// domain socket. An empty spec returns no endpoints.
+// domain socket; "unix://<path>" is accepted too. An empty spec returns no
+// endpoints.
 func ParseEndpoints(spec string) ([]Endpoint, error) {
 	if strings.TrimSpace(spec) == "" {
 		return nil, nil
@@ -29,7 +33,9 @@ func ParseEndpoints(spec string) ([]Endpoint, error) {
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		endpoint := Endpoint{Address: part}
-		if path, ok := strings.CutPrefix(part, unixPrefix); ok {
+		if path, ok := strings.CutPrefix(part, unixURLPrefix); ok {
+			endpoint = Endpoint{Address: path, IsSocket: true}
+		} else if path, ok := strings.CutPrefix(part, unixPrefix); ok {
 			endpoint = Endpoint{Address: path, IsSocket: true}
 		}
 		if endpoint.Address == "" {

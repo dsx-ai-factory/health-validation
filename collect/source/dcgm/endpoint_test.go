@@ -20,6 +20,10 @@ func TestParseEndpoints(t *testing.T) {
 		{name: "ordered with socket", spec: "nvidia-dcgm:5555, unix:/run/dcgm.sock ,nvidia-dcgm-dra:5555", want: []Endpoint{
 			{Address: "nvidia-dcgm:5555"}, {Address: "/run/dcgm.sock", IsSocket: true}, {Address: "nvidia-dcgm-dra:5555"},
 		}},
+		{name: "unix url forms", spec: "unix:///run/dcgm.sock,unix://rel/dcgm.sock", want: []Endpoint{
+			{Address: "/run/dcgm.sock", IsSocket: true}, {Address: "rel/dcgm.sock", IsSocket: true},
+		}},
+		{name: "empty unix url", spec: "unix://", wantErr: true},
 		{name: "empty entry", spec: "a,,b", wantErr: true},
 		{name: "empty socket path", spec: "unix:", wantErr: true},
 	}

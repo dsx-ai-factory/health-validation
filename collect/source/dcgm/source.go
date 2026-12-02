@@ -52,6 +52,9 @@ type StandaloneOptions struct {
 	// 30 seconds and 10 minutes. Invalid values affect only health registration.
 	HealthWatch *HealthWatchOptions
 	// Address is the hostengine endpoint. Empty defaults to localhost.
+	//
+	// Deprecated: Use Endpoints. NewStandaloneSource turns Address and
+	// IsSocket into a one-entry Endpoints list.
 	Address string
 	// GroupNamePrefix identifies this consumer in DCGM group listings.
 	// The source appends the process ID, a process-local sequence, and an
@@ -63,6 +66,8 @@ type StandaloneOptions struct {
 	// are ignored.
 	Endpoints []Endpoint
 	// IsSocket indicates that Address is a Unix domain socket path.
+	//
+	// Deprecated: Use Endpoints.
 	IsSocket bool
 	// LiveMetrics reads metric fields from the driver on each read instead of
 	// the hostengine's cache. A cached sample can be as old as the watch
@@ -129,12 +134,18 @@ type clientSession struct {
 // NewStandaloneSource creates a source connected to an external DCGM
 // hostengine.
 func NewStandaloneSource(options StandaloneOptions) *Source {
-	if options.Address == "" {
-		options.Address = "localhost"
-	}
 	policy, err := freezeWatchPolicy(options.WatchPolicy)
 	options.WatchPolicy = policy
-	options.Endpoints = slices.Clone(options.Endpoints)
+	if len(options.Endpoints) == 0 {
+		address := options.Address
+		if address == "" {
+			address = "localhost"
+		}
+		options.Endpoints = []Endpoint{{Address: address, IsSocket: options.IsSocket}}
+	} else {
+		options.Endpoints = slices.Clone(options.Endpoints)
+	}
+	options.Address, options.IsSocket = "", false
 	healthOptions, healthErr := freezeHealthWatchOptions(options.HealthWatch)
 	options.HealthWatch = healthOptions
 	source := newSource(newNative(options, standaloneMode), &defaultNativeCallMu)
