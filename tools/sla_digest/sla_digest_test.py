@@ -1,13 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import contextlib
 import copy
+import dataclasses
+import io
 import os
 import sys
+import tempfile
 import tomllib
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,13 +26,19 @@ RAW_CONFIG = {
     "business_days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
     "maintainers": {
         "associations": ["OWNER", "MEMBER", "COLLABORATOR"],
-        "users": ["Outside-Maintainer"],
-        "ignore_users": [],
+        "users": ["Outside-Maintainer", "Team-Dev"],
         "ignore_comment_patterns": [r"^\s*/ok to test\b"],
     },
     "pr_first_response": {"duration": 4, "unit": "business_days", "due_soon": 1},
     "issue_priority": {
         "labels": ["priority/P0", "priority/P1", "priority/P2"],
+        "field": "Priority",
+        "field_values": {
+            "High": "priority/P0",
+            "Medium": "priority/P1",
+            "Low": "priority/P2",
+        },
+        "misprioritized_values": ["Urgent"],
         "duration": 7,
         "unit": "calendar_days",
         "due_soon": 2,
@@ -98,6 +109,49 @@ def actor_event(event: str, login: str, at: datetime, **extra) -> dict:
     return {"event": event, "created_at": iso(at), "actor": user(login), **extra}
 
 
+def labeled(label: str, at: datetime) -> dict:
+    return actor_event("labeled", "maint", at, label={"name": label})
+
+
+def priority_field(value: str, name: str = "Priority") -> list[dict]:
+    return [
+        {
+            "issue_field_name": name,
+            "data_type": "single_select",
+            "single_select_option": {"name": value},
+        }
+    ]
+
+
+def xref(
+    number: int,
+    at: datetime,
+    state: str = "open",
+    merged: bool = False,
+    author: str = "dev",
+    repo: str = "o/r",
+    comments: int = 2,
+) -> dict:
+    return {
+        "event": "cross-referenced",
+        "created_at": iso(at),
+        "source": {
+            "type": "issue",
+            "issue": {
+                "number": number,
+                "html_url": f"https://github.com/{repo}/pull/{number}",
+                "state": state,
+                "draft": False,
+                "comments": comments,
+                "updated_at": iso(at),
+                "user": user(author),
+                "repository": {"full_name": repo},
+                "pull_request": {"merged_at": iso(at) if merged else None},
+            },
+        },
+    }
+
+
 def pr(number: int = 1, opened: datetime = pt(2026, 11, 16, 10), **extra) -> dict:
     return {
         "number": number,
@@ -131,13 +185,13 @@ def issue(
 def evaluate_pr(
     p: dict, events: list[dict], now: datetime, cfg: sd.Config | None = None
 ):
-    return sd.evaluate_pr(p, sd.parse_timeline(events), cfg or config(), now)
+    return sd.evaluate_pr(p, sd.parse_timeline(events, "o/r"), cfg or config(), now)
 
 
 def evaluate_issue(
     i: dict, events: list[dict], now: datetime, cfg: sd.Config | None = None
 ):
-    return sd.evaluate_issue(i, sd.parse_timeline(events), cfg or config(), now)
+    return sd.evaluate_issue(i, sd.parse_timeline(events, "o/r"), cfg or config(), now)
 
 
 class CalendarTest(unittest.TestCase):
@@ -179,34 +233,26 @@ class CalendarTest(unittest.TestCase):
             self.cal.shift(pt(2026, 6, 1, 10), 6, "months"), pt(2026, 12, 1, 10)
         )
 
-    def test_business_days_between(self):
-        self.assertEqual(
-            self.cal.business_days_between(pt(2026, 11, 20, 10), pt(2026, 11, 23, 9)), 1
-        )
-        self.assertEqual(
-            self.cal.business_days_between(pt(2026, 11, 20, 10), pt(2026, 11, 20, 18)),
-            0,
-        )
-
 
 class PullRequestTest(unittest.TestCase):
-    def test_no_response_breaches_after_four_business_days(self):
-        [f] = evaluate_pr(pr(), [], pt(2026, 11, 23, 11))
-        self.assertEqual(f.section, sd.BREACHED)
-        self.assertIn(
-            "no maintainer response, overdue by 1 business day (SLA 4 business days)",
-            f.detail,
+    def test_unanswered_pr_is_queued_with_its_deadline(self):
+        q = evaluate_pr(pr(), [], pt(2026, 11, 18, 11))
+        self.assertEqual(q.missing, sd.NO_REPLY)
+        self.assertEqual(q.due, pt(2026, 11, 20, 10))
+        self.assertEqual(q.status, "")
+        self.assertEqual((q.owner, q.author, q.team), ("none", "author", False))
+
+    def test_status_tracks_the_deadline(self):
+        self.assertEqual(
+            evaluate_pr(pr(), [], pt(2026, 11, 19, 11)).status, sd.DUE_SOON
         )
-        self.assertEqual(f.people, "reviewers: rev")
-        self.assertEqual(f.age, "opened 7 days ago")
+        self.assertEqual(
+            evaluate_pr(pr(), [], pt(2026, 11, 23, 11)).status, sd.BREACHED
+        )
 
-    def test_due_soon_on_the_last_business_day(self):
-        [f] = evaluate_pr(pr(), [], pt(2026, 11, 19, 11))
-        self.assertEqual(f.section, sd.DUE_SOON)
-        self.assertIn("due in 1 business day", f.detail)
-
-    def test_within_sla_is_not_reported(self):
-        self.assertEqual(evaluate_pr(pr(), [], pt(2026, 11, 18, 11)), [])
+    def test_owner_is_the_assignees(self):
+        p = pr(assignees=[user("a"), user("b")])
+        self.assertEqual(evaluate_pr(p, [], pt(2026, 11, 18)).owner, "a, b")
 
     def test_non_responses_do_not_stop_the_clock(self):
         events = [
@@ -216,171 +262,677 @@ class PullRequestTest(unittest.TestCase):
             comment("maint", pt(2026, 11, 16, 13), "MEMBER", body="/ok to test abc123"),
             comment("drive-by", pt(2026, 11, 16, 14), "NONE"),
         ]
-        [f] = evaluate_pr(pr(), events, pt(2026, 11, 23, 11))
-        self.assertEqual(f.section, sd.BREACHED)
+        self.assertEqual(
+            evaluate_pr(pr(), events, pt(2026, 11, 23, 11)).missing, sd.NO_REPLY
+        )
 
     def test_maintainer_comment_or_review_is_a_response(self):
         now = pt(2026, 11, 23, 11)
-        self.assertEqual(
-            evaluate_pr(pr(), [comment("maint", pt(2026, 11, 17, 9))], now), []
+        self.assertIsNone(
+            evaluate_pr(pr(), [comment("maint", pt(2026, 11, 17, 9))], now)
         )
-        self.assertEqual(
-            evaluate_pr(pr(), [review("maint", pt(2026, 11, 17, 9), "commented")], now),
-            [],
+        self.assertIsNone(
+            evaluate_pr(pr(), [review("maint", pt(2026, 11, 17, 9), "commented")], now)
         )
 
     def test_listed_user_counts_regardless_of_association(self):
         events = [comment("outside-maintainer", pt(2026, 11, 17, 9), "NONE")]
-        self.assertEqual(evaluate_pr(pr(), events, pt(2026, 11, 23, 11)), [])
+        self.assertIsNone(evaluate_pr(pr(), events, pt(2026, 11, 23, 11)))
 
     def test_drafts_are_excluded(self):
-        self.assertEqual(evaluate_pr(pr(draft=True), [], pt(2026, 11, 30, 11)), [])
+        self.assertIsNone(evaluate_pr(pr(draft=True), [], pt(2026, 11, 30, 11)))
 
     def test_clock_starts_when_marked_ready(self):
         p = pr(opened=pt(2026, 11, 2, 10))
         events = [actor_event("ready_for_review", "author", pt(2026, 11, 19, 10))]
-        self.assertEqual(evaluate_pr(p, events, pt(2026, 11, 20, 11)), [])
-
-    def test_waiting_on_maintainer_after_author_update(self):
-        events = [
-            review("maint", pt(2026, 11, 17, 9), "changes_requested"),
-            {"event": "committed", "committer": {"date": iso(pt(2026, 11, 18, 9))}},
-        ]
-        [f] = evaluate_pr(pr(), events, pt(2026, 11, 20, 10))
-        self.assertEqual(f.section, sd.WAITING)
-        self.assertIn(
-            "author updated after changes were requested, waiting 2 business days",
-            f.detail,
+        q = evaluate_pr(p, events, pt(2026, 11, 20, 11))
+        self.assertEqual(
+            (q.entered, q.due), (pt(2026, 11, 19, 10), pt(2026, 11, 25, 10))
         )
 
-    def test_author_reply_or_rerequest_also_counts(self):
+    def test_team_prs_never_wait(self):
+        for author in ("outside-maintainer", "team-dev"):
+            self.assertIsNone(evaluate_pr(pr(user=user(author)), [], pt(2026, 11, 30)))
+
+    def test_rereview_after_author_update(self):
         for update in (
+            {"event": "committed", "committer": {"date": iso(pt(2026, 11, 18, 9))}},
             comment("author", pt(2026, 11, 18, 9)),
             actor_event("review_requested", "author", pt(2026, 11, 18, 9)),
             actor_event("head_ref_force_pushed", "author", pt(2026, 11, 18, 9)),
         ):
             events = [review("maint", pt(2026, 11, 17, 9), "changes_requested"), update]
-            [f] = evaluate_pr(pr(), events, pt(2026, 11, 20, 10))
-            self.assertEqual(f.section, sd.WAITING)
+            q = evaluate_pr(pr(), events, pt(2026, 11, 20, 10))
+            self.assertEqual(q.missing, sd.REREVIEW)
+            self.assertEqual(q.entered, pt(2026, 11, 18, 9))
+            self.assertIsNone(q.due)
 
-    def test_not_waiting_once_approved_or_before_update(self):
+    def test_not_queued_once_approved_or_before_update(self):
         approved = [
             review("maint", pt(2026, 11, 17, 9), "changes_requested"),
             comment("author", pt(2026, 11, 18, 9)),
             review("maint", pt(2026, 11, 18, 12), "approved"),
             comment("author", pt(2026, 11, 18, 13)),
         ]
-        self.assertEqual(evaluate_pr(pr(), approved, pt(2026, 11, 20, 10)), [])
+        self.assertIsNone(evaluate_pr(pr(), approved, pt(2026, 11, 20, 10)))
         no_update = [review("maint", pt(2026, 11, 17, 9), "changes_requested")]
-        self.assertEqual(evaluate_pr(pr(), no_update, pt(2026, 11, 20, 10)), [])
+        self.assertIsNone(evaluate_pr(pr(), no_update, pt(2026, 11, 20, 10)))
 
 
 class IssueTest(unittest.TestCase):
-    def test_priority_sla(self):
-        [f] = evaluate_issue(issue(), [], pt(2026, 11, 17, 11))
-        self.assertEqual(f.section, sd.BREACHED)
-        self.assertIn("no priority, overdue by 1h (SLA 7 days)", f.detail)
-        [f] = evaluate_issue(issue(), [], pt(2026, 11, 15, 11))
-        self.assertEqual(f.section, sd.DUE_SOON)
-        self.assertEqual(evaluate_issue(issue(), [], pt(2026, 11, 12, 11)), [])
+    def test_unprioritized_issue_is_queued(self):
+        q, p = evaluate_issue(issue(), [], pt(2026, 11, 12, 11))
+        self.assertIsNone(p)
+        self.assertEqual(q.missing, sd.NO_PRIORITY)
+        self.assertEqual(q.due, pt(2026, 11, 17, 10))
+        self.assertEqual(q.status, "")
+        self.assertEqual(
+            evaluate_issue(issue(), [], pt(2026, 11, 15, 11))[0].status, sd.DUE_SOON
+        )
+        self.assertEqual(
+            evaluate_issue(issue(), [], pt(2026, 11, 17, 11))[0].status, sd.BREACHED
+        )
+
+    def test_unprioritized_issue_without_a_reply_is_flagged(self):
+        now = pt(2026, 11, 12, 11)
+        q, _ = evaluate_issue(issue(), [comment("reporter", pt(2026, 11, 11))], now)
+        self.assertTrue(q.no_reply)
+        self.assertEqual(sd.waiting_for(q), "Priority + first reply")
+        self.assertIn(
+            "No priority · No maintainer reply", sd.queue_line(q, report(), sd.MARKDOWN)
+        )
+        replied, _ = evaluate_issue(issue(), [comment("maint", pt(2026, 11, 11))], now)
+        self.assertFalse(replied.no_reply)
+        self.assertEqual(sd.waiting_for(replied), "Priority")
+        urgent, _ = evaluate_issue(
+            issue(issue_field_values=priority_field("Urgent")), [], now
+        )
+        self.assertEqual(sd.waiting_for(urgent), "Fix priority + first reply")
+        team, _ = evaluate_issue(issue(user=user("Team-Dev")), [], now)
+        self.assertFalse(team.no_reply)
+
+    def test_team_issue_has_priority_deadline(self):
+        for login in ("outside-maintainer", "Team-Dev"):
+            with self.subTest(login):
+                q, _ = evaluate_issue(issue(user=user(login)), [], pt(2026, 11, 20, 11))
+                self.assertTrue(q.team)
+                self.assertEqual(q.missing, sd.NO_PRIORITY)
+                self.assertEqual(q.due, pt(2026, 11, 17, 10))
+                self.assertEqual(q.status, sd.BREACHED)
+                self.assertFalse(q.no_reply)
 
     def test_p2_has_no_fix_commitment(self):
         self.assertEqual(
-            evaluate_issue(issue(labels=["priority/P2"]), [], pt(2027, 6, 1)), []
+            evaluate_issue(issue(labels=["priority/P2"]), [], pt(2027, 6, 1)),
+            (None, None),
         )
 
     def test_p0_clock_starts_when_labeled(self):
         i = issue(opened=pt(2026, 9, 1, 10), labels=["bug", "priority/P0"])
         events = [
-            actor_event(
-                "labeled", "maint", pt(2026, 10, 1, 10), label={"name": "priority/P0"}
-            )
+            labeled("priority/P0", pt(2026, 10, 1, 10)),
+            comment("maint", pt(2026, 10, 2, 9)),
+            comment("reporter", pt(2026, 10, 3, 9)),
         ]
-        [f] = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertEqual(f.section, sd.BREACHED)
-        self.assertIn("priority/P0 open, overdue by 17 days (SLA 30 days)", f.detail)
+        q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
+        self.assertIsNone(q)
+        self.assertEqual(p.priority, "P0")
+        self.assertEqual(p.set_at, pt(2026, 10, 1, 10))
+        self.assertEqual(p.due, pt(2026, 10, 31, 10))
+        self.assertEqual(p.status, sd.BREACHED)
+        self.assertEqual(p.last_reply, pt(2026, 10, 2, 9))
+
+    def test_priority_field_counts_like_a_label(self):
+        i = issue(
+            opened=pt(2026, 9, 1, 10), issue_field_values=priority_field("Medium")
+        )
+        events = [
+            actor_event("issue_field_added", "maint", pt(2026, 10, 1, 10)),
+            actor_event("issue_field_changed", "maint", pt(2026, 10, 5, 10)),
+        ]
+        q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
+        self.assertIsNone(q)
+        self.assertEqual(p.priority, "P1")
+        self.assertEqual(p.set_at, pt(2026, 10, 5, 10))
+        self.assertEqual(p.mismatch, "")
+        low = issue(issue_field_values=priority_field("Low"))
+        self.assertEqual(evaluate_issue(low, [], pt(2026, 11, 17)), (None, None))
+        other = issue(issue_field_values=priority_field("High", name="Effort"))
+        self.assertEqual(
+            evaluate_issue(other, [], pt(2026, 11, 12))[0].missing, sd.NO_PRIORITY
+        )
+
+    def test_label_and_field_disagree(self):
+        i = issue(
+            opened=pt(2026, 9, 1, 10),
+            labels=["priority/P1"],
+            issue_field_values=priority_field("High"),
+        )
+        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11))
+        self.assertEqual(p.priority, "P0")
+        self.assertEqual(p.mismatch, "label P1, field High")
+        i = issue(labels=["priority/P1"], issue_field_values=priority_field("Low"))
+        events = [labeled("priority/P1", pt(2026, 11, 11))]
+        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
+        self.assertEqual((p.priority, p.set_at), ("P1", pt(2026, 11, 11)))
+        self.assertEqual(p.mismatch, "label P1, field Low")
+        rows = sd.to_slack(report(priority=[p]))["blocks"]
+        self.assertEqual(
+            cell_texts(tables(rows)[-1]["rows"][1])[0], "P1 ⚠️ label P1, field Low"
+        )
+
+    def test_urgent_is_misprioritized(self):
+        i = issue(issue_field_values=priority_field("Urgent"))
+        q, p = evaluate_issue(i, [], pt(2026, 11, 12, 11))
+        self.assertIsNone(p)
+        self.assertEqual(q.missing, "Misprioritized (Urgent)")
+        self.assertEqual(q.due, pt(2026, 11, 17, 10))
+        row = cell_texts(tables(sd.to_slack(report([q]))["blocks"])[0]["rows"][1])
+        self.assertEqual(row[3], "Fix priority + first reply")
+        labeled_too = issue(
+            labels=["priority/P1"], issue_field_values=priority_field("Urgent")
+        )
+        _, p = evaluate_issue(labeled_too, [], pt(2026, 11, 12, 11))
+        self.assertEqual((p.priority, p.mismatch), ("P1", "label P1, field Urgent"))
 
     def test_p0_clock_can_start_when_opened(self):
         raw_fix = copy.deepcopy(RAW_CONFIG["issue_fix"])
         raw_fix["clock_starts"] = "opened"
         i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P0"])
-        [f] = evaluate_issue(i, [], pt(2026, 11, 17, 11), config(issue_fix=raw_fix))
-        self.assertIn("overdue by 47 days", f.detail)
+        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11), config(issue_fix=raw_fix))
+        self.assertEqual(p.due, pt(2026, 10, 1, 10))
 
     def test_p1_months_with_day_warning(self):
         i = issue(opened=pt(2026, 5, 1, 10), labels=["priority/P1"])
-        events = [
-            actor_event(
-                "labeled", "maint", pt(2026, 6, 1, 10), label={"name": "priority/P1"}
-            )
-        ]
-        [f] = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertEqual(f.section, sd.DUE_SOON)
-        self.assertIn("due in 13 days (SLA 6 months)", f.detail)
-        self.assertEqual(evaluate_issue(i, events, pt(2026, 10, 17, 11)), [])
+        events = [labeled("priority/P1", pt(2026, 6, 1, 10))]
+        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
+        self.assertEqual((p.due, p.status), (pt(2026, 12, 1, 10), sd.DUE_SOON))
+        self.assertEqual(evaluate_issue(i, events, pt(2026, 10, 17, 11))[1].status, "")
 
     def test_highest_listed_priority_wins(self):
         i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P2", "priority/P0"])
-        [f] = evaluate_issue(i, [], pt(2026, 11, 17, 11))
-        self.assertIn("priority/P0", f.detail)
+        self.assertEqual(evaluate_issue(i, [], pt(2026, 11, 17, 11))[1].priority, "P0")
 
-
-class DigestTest(unittest.TestCase):
-    def finding(
-        self, n: int, section: str = sd.BREACHED, title: str = "t"
-    ) -> sd.Finding:
-        return sd.Finding(
-            section=section,
-            url=f"https://github.com/o/r/pull/{n}",
-            ref=f"PR #{n}",
-            title=title,
-            detail="no maintainer response, overdue by 1 business day (SLA 4 business days)",
-            age="opened 7 days ago",
-            people="reviewers: rev",
-            sort_key=pt(2026, 11, 1) + timedelta(hours=n),
-        )
-
-    def test_all_clear(self):
-        digest = sd.build_digest(
-            config(), "o/r", [], "Yesterday: …", pt(2026, 11, 17, 9)
-        )
-        self.assertTrue(digest.empty)
-        self.assertEqual(digest.heading, "Test Repo daily digest: Tue Nov 17")
-        self.assertIn("All clear", sd.to_slack(digest)["blocks"][1]["text"]["text"])
-        self.assertIn("All clear", sd.to_markdown(digest))
-
-    def test_sections_are_ordered_sorted_and_capped(self):
-        raw_digest = dict(RAW_CONFIG["digest"], max_items_per_section=2)
-        findings = [
-            self.finding(3),
-            self.finding(1),
-            self.finding(2),
-            self.finding(4, sd.WAITING),
-            self.finding(5, sd.DUE_SOON),
+    def test_linked_prs(self):
+        events = [
+            xref(5, pt(2026, 11, 11), state="closed", merged=True),
+            xref(7, pt(2026, 11, 12), author="fixer"),
+            xref(7, pt(2026, 11, 13), author="fixer", comments=4),
+            xref(8, pt(2026, 11, 12), repo="other/repo"),
+            {
+                "event": "cross-referenced",
+                "created_at": iso(pt(2026, 11, 12)),
+                "source": {"type": "issue", "issue": {"number": 9, "state": "open"}},
+            },
         ]
-        digest = sd.build_digest(
-            config(digest=raw_digest), "o/r", findings, "x", pt(2026, 11, 17, 9)
+        q, _ = evaluate_issue(issue(), events, pt(2026, 11, 14))
+        self.assertEqual([p.number for p in q.open_prs], [7])
+        self.assertEqual(q.open_prs[0].comments, 4)
+        self.assertEqual(q.owner, "fixer")
+
+        i = issue(labels=["priority/P1"], assignees=[user("owner")])
+        _, p = evaluate_issue(i, events, pt(2026, 11, 14))
+        self.assertEqual(
+            [(x.number, x.state) for x in p.linked], [(5, "merged"), (7, "open")]
+        )
+        self.assertEqual(p.owner, "owner")
+
+
+def queued(n: int, due: datetime | None, entered: datetime, **extra) -> sd.QueueItem:
+    return sd.QueueItem(
+        ref=f"PR #{n}",
+        url=f"https://github.com/o/r/pull/{n}",
+        title=f"change {n}",
+        author="author",
+        owner="none",
+        missing=sd.NO_REPLY,
+        entered=entered,
+        due=due,
+        **extra,
+    )
+
+
+def prioritized(n: int, due: datetime, **extra) -> sd.PriorityItem:
+    fields = dict(
+        priority="P1",
+        ref=f"Issue #{n}",
+        url=f"https://github.com/o/r/issues/{n}",
+        title=f"problem {n}",
+        owner="owner",
+        set_at=pt(2026, 10, 27, 9),
+        due=due,
+        status="",
+        last_reply=pt(2026, 10, 23, 9),
+        linked=(),
+    )
+    fields.update(extra)
+    return sd.PriorityItem(**fields)
+
+
+def report(
+    queue=(),
+    priority=(),
+    now=pt(2026, 11, 24, 9),
+    cfg=None,
+    activity=(),
+    handled=(),
+    pr_counts=sd.PRCounts(team=3, awaiting=6, rereview=2, feedback=3),
+) -> sd.Report:
+    cfg = cfg or config()
+    start, _, window = sd.activity_window(cfg.calendar, now)
+    return sd.build_report(
+        cfg,
+        "o/r",
+        now,
+        start,
+        window,
+        [
+            sd.IssuePriority(label=p, labeled=p)
+            for p in ("priority/P1", "priority/P2", "priority/P2", None)
+        ],
+        19,
+        5,
+        list(queue),
+        list(priority),
+        list(activity),
+        list(handled),
+        pr_counts=pr_counts,
+    )
+
+
+def tables(blocks: list[dict]) -> list[dict]:
+    return [b for b in blocks if b["type"] == "table"]
+
+
+def cell_texts(row: list[dict]) -> list[str]:
+    """A table row as text, with links written as `text <url>`."""
+
+    def text(cell: dict) -> str:
+        if cell["type"] == "raw_text":
+            return cell["text"]
+        parts = cell["elements"][0]["elements"]
+        return "".join(
+            f"{p['text']} <{p['url']}>" if p["type"] == "link" else p["text"]
+            for p in parts
+        )
+
+    return [text(c) for c in row]
+
+
+class ReportTest(unittest.TestCase):
+    def test_all_clear(self):
+        r = report()
+        self.assertFalse(r.needs_attention)
+        self.assertEqual(r.heading, "Test Repo daily digest: Tue Nov 24")
+        self.assertIn(sd.ALL_CLEAR, sd.to_markdown(r))
+        blocks = sd.to_slack(r)["blocks"]
+        self.assertEqual(
+            blocks[0]["text"]["text"], "📊 Test Repo — Daily Summary · Tue Nov 24"
+        )
+        self.assertEqual(blocks[1], {"type": "divider"})
+        self.assertEqual(blocks[2]["text"]["text"], sd.ALL_CLEAR)
+        self.assertIn("- Nothing needs action.", sd.to_markdown(r))
+        self.assertIn("- No open P0/P1 issues.", sd.to_markdown(r))
+
+    def test_priority_links_only_when_exact(self):
+        cfg = config()
+
+        def queries(*issues):
+            resolved = [sd.issue_priority(i, cfg) for i in issues]
+            return dict(sd.priority_queries(cfg, resolved))
+
+        medium = issue(issue_field_values=priority_field("Medium"))
+        both = issue(
+            labels=["priority/P1"], issue_field_values=priority_field("Medium")
+        )
+        label_only = issue(labels=["priority/P1"])
+        self.assertEqual(queries(medium, both)["priority/P1"], "field.priority:Medium")
+        self.assertEqual(queries(label_only)["priority/P1"], "label:priority/P1")
+        self.assertEqual(queries(medium, label_only)["priority/P1"], "")
+        # Label P1 with field High counts as P0, so neither P1 query is exact.
+        higher = issue(
+            labels=["priority/P1"], issue_field_values=priority_field("High")
+        )
+        self.assertEqual(queries(higher)["priority/P0"], "field.priority:High")
+        self.assertEqual(queries(higher, label_only)["priority/P1"], "")
+
+    def test_far_off_priority_is_not_attention(self):
+        self.assertFalse(
+            report(priority=[prioritized(1, pt(2027, 4, 27, 9))]).needs_attention
+        )
+        due_soon = prioritized(1, pt(2026, 12, 1), status=sd.DUE_SOON)
+        self.assertTrue(report(priority=[due_soon]).needs_attention)
+
+    def test_open_now_and_summary(self):
+        queue = [
+            queued(1, pt(2026, 11, 20, 10), pt(2026, 11, 16), status=sd.BREACHED),
+            queued(2, pt(2026, 11, 24, 17), pt(2026, 11, 18)),
+            queued(3, pt(2026, 11, 27, 10), pt(2026, 11, 21)),
+            queued(4, pt(2026, 11, 28, 10), pt(2026, 11, 22)),
+            queued(5, None, pt(2026, 11, 22)),
+            queued(6, None, pt(2026, 11, 22), team=True),
+        ]
+        r = report(queue, [prioritized(9, pt(2026, 11, 26))])
+        markdown = sd.to_markdown(r)
+        issues = "https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen"
+        pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
+        self.assertIn(
+            f"- [Issues 4]({issues}) ("
+            f"[P0 0]({issues}+field.priority%3AHigh) · "
+            f"[P1 1]({issues}+label%3Apriority%2FP1) · "
+            f"[P2 2]({issues}+label%3Apriority%2FP2) · "
+            f"[no priority 1]({issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
+            "+-label%3Apriority%2FP2+-field.priority%3AHigh%2CMedium%2CLow)) · "
+            f"[PRs 19]({pulls}) ([5 drafts]({pulls}+is%3Adraft) · "
+            f"[3 team]({pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
+            "author%3Ateam-dev%29) · "
+            f"[11 from contributors]({pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
+            "+-author%3Ateam-dev): 6 awaiting first reply · 2 re-review · "
+            "3 with reviewer feedback) · Total 23",
+            markdown,
+        )
+        self.assertIn(f"<{pulls}+is%3Adraft|5 drafts>", str(sd.to_slack(r)))
+
+    def test_queue_order_team_split_and_new_items(self):
+        queue = [
+            queued(5, None, pt(2026, 11, 23, 12)),
+            queued(3, pt(2026, 11, 27), pt(2026, 11, 23, 10)),
+            queued(1, pt(2026, 11, 25), pt(2026, 11, 19)),
+            queued(4, None, pt(2026, 11, 23, 12), team=True),
+        ]
+        r = report(queue)
+        self.assertEqual([q.ref for q in r.queue], ["PR #1", "PR #3", "PR #5"])
+        self.assertEqual([q.ref for q in r.team], ["PR #4"])
+        new = r.activity[-1]
+        self.assertEqual(new.name, "New in queue")
+        self.assertEqual([x.ref for x in new.items], ["PR #3", "PR #5"])
+        self.assertEqual([q.new for q in r.queue], [False, True, True])
+        rows = tables(sd.to_slack(r)["blocks"])[0]["rows"]
+        self.assertEqual(
+            [cell_texts(row)[1] for row in rows[1:3]],
+            [
+                "#1 <https://github.com/o/r/pull/1>",
+                "🆕 #3 <https://github.com/o/r/pull/3>",
+            ],
+        )
+
+    def test_since_last_report(self):
+        merged = sd.Tally(
+            "PRs merged",
+            (sd.Ref("PR #300", "https://github.com/o/r/pull/300"),),
+            3,
+        )
+        closed = sd.Tally("Issues closed", (), 0)
+        handled = [sd.Ref("Issue #9", "https://github.com/o/r/issues/9")]
+        markdown = sd.to_markdown(report(activity=[closed, merged], handled=handled))
+        self.assertIn(
+            "### Last 24 hours (Mon Nov 23, 9:00 PST to Tue Nov 24, 9:00 PST)", markdown
+        )
+        self.assertIn(
+            "- Issues closed 0 · PRs merged 3 · Handled, still open 1 · New in queue 0",
+            markdown,
+        )
+        self.assertIn(
+            "- PRs merged: [PR #300](https://github.com/o/r/pull/300), +2 more",
+            markdown,
+        )
+        self.assertIn(
+            "- Handled, still open: [Issue #9](https://github.com/o/r/issues/9)",
+            markdown,
+        )
+        self.assertNotIn("Issues closed:", markdown)
+
+    def test_slack_summary(self):
+        def ref(kind: str, n: int) -> sd.Ref:
+            page = "pull" if kind == "PR" else "issues"
+            return sd.Ref(f"{kind} #{n}", f"https://github.com/o/r/{page}/{n}")
+
+        closed = sd.Tally("Issues closed", (ref("Issue", 369),), 1)
+        merged = sd.Tally("PRs merged", tuple(ref("PR", n) for n in range(1, 12)), 11)
+        unmerged = sd.Tally("PRs closed without merging", (), 0)
+        handled = [ref("PR", 381), ref("Issue", 2)]
+        queue = [queued(7, None, pt(2026, 11, 23, 12))]
+        r = report(queue, activity=[closed, merged, unmerged], handled=handled)
+        blocks = sd.to_slack(r)["blocks"][1:]
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+        issues = "https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen"
+        pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
+        self.assertEqual(
+            texts[0],
+            "*Open now: 23*\n"
+            f"*<{issues}|4 issues>*  ·  🔴 <{issues}+field.priority%3AHigh|0 P0>  ·  "
+            f"🟠 <{issues}+label%3Apriority%2FP1|1 P1>  ·  "
+            f"🟡 <{issues}+label%3Apriority%2FP2|2 P2>  ·  "
+            f"⚪ <{issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
+            "+-label%3Apriority%2FP2+-field.priority%3AHigh%2CMedium%2CLow"
+            "|1 not prioritized>\n"
+            f"*<{pulls}|19 PRs>*  ·  📝 <{pulls}+is%3Adraft|5 drafts>  ·  "
+            f"👥 <{pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
+            "author%3Ateam-dev%29|3 team>  ·  "
+            f"🌍 <{pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
+            "+-author%3Ateam-dev|11 contributors>",
         )
         self.assertEqual(
-            [s.name for s in digest.sections], [sd.BREACHED, sd.DUE_SOON, sd.WAITING]
+            texts[1],
+            "*Last 24h* (Mon Nov 23 09:00 → Tue Nov 24 09:00 PST)\n"
+            "✅ <https://github.com/o/r/issues?q=is%3Aissue+is%3Aclosed+closed%3A"
+            "2026-11-23T09%3A00%3A00-08%3A00..2026-11-24T09%3A00%3A00-08%3A00"
+            "|Closed issues 1>   "
+            "🚀 <https://github.com/o/r/pulls?q=is%3Apr+is%3Amerged+merged%3A"
+            "2026-11-23T09%3A00%3A00-08%3A00..2026-11-24T09%3A00%3A00-08%3A00"
+            "|Merged PRs 11>   "
+            "🆕 New in queue 1 (0 issues · 1 PR)",
         )
-        breached = digest.sections[0]
-        self.assertEqual(breached.total, 3)
-        self.assertEqual([f.ref for f in breached.shown], ["PR #1", "PR #2"])
-        text = sd.to_slack(digest)["blocks"][1]["text"]["text"]
-        self.assertTrue(text.startswith("*SLA breached (3)*"))
-        self.assertIn("…and 1 more", text)
 
-    def test_slack_text_is_escaped_and_blocks_stay_under_the_limit(self):
-        findings = [self.finding(n, title="<b> & " + "x" * 200) for n in range(1, 60)]
-        payload = sd.to_slack(
-            sd.build_digest(config(), "o/r", findings, "x", pt(2026, 11, 17, 9))
+    def test_slack_summary_quiet_monday(self):
+        r = report(now=pt(2026, 11, 30, 9))
+        texts = [b["text"]["text"] for b in sd.to_slack(r)["blocks"] if "text" in b]
+        activity = next(t for t in texts if t.startswith("*Since Friday*"))
+        self.assertTrue(
+            activity.startswith(
+                "*Since Friday* (Fri Nov 27 09:00 → Mon Nov 30 09:00 PST)\n"
+            )
         )
-        texts = [b["text"]["text"] for b in payload["blocks"] if b["type"] == "section"]
-        self.assertGreater(len(texts), 1)
+        self.assertIn("|Merged PRs 0>   🆕 New in queue 0 (0 issues · 0 PRs)", activity)
+
+    def test_needs_action_line(self):
+        linked = sd.LinkedPR(7, "https://github.com/o/r/pull/7", "dev", "open", 2, None)
+        q = queued(
+            1,
+            pt(2026, 11, 20, 10),
+            pt(2026, 11, 16),
+            status=sd.BREACHED,
+            open_prs=(linked,),
+        )
+        team_issue = sd.QueueItem(
+            "Issue #3",
+            "u3",
+            "idea",
+            "lead",
+            "none",
+            sd.NO_PRIORITY,
+            pt(2026, 11, 23),
+            due=pt(2026, 11, 30),
+            team=True,
+        )
+        blocks = sd.to_slack(report([q, team_issue]))["blocks"]
+        self.assertIn(sd.mrkdwn("*Needs action (1 + 1 team issue)*"), blocks)
+        alone = sd.to_slack(report([q]))["blocks"]
+        self.assertIn(sd.mrkdwn("*Needs action (1)*"), alone)
+        needs = tables(blocks)[0]
+        self.assertEqual(needs["column_settings"], [{}, {}, {"is_wrapped": True}])
+        self.assertEqual(
+            [cell_texts(row) for row in needs["rows"]],
+            [
+                list(sd.QUEUE_HEADER),
+                [
+                    "PR",
+                    "🔴 #1 <https://github.com/o/r/pull/1>",
+                    "change 1",
+                    "First reply",
+                    "11-20",
+                    "author",
+                    "—",
+                    "#7 <https://github.com/o/r/pull/7>",
+                ],
+                [
+                    "Team issue",
+                    "#3 <u3>",
+                    "idea",
+                    "Priority",
+                    "11-30",
+                    "lead",
+                    "—",
+                    "—",
+                ],
+            ],
+        )
+
+    def test_priority_line(self):
+        linked = tuple(
+            sd.LinkedPR(n, f"u{n}", "dev", "merged", 1, pt(2026, 10, n))
+            for n in range(1, 7)
+        ) + (sd.LinkedPR(20, "u20", "dev", "open", 3, pt(2026, 9, 1)),)
+        p = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
+        markdown = sd.to_markdown(report(priority=[p]))
+        self.assertIn(
+            "- P1 · [Issue #226](https://github.com/o/r/issues/226) problem 226 · "
+            "owner: owner · priority set 10-27 · fix due 2027-04-27 (154 days left) · "
+            "last team reply 10-23 · linked PRs: [PR #20](u20) (open, 3 comments, "
+            "last activity 09-01), [PR #6](u6) (merged, 1 comment, last activity 10-06), "
+            "[PR #5](u5) (merged, 1 comment, last activity 10-05), "
+            "[PR #4](u4) (merged, 1 comment, last activity 10-04), "
+            "[PR #3](u3) (merged, 1 comment, last activity 10-03), +2 more",
+            markdown,
+        )
+
+    def test_priority_table(self):
+        linked = (
+            sd.LinkedPR(20, "u20", "dev", "open", 3, pt(2026, 9, 1)),
+            sd.LinkedPR(5, "u5", "dev", "merged", 1, pt(2026, 10, 5)),
+            sd.LinkedPR(6, "u6", "dev", "merged", 1, pt(2026, 10, 6)),
+        )
+        far = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
+        late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED, last_reply=None)
+        blocks = sd.to_slack(report(priority=[far, late]))["blocks"]
+        self.assertIn(sd.mrkdwn("*P0/P1 on the board by fix due date (2)*"), blocks)
+        rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
+        self.assertEqual(rows[0], list(sd.PRIORITY_HEADER))
+        self.assertEqual(
+            rows[1],
+            [
+                "🔴 P1",
+                "#3 <https://github.com/o/r/issues/3>",
+                "problem 3",
+                "owner",
+                "11-21",
+                "overdue 3d",
+                "⚠️ none",
+                "none",
+            ],
+        )
+        self.assertEqual(
+            rows[2],
+            [
+                "P1",
+                "#226 <https://github.com/o/r/issues/226>",
+                "problem 226",
+                "owner",
+                "2027-04-27",
+                "154",
+                "10-23",
+                "#20 <u20> · 2 merged",
+            ],
+        )
+
+    def test_empty_tables(self):
+        blocks = sd.to_slack(report())["blocks"]
+        self.assertEqual(tables(blocks), [])
+        self.assertIn(sd.mrkdwn("Nothing needs action."), blocks)
+        self.assertIn(sd.mrkdwn("No open P0/P1 issues."), blocks)
+
+    def test_overdue_fix(self):
+        r = report()
+        self.assertEqual(
+            sd.fix_due(prioritized(1, pt(2026, 11, 21, 9)), r),
+            "fix due 11-21 (overdue by 3 days)",
+        )
+        self.assertEqual(
+            sd.fix_due(prioritized(1, pt(2026, 11, 24, 8)), r),
+            "fix due 11-24 (overdue)",
+        )
+        self.assertEqual(
+            sd.fix_due(prioritized(1, pt(2026, 11, 25, 8)), r),
+            "fix due 11-25 (1 day left)",
+        )
+
+    def test_sections_are_capped(self):
+        raw_digest = dict(RAW_CONFIG["digest"], max_items_per_section=2)
+        queue = [queued(n, pt(2026, 11, 25, n), pt(2026, 11, 19)) for n in range(1, 5)]
+        markdown = sd.to_markdown(report(queue, cfg=config(digest=raw_digest)))
+        self.assertIn("### Needs action (4)", markdown)
+        self.assertIn("- …and 2 more", markdown)
+        self.assertNotIn("PR #3]", markdown)
+
+    def test_slack_tables_are_capped_with_links_to_the_rest(self):
+        raw_digest = dict(RAW_CONFIG["digest"], max_items_per_section=2)
+        queue = [queued(n, pt(2026, 11, 25, n), pt(2026, 11, 19)) for n in range(1, 5)]
+        priority = [prioritized(n, pt(2027, 1, n)) for n in range(10, 13)]
+        blocks = sd.to_slack(report(queue, priority, cfg=config(digest=raw_digest)))[
+            "blocks"
+        ]
+        needs, fixes = tables(blocks)
+        self.assertEqual(len(needs["rows"]), 3)
+        self.assertEqual(len(fixes["rows"]), 3)
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+        self.assertIn(
+            "…and 2 more. Full lists: "
+            "<https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen|open issues> · "
+            "<https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen|open PRs>",
+            texts,
+        )
+        self.assertIn(
+            "…and 1 more. "
+            "<https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen|Open issues>",
+            texts,
+        )
+
+    def test_slack_stays_under_its_limits(self):
+        queue = [
+            sd.QueueItem(
+                ref=f"PR #{n}",
+                url=f"https://github.com/o/r/pull/{n}",
+                title="<!channel> & " + "x" * 200,
+                author="a" * 39,
+                owner="none",
+                missing=sd.NO_REPLY,
+                entered=pt(2026, 11, 19),
+            )
+            for n in range(1, 120)
+        ]
+        handled = [
+            sd.Ref(f"PR #{n}", f"https://github.com/o/r/pull/{n}") for n in range(1, 26)
+        ]
+        payload = sd.to_slack(
+            report(
+                queue,
+                handled=handled,
+                cfg=config(digest={"max_items_per_section": 100}),
+            )
+        )
+        blocks = payload["blocks"]
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
         self.assertTrue(all(len(t) <= 3000 for t in texts))
-        self.assertIn("&lt;b&gt; &amp; ", texts[0])
-        self.assertNotIn("<b>", texts[0])
+        self.assertFalse(any("<!channel>" in t for t in texts))
+        self.assertLessEqual(len(blocks), 50)
+        self.assertLessEqual(sd.table_chars(blocks), sd.SLACK_TABLE_LIMIT)
+        self.assertLessEqual(len(tables(blocks)[0]["rows"]), 100)
+
+    def test_markdown_escapes_titles(self):
+        q = sd.QueueItem(
+            "PR #1", "u", "[x] <b>", "a", "none", sd.NO_REPLY, pt(2026, 11, 19)
+        )
+        self.assertIn("[PR #1](u) \\[x\\] &lt;b&gt;", sd.to_markdown(report([q])))
 
     def test_activity_window_is_the_last_24_hours_on_weekdays(self):
         cal = config().calendar
@@ -422,30 +974,21 @@ class DigestTest(unittest.TestCase):
         self.assertEqual((start.microsecond, end.microsecond), (0, 0))
 
 
-def search_item(n, created, pr=True, state="open", draft=False, merged_at=None):
-    item = {
+def search_item(n: int, pr: bool = True) -> dict:
+    return {
         "number": n,
-        "title": f"Item {n}",
         "html_url": f"https://github.com/o/r/{'pull' if pr else 'issues'}/{n}",
-        "user": {"login": "someone"},
-        "state": state,
-        "created_at": iso(created),
+        **({"pull_request": {}} if pr else {}),
     }
-    if pr:
-        item["draft"] = draft
-        item["pull_request"] = {"merged_at": merged_at}
-    return item
 
 
 class FakeClient:
-    def __init__(self, pulls, issues, timelines, opened=(), opened_total=None):
+    def __init__(self, pulls, issues, timelines, results=None):
         self.pulls = pulls
         self.issues = issues
         self.timelines = timelines
-        self.opened = list(opened)
-        self.opened_total = len(self.opened) if opened_total is None else opened_total
+        self.results = results or {}
         self.timeline_requests = []
-        self.queries = []
         self.searches = []
 
     def paginate(self, path, params):
@@ -457,135 +1000,237 @@ class FakeClient:
         self.timeline_requests.append(number)
         return iter(self.timelines.get(number, []))
 
-    def search_count(self, query):
-        self.queries.append(query)
-        return 2
-
     def search(self, query, limit):
         self.searches.append((query, limit))
-        return self.opened[:limit], self.opened_total
+        for key, items in self.results.items():
+            if key in query:
+                return items[:limit], len(items)
+        return [], 0
+
+    def matches(self, query):
+        self.searches.append((query, None))
+        return self.matched.get(query)
+
+    matched: dict = {}
 
 
 class CollectTest(unittest.TestCase):
     def test_collect(self):
-        p0 = issue(11, pt(2026, 9, 1, 10), ["priority/P0"])
+        now = pt(2026, 11, 23, 11)
         client = FakeClient(
-            pulls=[pr(1), pr(2, draft=True)],
+            pulls=[pr(1, opened=pt(2026, 11, 21)), pr(2, draft=True), pr(3)],
             issues=[
                 issue(10),
-                p0,
+                issue(11, pt(2026, 9, 1, 10), ["priority/P0"]),
                 issue(12, labels=["priority/P2"]),
-                {"pull_request": {}, **issue(1)},
+                {**issue(1), "pull_request": {}},
             ],
             timelines={
-                11: [
-                    actor_event(
-                        "labeled",
-                        "maint",
-                        pt(2026, 10, 1, 10),
-                        label={"name": "priority/P0"},
-                    )
-                ]
+                3: [comment("maint", pt(2026, 11, 21))],
+                11: [labeled("priority/P0", pt(2026, 10, 1, 10))],
+                12: [labeled("priority/P2", pt(2026, 11, 22))],
+            },
+            results={"is:merged": [search_item(300), search_item(301)]},
+        )
+        client.matched = {"repo:o/r is:pr is:open 1": {1}}
+        r = sd.collect(client, "o/r", config(), now)
+        self.assertEqual(
+            r.new_links, (("PR", "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen+1"),)
+        )
+        self.assertIn(
+            "(0 issues · <https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen+1|1 PR>)",
+            str(sd.to_slack(r)),
+        )
+        client.matched = {"repo:o/r is:pr is:open 1": {1, 99}}
+        self.assertEqual(sd.collect(client, "o/r", config(), now).new_links, ())
+        client.timeline_requests.clear()
+        client.searches.clear()
+        r = sd.collect(client, "o/r", config(), now)
+
+        self.assertEqual(client.timeline_requests, [1, 3, 10, 11, 12])
+        self.assertEqual(
+            client.searches[1],
+            (
+                "repo:o/r is:pr is:merged "
+                "merged:2026-11-20T11:00:00-08:00..2026-11-23T11:00:00-08:00",
+                25,
+            ),
+        )
+        self.assertEqual((r.open_prs, r.drafts), (3, 1))
+        self.assertEqual(r.pr_counts, sd.PRCounts(awaiting=1, feedback=1))
+        self.assertEqual(
+            [(name, n) for name, n, _ in r.issue_counts],
+            [("P0", 1), ("P1", 0), ("P2", 1), ("no priority", 1)],
+        )
+        self.assertEqual([q.ref for q in r.queue], ["Issue #10", "PR #1"])
+        self.assertEqual([p.ref for p in r.priority], ["Issue #11"])
+        tallies = {t.name: [x.ref for x in t.items] for t in r.activity}
+        self.assertEqual(
+            tallies,
+            {
+                "Issues closed": [],
+                "PRs merged": ["PR #300", "PR #301"],
+                "PRs closed without merging": [],
+                "Handled, still open": ["PR #3", "Issue #12"],
+                "New in queue": ["PR #1"],
             },
         )
-        findings, opened, activity = sd.collect(
-            client, "o/r", config(), pt(2026, 11, 23, 11)
-        )
-        self.assertIsNone(opened)
-        self.assertEqual(
-            client.searches,
-            [
-                (
-                    "repo:o/r created:2026-11-20T11:00:00-08:00..2026-11-23T11:00:00-08:00",
-                    25,
-                )
-            ],
-        )
-        self.assertEqual(
-            sorted(f.ref for f in findings), ["Issue #10", "Issue #11", "PR #1"]
-        )
-        self.assertEqual(client.timeline_requests, [1, 11])
-        self.assertEqual(len(client.queries), 5)
-        self.assertIn(
-            "repo:o/r is:pr is:merged merged:2026-11-20T11:00:00-08:00..2026-11-23T11:00:00-08:00",
-            client.queries,
-        )
-        self.assertTrue(
-            activity.startswith(
-                "Since Friday (Fri Nov 20, 11:00 PST to Mon Nov 23, 11:00 PST): "
-                "PRs 2 opened, 2 merged"
+
+    def test_merged_links(self):
+        def linked(n: int, state: str) -> sd.LinkedPR:
+            return sd.LinkedPR(
+                n, f"https://github.com/o/r/pull/{n}", "dev", state, 0, None
             )
-        )
 
-    def test_opened_items_are_listed(self):
-        opened = [
-            search_item(301, pt(2026, 11, 20, 12)),
-            search_item(302, pt(2026, 11, 21, 8), draft=True),
-            search_item(
-                300,
-                pt(2026, 11, 20, 13),
-                state="closed",
-                merged_at="2026-11-20T23:00:00Z",
+        rows = [
+            prioritized(1, pt(2027, 1, 1), linked=(linked(5, "merged"),)),
+            prioritized(
+                2,
+                pt(2027, 1, 2),
+                linked=(linked(7, "open"), linked(9, "merged"), linked(8, "merged")),
             ),
-            search_item(299, pt(2026, 11, 22, 9), state="closed"),
-            search_item(40, pt(2026, 11, 22, 10), pr=False),
+            prioritized(
+                3, pt(2027, 1, 3), linked=(linked(4, "merged"), linked(6, "merged"))
+            ),
+            prioritized(4, pt(2027, 1, 4), linked=(linked(7, "open"),)),
         ]
-        client = FakeClient([], [], {}, opened=opened, opened_total=7)
-        now = pt(2026, 11, 23, 11)
-        findings, section, activity = sd.collect(client, "o/r", config(), now)
-        self.assertEqual(section.name, "Opened since Friday")
-        self.assertEqual(section.total, 7)
+        client = FakeClient([], [], {})
+        client.matched = {
+            "repo:o/r is:pr is:merged 8 9": {8, 9},
+            "repo:o/r is:pr is:merged 4 6": {4, 6, 99},
+        }
+        r = report(priority=rows)
+        merged = "https://github.com/o/r/pulls?q=is%3Apr+is%3Amerged+8+9"
         self.assertEqual(
-            [(f.ref, f.people) for f in section.shown],
+            sd.merged_links(client, "o/r", r),
+            (
+                ("Issue #1", "https://github.com/o/r/pull/5"),
+                ("Issue #2", merged),
+                ("Issue #3", "https://github.com/o/r/issues/3"),
+            ),
+        )
+        r = dataclasses.replace(r, merged_links=sd.merged_links(client, "o/r", r))
+        cells = [
+            cell_texts(row)[-1]
+            for row in tables(sd.to_slack(r)["blocks"])[-1]["rows"][1:]
+        ]
+        self.assertEqual(
+            cells,
             [
-                ("PR #301", "open"),
-                ("PR #302", "draft"),
-                ("PR #300", "merged"),
-                ("PR #299", "closed"),
-                ("Issue #40", "open"),
+                "1 merged <https://github.com/o/r/pull/5>",
+                f"#7 <https://github.com/o/r/pull/7> · 2 merged <{merged}>",
+                "2 merged <https://github.com/o/r/issues/3>",
+                "#7 <https://github.com/o/r/pull/7>",
             ],
         )
 
-        digest = sd.build_digest(config(), "o/r", findings, activity, now, section)
-        self.assertTrue(digest.empty)
-        markdown = sd.to_markdown(digest)
-        self.assertIn("All clear", markdown)
-        self.assertIn("### Opened since Friday (7)", markdown)
-        self.assertIn(
-            "- [Issue #40](https://github.com/o/r/issues/40) Item 40 · by someone · open",
-            markdown,
+    def test_exempt_authors(self):
+        maintainers = {
+            **RAW_CONFIG["maintainers"],
+            "exempt_authors": ["dependabot[bot]"],
+        }
+        cfg = config(maintainers=maintainers)
+        bot = {"login": "dependabot[bot]", "type": "Bot"}
+        client = FakeClient(
+            pulls=[pr(1), pr(2, user=bot)],
+            issues=[issue(10, user=bot)],
+            timelines={},
         )
-        self.assertIn("- …and 2 more", markdown)
-        slack = sd.to_slack(digest)["blocks"][2]["text"]["text"]
-        self.assertTrue(slack.startswith("*Opened since Friday (7)*"))
+        r = sd.collect(client, "o/r", cfg, pt(2026, 11, 23, 11))
+        self.assertEqual([q.ref for q in r.queue], ["PR #1"])
+        self.assertEqual(client.timeline_requests, [1, 10])
+        self.assertEqual(r.pr_counts, sd.PRCounts(awaiting=1, exempt=1))
+        pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
+        slack = str(sd.to_slack(r))
         self.assertIn(
-            "<https://github.com/o/r/pull/302|PR #302> Item 302 · by someone · draft",
+            f"🤖 <{pulls}+-is%3Adraft+%28author%3Aapp%2Fdependabot%29|1 bot>", slack
+        )
+        self.assertIn(
+            f"<{pulls}+-is%3Adraft+-author%3Aoutside-maintainer+-author%3Ateam-dev"
+            "+-author%3Aapp%2Fdependabot|1 contributor>",
             slack,
         )
 
-    def test_opened_heading_on_weekdays(self):
-        start, end, _ = sd.activity_window(config().calendar, pt(2026, 11, 19, 9))
-        self.assertEqual(sd.opened_heading(start, end), "Opened in the last 24 hours")
+
+def committed_config() -> Path:
+    try:
+        from python.runfiles import runfiles
+
+        path = runfiles.Create().Rlocation("_main/.github/sla.toml")
+    except ImportError:
+        path = None
+    return Path(path or Path(__file__).resolve().parents[2] / ".github" / "sla.toml")
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, env: dict, *args: str) -> tuple[int, str, str, mock.Mock]:
+        base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        with (
+            tempfile.NamedTemporaryFile("r", suffix=".md") as summary,
+            mock.patch.dict(
+                os.environ,
+                {**base, **env, "GITHUB_STEP_SUMMARY": summary.name},
+                clear=True,
+            ),
+            mock.patch.object(sd, "collect", return_value=report()) as collect,
+            mock.patch.object(sd, "post_slack"),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = sd.main(["--config", str(committed_config()), *args])
+            return code, out.getvalue(), summary.read(), collect
+
+    def test_actions_reads_masks_and_keeps_the_team_out_of_the_summary(self):
+        env = {
+            "GITHUB_ACTIONS": "true",
+            "SLA_TEAM_USERS": "Alice-NV, bob\ncarol",
+            "SLACK_WEBHOOK_URL": "https://hooks.example/x",
+        }
+        code, out, summary, collect = self.run_main(env)
+        self.assertEqual(code, 0)
+        cfg = collect.call_args.args[2]
+        self.assertEqual(cfg.users, {"alice-nv", "bob", "carol"})
+        for login in ("Alice-NV", "alice-nv", "bob", "carol"):
+            self.assertIn(f"::add-mask::{login}\n", out)
+        self.assertEqual(
+            summary,
+            "Test Repo daily digest: Tue Nov 24: 0 need action, 0 P0/P1\n\n"
+            "Posted to Slack.\n",
+        )
+        self.assertNotIn("##", out)
+
+    def test_no_team_fails(self):
+        code, _, summary, collect = self.run_main({"GITHUB_ACTIONS": "true"})
+        self.assertEqual(code, 2)
+        collect.assert_not_called()
+        self.assertEqual(summary, "")
+
+    def test_local_run_prints_the_full_digest(self):
+        code, out, _, _ = self.run_main({"SLA_TEAM_USERS": "alice"}, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("## Test Repo daily digest: Tue Nov 24", out)
+        self.assertIn("Dry run: not posted to Slack.", out)
+        self.assertNotIn("::add-mask::", out)
 
 
 class ConfigTest(unittest.TestCase):
     def test_committed_config_parses(self):
-        try:
-            from python.runfiles import runfiles
-
-            path = runfiles.Create().Rlocation("_main/.github/sla.toml")
-        except ImportError:
-            path = None
-        if not path:
-            path = Path(__file__).resolve().parents[2] / ".github" / "sla.toml"
-        with open(path, "rb") as f:
+        with open(committed_config(), "rb") as f:
             cfg = sd.parse_config(tomllib.load(f))
         self.assertEqual(
-            cfg.pr_first_response, sd.Target(5, "business_days", 1, "business_days")
+            cfg.pr_first_response, sd.Target(5, "business_days", 2, "business_days")
         )
         self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
         self.assertEqual(cfg.associations, frozenset())
-        self.assertTrue(cfg.users, "the committed config must name maintainers")
+        self.assertEqual(
+            cfg.users, frozenset(), "team logins belong in SLA_TEAM_USERS, not the repo"
+        )
+
+    def test_team_logins_are_case_insensitive(self):
+        cfg = config()
+        self.assertTrue(cfg.is_team("OUTSIDE-maintainer"))
+        self.assertTrue(cfg.is_team("team-dev"))
+        self.assertFalse(cfg.is_team("author"))
 
     def test_invalid_configs_are_rejected(self):
         cases = {
@@ -605,6 +1250,17 @@ class ConfigTest(unittest.TestCase):
             },
             "timezone": {"timezone": "Mars/Olympus"},
             "business_days": {"business_days": ["Funday"]},
+            "maintainers.users": {"maintainers": {"users": "someone"}},
+            "field_values.High: not one of": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"], field_values={"High": "P9"}
+                )
+            },
+            "field: required": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"], field="", misprioritized_values=["X"]
+                )
+            },
         }
         for message, overrides in cases.items():
             with self.subTest(message):

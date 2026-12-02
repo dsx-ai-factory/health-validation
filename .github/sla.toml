@@ -1,56 +1,62 @@
 # SLA targets read by the daily digest (.github/workflows/daily-digest.yml).
 #
-# Durations take a unit: "business_days", "calendar_days", or "months".
-# `due_soon` is how long before the deadline an item enters the "Due soon"
-# section; it uses the duration's unit unless `due_soon_unit` says otherwise.
+# Each SLA has a `duration` and a `unit`: "business_days", "calendar_days", or
+# "months". `due_soon` is how close to the deadline an item gets marked 🟡 "due
+# soon"; it's in the same unit unless `due_soon_unit` sets another one.
 
-# Timezone for business days and the posting hour.
+# Timezone for counting business days and for the dates and times in the digest.
 timezone = "America/Los_Angeles"
 # Days that count toward business-day SLAs.
 business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 
 [maintainers]
-# A comment or review counts as a maintainer response when its author has one
-# of these GitHub author associations or is listed in `users`. Bots and the
-# item's own author never count.
+# A comment or review counts as a team reply when its author is listed in
+# `users` or has one of the `associations` below. Bots, and the person who
+# opened the item, never count.
 #
-# Disabled until a GitHub App integration can read org membership. Members of
-# dsx-ai-factory keep their membership private, and private membership shows
-# as MEMBER only to callers allowed to see it, so the workflow token may not.
+# Turned off for now: org members keep their membership private, so the
+# workflow's token can't see who is a MEMBER. Turn it back on once a GitHub App
+# can read org membership.
 # associations = ["OWNER", "MEMBER", "COLLABORATOR"]
-# The maintainers in MAINTAINERS.md, plus regular reviewers.
-users = [
-  "michaelbasnight-nv",
-  "tomfleming-nv",
-  "wesleygraybill-nv",
-  "SaiTejasJanjur-NV",
-  "mrbroll-nv",
-]
-# Accounts whose comments and reviews never count as a response.
-ignore_users = []
+# Left empty on purpose: team logins are supplied from secretswhen the digest runs, and it
+# stops if there are none.
+users = []
+# Pull requests and issues by these accounts have no SLA and are left out of
+# Needs action.
+exempt_authors = ["dependabot[bot]"]
 # Comments matching any of these regular expressions are not a response.
 ignore_comment_patterns = ['^\s*/ok to test\b']
 
-# First maintainer response on a pull request. Drafts are excluded; the clock
-# starts when the pull request is opened or last marked ready for review.
+# Deadline for the team's first reply on a pull request. The clock starts when
+# the PR is opened, or last marked ready for review. Drafts, team PRs, and
+# exempt authors' PRs have no deadline.
 [pr_first_response]
 duration = 5
 unit = "business_days"
-due_soon = 1
+due_soon = 2
 
-# Priority label on an issue, measured from when the issue was opened.
+# Priority on an issue, measured from when the issue was opened. A priority
+# label or the organization's Priority issue field counts; when both are set
+# and disagree, the more urgent one applies and the mismatch is shown.
 [issue_priority]
+# Most urgent first.
 labels = ["priority/P0", "priority/P1", "priority/P2"]
+field = "Priority"
+field_values = { High = "priority/P0", Medium = "priority/P1", Low = "priority/P2" }
+# Field values that are not a real priority; the issue is listed as misprioritized until it gets one.
+misprioritized_values = ["Urgent"]
 duration = 7
 unit = "calendar_days"
 due_soon = 2
 
 [issue_fix]
-# "label_applied" starts the clock when the priority label was last added;
-# "opened" starts it when the issue was opened.
+# When the fix deadline starts: "label_applied" counts from when the priority
+# was last set, "opened" from when the issue was opened. For a priority set only
+# through the field, GitHub doesn't record which field changed, so the latest
+# change to any issue field is used.
 clock_starts = "label_applied"
 
-# A priority without a target here has no fix commitment.
+# Priorities not listed here, such as P2, have no fix deadline.
 [issue_fix.targets."priority/P0"]
 duration = 30
 unit = "calendar_days"
@@ -64,6 +70,5 @@ due_soon_unit = "calendar_days"
 
 [digest]
 title = "Health Validation"
-# Post an "all clear" message when nothing needs attention.
 post_when_empty = true
 max_items_per_section = 25
