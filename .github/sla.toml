@@ -1,0 +1,76 @@
+# SLA targets read by the daily digest (.github/workflows/daily-digest.yml).
+#
+# Each SLA has a `duration` and a `unit`: "business_days", "calendar_days", or
+# "months". `due_soon` is how close to the deadline an item gets marked 🟡 "due
+# soon"; it's in the same unit unless `due_soon_unit` sets another one.
+
+# Timezone for counting business days and for the dates and times in the digest.
+timezone = "America/Los_Angeles"
+# Days that count toward business-day SLAs.
+business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+
+[maintainers]
+# A comment or review counts as a team reply when its author is listed in
+# `users` or has one of the `associations` below. Bots, and the person who
+# opened the item, never count.
+#
+# Turned off for now: org members keep their membership private, so the
+# workflow's token can't see who is a MEMBER. Turn it back on once a GitHub App
+# can read org membership.
+# associations = ["OWNER", "MEMBER", "COLLABORATOR"]
+# Left empty on purpose: team logins are supplied from secrets when the digest
+# runs, and it stops if there are none.
+users = []
+# Pull requests and issues by these accounts have no reply or prioritization
+# deadline and are left out of Needs action. Their P0/P1 issues still have fix
+# deadlines.
+exempt_authors = ["dependabot[bot]"]
+# Comments matching any of these regular expressions are not a response.
+ignore_comment_patterns = ['^\s*/ok to test\b']
+
+# Deadline for the team's first reply on a pull request. The clock starts when
+# the PR is opened, or last marked ready for review. Drafts, team PRs, and
+# exempt authors' PRs have no deadline.
+[pr_first_response]
+duration = 4
+unit = "business_days"
+due_soon = 2
+
+# Priority on an issue, measured from when the issue was opened. A priority
+# label or the organization's Priority issue field counts; when both are set
+# and disagree, the more urgent one applies and the mismatch is shown.
+[issue_priority]
+# Most urgent first.
+labels = ["priority/P0", "priority/P1", "priority/P2"]
+field = "Priority"
+# Any other field value is not a priority; the issue is listed as misprioritized
+# until it gets one of these.
+field_values = { Urgent = "priority/P0", High = "priority/P0", Medium = "priority/P1", Low = "priority/P2" }
+duration = 7
+unit = "calendar_days"
+due_soon = 2
+
+[issue_fix]
+# When the fix deadline starts: "label_applied" counts from when the priority
+# was last set, "opened" from when the issue was opened. For a priority set only
+# through the field, GitHub doesn't record which field changed, so the latest
+# change to any issue field is used.
+clock_starts = "label_applied"
+
+# Priorities not listed here, such as P2, have no fix deadline.
+[issue_fix.targets."priority/P0"]
+duration = 30
+unit = "calendar_days"
+due_soon = 7
+due_soon_unit = "calendar_days"
+
+[issue_fix.targets."priority/P1"]
+duration = 6
+unit = "months"
+due_soon = 30
+due_soon_unit = "calendar_days"
+
+[digest]
+title = "Health Validation"
+post_when_empty = true
+max_items_per_section = 25

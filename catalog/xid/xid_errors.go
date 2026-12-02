@@ -163,6 +163,10 @@ var criticalXids = []criticalXid{
 		description:   "CHI non-data error",
 		message:       "GPU Xid 159 detected: CHI non-data error. NVIDIA's CHECK_UVM guidance is to reset the GPU if UVM or vGPU is in use; otherwise ignore the error. Health Validation cannot determine whether either was in use when this error occurred, so it recommends a GPU reset as a conservative default.",
 	},
+	{code: 166, action: resetAndService(), architectures: blackwellRubinArchitectures, description: "NVLink secure crypto error"},
+	{code: 167, action: resetAndService(), architectures: hopperBlackwellRubinArchitectures, description: "PCIe fatal timeout"},
+	{code: 168, action: health.Drain(health.RemediationActionServiceRequired), architectures: allArchitectures, description: "reduced GPU memory capacity"},
+	{code: 169, action: resetAndService(), architectures: hopperBlackwellRubinArchitectures, description: "SEC2 micro-controller halt"},
 	// 177, 180 and 182 are reported only by Rubin. 177 resets right away:
 	// NVIDIA's updated guidance is RESET_GPU, as the remap applies on reset.
 	{code: 177, action: resetAndService(), architectures: rubinArchitectures, description: "memory bank marked for remapping"},
@@ -366,7 +370,7 @@ var warningClasses = []warningClass{
 		action:        health.MonitorWith(health.RemediationActionRestartApp),
 		architectures: blackwellRubinArchitectures,
 		message:       "GPU Xid %d detected: application-level error. Restart the faulting application.",
-		codes:         []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139},
+		codes:         []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139, 170},
 	},
 }
 
@@ -381,7 +385,7 @@ var infoXids = []int64{
 	53, 55, 56, 57, 58, 59, 61, 63, 65, 66, 67, 73, 81, 87, 90, 91, 92, 93,
 	106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124,
 	125, 137, 138, 141, 152, 153, 157, 160, 161,
-	162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172,
+	162, 163, 164, 165, 171, 172,
 }
 
 // Checks returns every Xid check shipped with the catalog: one CRITICAL
@@ -402,7 +406,7 @@ func Checks() []health.CheckDefinition {
 	for _, class := range warningClasses {
 		warningCount += len(class.codes)
 	}
-	checks := make([]health.CheckDefinition, 0, len(criticalXids)+len(nvlink5Xids)+len(nvlink5SubXidCodes)+warningCount+4)
+	checks := make([]health.CheckDefinition, 0, len(criticalXids)+len(nvlink5Xids)+len(nvlink5SubXidCodes)+warningCount+5)
 	for _, c := range criticalXids {
 		checks = append(checks, criticalCheck(c))
 	}
@@ -418,6 +422,7 @@ func Checks() []health.CheckDefinition {
 		}
 	}
 	checks = append(checks, xid45Check())
+	checks = append(checks, xid74Check())
 	checks = append(checks, xid154Check())
 	checks = append(checks, informationalCheck())
 	checks = append(checks, unknownCheck())

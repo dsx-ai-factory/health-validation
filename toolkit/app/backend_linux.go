@@ -8,6 +8,8 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"sync"
 
@@ -46,16 +48,32 @@ type nvmlHost struct {
 	mu             sync.Mutex
 }
 
+// envDCGMAddress holds an ordered, comma-separated list of DCGM hostengine
+// addresses (host:port or unix:<path>); unset means localhost.
+const envDCGMAddress = "HV_DCGM_ADDRESS"
+
+func dcgmStandaloneOptions() (dcgmsource.StandaloneOptions, error) {
+	endpoints, err := dcgmsource.ParseEndpoints(os.Getenv(envDCGMAddress))
+	if err != nil {
+		return dcgmsource.StandaloneOptions{}, fmt.Errorf("%s: %w", envDCGMAddress, err)
+	}
+	// Live reads preserve the one-shot CLI's driver sampling behavior.
+	return dcgmsource.StandaloneOptions{LiveMetrics: true, Endpoints: endpoints}, nil
+}
+
 func newHostBackend() hostBackend {
 	h := &nvmlHost{}
 	h.dcgm = &recoveringDCGMSensor{
 		signals: slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals, dcgmhealth.All()),
 		open: func() (collect.Sensor, func() error, func() bool, error) {
+			options, err := dcgmStandaloneOptions()
+			if err != nil {
+				return nil, nil, nil, err
+			}
 			h.mu.Lock()
-			watch := h.healthWatch
+			options.HealthWatch = h.healthWatch
 			h.mu.Unlock()
-			// Live reads preserve the one-shot CLI's driver sampling behavior.
-			source := dcgmsource.NewStandaloneSource(dcgmsource.StandaloneOptions{LiveMetrics: true, HealthWatch: watch})
+			source := dcgmsource.NewStandaloneSource(options)
 			sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs()...)
 			if err != nil {
 				return nil, nil, nil, err

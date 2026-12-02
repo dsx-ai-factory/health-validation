@@ -180,6 +180,14 @@ func (a *App) Close() error { return a.host.close() }
 //
 // It parses the top-level flags, dispatches the subcommand, writes output to
 // stdout and diagnostics to stderr, and returns the process exit code.
+//
+// For the run subcommand, an NVML timeout during GPU architecture discovery
+// produces a CRITICAL architecture_discovery verdict with the generic drain
+// sequence. The native call can outlive the timeout and hold NVML's
+// process-wide gate. If a later run in the same process finds NVML busy during
+// discovery, it produces an UNKNOWN architecture_discovery verdict with
+// operational_state set to drain and retry_collection as the only remediation
+// step. Both runs return exit code 1.
 func (a *App) Run(args []string, stdout, stderr io.Writer) int {
 	return a.run(args, stdout, stderr, false)
 }

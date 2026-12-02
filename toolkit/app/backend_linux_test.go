@@ -7,9 +7,11 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 )
 
 // The shared NVML sensor offers every NVML signal DCGM does not supply: the
@@ -26,5 +28,30 @@ func TestNVMLGPUSignalsAreNVMLMinusDCGM(t *testing.T) {
 		if !slices.Contains(ids, id) {
 			t.Errorf("NVML built-in does not declare %s", id)
 		}
+	}
+}
+
+func TestDCGMStandaloneOptionsReadsAddressList(t *testing.T) {
+	t.Setenv(envDCGMAddress, "a:1, unix:/run/dcgm.sock")
+	options, err := dcgmStandaloneOptions()
+	want := []dcgmsource.Endpoint{{Address: "a:1"}, {Address: "/run/dcgm.sock", IsSocket: true}}
+	if err != nil || !slices.Equal(options.Endpoints, want) || !options.LiveMetrics {
+		t.Fatalf("dcgmStandaloneOptions() = %+v, %v; want endpoints %v and live metrics", options, err, want)
+	}
+}
+
+func TestDCGMStandaloneOptionsUnsetUsesDefaultAddress(t *testing.T) {
+	t.Setenv(envDCGMAddress, "")
+	options, err := dcgmStandaloneOptions()
+	if err != nil || len(options.Endpoints) != 0 {
+		t.Fatalf("dcgmStandaloneOptions() = %+v, %v; want no endpoints", options, err)
+	}
+}
+
+func TestHostBackendRejectsInvalidDCGMAddress(t *testing.T) {
+	t.Setenv(envDCGMAddress, "a:1,,b:1")
+	host := newHostBackend().(*nvmlHost)
+	if _, _, _, err := host.dcgm.open(); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
+		t.Fatalf("open() error = %v, want one naming %s", err, envDCGMAddress)
 	}
 }

@@ -5,8 +5,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- `HV_DCGM_ADDRESS` sets the DCGM hostengine address for the CLI: an ordered, comma-separated list of `host:port` or `unix:<path>` entries. Each new connection uses the first that answers. `dcgm.StandaloneOptions` gains `Endpoints`, with `dcgm.ParseEndpoints`, and `scan-one-off-evaluate --dcgm-address` accepts the same list. ([#381](https://github.com/dsx-ai-factory/health-validation/pull/381), [#344](https://github.com/dsx-ai-factory/health-validation/issues/344), [#351](https://github.com/dsx-ai-factory/health-validation/issues/351))
+
 ### Features
 
+- `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
+  CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
+  WARNING until one link reaches `ecc_occurrences` or `repeat_occurrences`.
+  On A100, any Xid 74 is CRITICAL with `GenericDrain`.
+  ([#311](https://github.com/dsx-ai-factory/health-validation/pull/311))
 - The verdict gRPC server serves gRPC reflection, so a client can read the
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
@@ -26,6 +35,28 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
   remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
   needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
+- Xids 166 (NVLink secure crypto error), 167 (PCIe fatal timeout) and 169
+  (SEC2 micro-controller halt) reset the GPU, and 168 (reduced GPU memory
+  capacity) needs service, as NVIDIA's Xid catalog now says; they were
+  informational. ([#374](https://github.com/dsx-ai-factory/health-validation/pull/374))
+- Xid 170 (NVLink interrupt in confidential-computing mode) is a WARNING that
+  recommends restarting the application on Blackwell and Rubin GPUs, as
+  NVIDIA's Xid catalog now says; it was informational.
+  ([#399](https://github.com/dsx-ai-factory/health-validation/pull/399))
+
+### Fixes
+
+- `Catalog.Register` validates CEL rules and message placeholders against
+  each check's required signals and thresholds. Registration rejects invalid
+  CEL, undeclared names, names shared by a signal and a threshold, and rule
+  result types that cannot yield a boolean. Evaluation uses the declared inputs
+  and requires a boolean result. To fix an invalid custom check, declare and
+  supply every signal its rules or messages use. Give thresholds distinct names
+  and update their references in rules, messages, and override configuration.
+  Write each rule as a boolean condition. An invalid check makes `run` and
+  `collect` exit `2` before collecting check signals, and makes `serve` exit
+  `2` before listening. `run` discovers GPU architecture before registration.
+  ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
 
 ### Fixes
 
