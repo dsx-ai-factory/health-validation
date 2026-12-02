@@ -33,14 +33,14 @@ func (native *cleanupNative) recordCleanupGate() {
 	}
 }
 
-func (native *cleanupNative) Init() (func(), error) {
+func (native *cleanupNative) Init() (func() error, error) {
 	cleanup, err := native.fakeNative.Init()
 	if err != nil {
 		return nil, err
 	}
-	return func() {
+	return func() error {
 		native.recordCleanupGate()
-		cleanup()
+		return cleanup()
 	}, nil
 }
 
@@ -129,6 +129,9 @@ func TestFailedMetricWatchPermanentlyClosesSource(t *testing.T) {
 			if failure == nil {
 				t.Fatal("failed watch setup produced no collection error")
 			}
+			if !source.Closed() {
+				t.Fatal("failed watch setup did not close the source")
+			}
 			for _, detail := range test.wantDetails {
 				if !strings.Contains(failure.GetDetail(), detail) {
 					t.Fatalf("setup failure %v lost detail %q", failure, detail)
@@ -182,15 +185,16 @@ type clientReferenceNative struct {
 	cleanupNative
 }
 
-func (native *clientReferenceNative) Init() (func(), error) {
+func (native *clientReferenceNative) Init() (func() error, error) {
 	cleanup, err := native.cleanupNative.Init()
 	if err != nil {
 		return nil, err
 	}
 	native.clientReferences.Add(1)
-	return func() {
-		cleanup()
+	return func() error {
+		err := cleanup()
 		native.clientReferences.Add(-1)
+		return err
 	}, nil
 }
 
@@ -324,7 +328,7 @@ type blockingSetupNative struct {
 	blockWatch bool
 }
 
-func (native *blockingSetupNative) Init() (func(), error) {
+func (native *blockingSetupNative) Init() (func() error, error) {
 	if !native.blockWatch {
 		close(native.started)
 		<-native.release

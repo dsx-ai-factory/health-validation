@@ -13,6 +13,33 @@ import (
 	"github.com/google/cel-go/cel"
 )
 
+// architectureOrder follows the Xid catalog columns: A100, Hopper, HGX
+// Blackwell, Grace Blackwell, then Rubin. Within a family the older part
+// comes first. B300 sits after B200 so the Grace Blackwell pair stays last.
+var architectureOrder = []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}
+
+func TestBuiltinCheckArchitecturesAreChronological(t *testing.T) {
+	order := make(map[string]int, len(architectureOrder))
+	for i, arch := range architectureOrder {
+		order[arch] = i
+	}
+	for _, check := range catalog.New().List(catalog.Filter{}) {
+		previous := -1
+		var previousName string
+		for _, arch := range check.Architectures {
+			rank, ok := order[arch]
+			if !ok {
+				t.Errorf("%s lists %q, which is absent from %v", check.ID, arch, architectureOrder)
+				continue
+			}
+			if rank <= previous {
+				t.Errorf("%s lists %s before %s; want %v", check.ID, previousName, arch, architectureOrder)
+			}
+			previous, previousName = rank, arch
+		}
+	}
+}
+
 func TestNew_HasBuiltinChecks(t *testing.T) {
 	cat := catalog.New()
 	if cat.Len() == 0 {
@@ -51,7 +78,7 @@ func TestNew_FilterByCategory(t *testing.T) {
 func TestNew_RegistersBuiltinCheck(t *testing.T) {
 	ids := []string{
 		"nvlink_active",
-		"gpu_power_state",
+		"gpu_performance_state",
 		"gpu_power_limit",
 		"gpu_average_power_draw",
 		"gpu_compute_apps",
@@ -81,6 +108,7 @@ func TestBuiltinChecks_ConditionScope(t *testing.T) {
 		"nvlink_fabric_health": health.DomainScope,
 		"nvlink_fabric":        health.DomainScope,
 		"rdma_linkflap_fatal":  health.ClusterScope,
+		"ib_port_state":        health.ClusterScope,
 	}
 
 	seen := make(map[string]bool)
@@ -161,7 +189,7 @@ func TestBuiltinChecks_NVMLCohortDependsOnGPUCount(t *testing.T) {
 	cohort := []string{
 		"gpu_average_power_draw",
 		"gpu_power_limit",
-		"gpu_power_state",
+		"gpu_performance_state",
 		"gpu_sensor_throttle",
 		"nvlink_active",
 		"nvlink_bandwidth_count_speed",

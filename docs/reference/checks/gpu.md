@@ -18,14 +18,14 @@ Verifies each GPU's one-second average power draw is within the expected range.
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`gpu_id`</nobr>, <nobr>`average_power_draw_w`</nobr> |
 
 **Thresholds**
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`max_power_w`</nobr> | 1500 | W | <nobr>`DEFAULT`</nobr> | Maximum expected one-second average power draw per GPU. Override per fleet. |
+| <nobr>`max_power_w`</nobr> | B200: 1500, B300: 1500, GB200: 1500, GB300: 1500, VR: 2300, other: 1500 | W | <nobr>`DEFAULT`</nobr> | Maximum expected one-second average power draw per GPU. 1500 W, or 2300 W on VR, its power limit. Override per fleet. |
 | <nobr>`min_power_w`</nobr> | 65 | W | <nobr>`DEFAULT`</nobr> | Minimum expected one-second average power draw per GPU. Override per fleet. |
 
 **Rules**
@@ -50,8 +50,8 @@ Fails when any compute process still holds a GPU.
 | Execution class | <nobr>`PASSIVE`</nobr> |
 | Scheduling cadence | <nobr>`PROLOG`</nobr> |
 | Maturity | <nobr>`stable`</nobr> |
-| Execution contexts | <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`A100`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`gpu_id`</nobr>, <nobr>`compute_process_count`</nobr>, <nobr>`compute_process_cmdlines`</nobr> |
 
 **Rules**
@@ -60,6 +60,37 @@ Fails when any compute process still holds a GPU.
   - Message: GPU $\{gpu_id\}: $\{compute_process_count\} compute process(es) still holding the GPU: $\{compute_process_cmdlines\}
 
 **Recommended action:** operational state `drain`, then `restart_os` → `service_required`
+
+## GPU Performance State
+
+`gpu_performance_state`
+
+Verifies each GPU is operating within the accepted performance state range.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`gpu_pstate`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`max_performance_pstate`</nobr> | 0 | pstate | <nobr>`DEFAULT`</nobr> | Highest-performance state a GPU may be in, as the numeric level N in P&lt;N> (0 = P0, maximum performance), so the numerically lowest accepted level. Override per fleet. |
+| <nobr>`min_performance_pstate`</nobr> | A100: 0, B200: 0, B300: 0, GB200: 0, GB300: 0, H100: 0, VR: 5, other: 0 | pstate | <nobr>`DEFAULT`</nobr> | Lowest-performance state a GPU may be in, as the numeric level N in P&lt;N>, so the numerically highest accepted level; must be >= max_performance_pstate. Any state from max_performance_pstate to this one passes. 5 (P5) on VR, 0 (P0) on every other GPU. Override per fleet. |
+
+**Rules**
+
+- **CRITICAL** when `gpu_pstate != max_performance_pstate && !(gpu_pstate >= max_performance_pstate && gpu_pstate <= min_performance_pstate)`
+  - Message: GPU $\{gpu_id\}: performance state P$\{gpu_pstate\}, expected P$\{max_performance_pstate\} to P$\{min_performance_pstate\}.
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 
 ## GPU Power Limit
 
@@ -75,14 +106,14 @@ Verifies each GPU's current and enforced power limits.
 | Scheduling cadence | <nobr>`PROLOG`</nobr> |
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`H100`</nobr>, <nobr>`VR200`</nobr> |
+| Architectures | <nobr>`H100`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`gpu_id`</nobr>, <nobr>`power_limit_w`</nobr>, <nobr>`enforced_power_limit_w`</nobr> |
 
 **Thresholds**
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`expected_power_limit_w`</nobr> | GB200: 1200, GB300: 1400, H100: 700, VR200: 2300 | W | <nobr>`DEFAULT`</nobr> | Current and enforced power limit expected for every GPU. |
+| <nobr>`expected_power_limit_w`</nobr> | GB200: 1200, GB300: 1400, H100: 700, VR: 2300 | W | <nobr>`DEFAULT`</nobr> | Current and enforced power limit expected for every GPU. |
 
 **Rules**
 
@@ -90,36 +121,6 @@ Verifies each GPU's current and enforced power limits.
   - Message: GPU $\{gpu_id\}: current power limit $\{power_limit_w\} W, expected $\{expected_power_limit_w\} W.
 - **CRITICAL** when `enforced_power_limit_w != expected_power_limit_w`
   - Message: GPU $\{gpu_id\}: enforced power limit $\{enforced_power_limit_w\} W, expected $\{expected_power_limit_w\} W.
-
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
-
-## GPU Power State
-
-`gpu_power_state`
-
-Verifies each GPU is operating at the expected performance state.
-
-| Property | Value |
-|---|---|
-| Provenance | <nobr>`nvidia`</nobr> |
-| Condition scope | <nobr>`NODE`</nobr> |
-| Execution class | <nobr>`PASSIVE`</nobr> |
-| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
-| Maturity | <nobr>`stable`</nobr> |
-| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`A100`</nobr> |
-| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`gpu_pstate`</nobr> |
-
-**Thresholds**
-
-| Name | Value | Unit | Category | Description |
-|---|---|---|---|---|
-| <nobr>`expected_gpu_pstate`</nobr> | 0 | pstate | <nobr>`DEFAULT`</nobr> | Performance state every GPU must be in, as the numeric level N in P&lt;N> (0 = P0, maximum performance). Override per fleet. |
-
-**Rules**
-
-- **CRITICAL** when `gpu_pstate != expected_gpu_pstate`
-  - Message: GPU $\{gpu_id\}: performance state P$\{gpu_pstate\}, expected P$\{expected_gpu_pstate\}.
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 
@@ -137,7 +138,7 @@ Monitors GPU hardware throttling via NVML clocks-event-reasons. Active hardware 
 | Scheduling cadence | <nobr>`PROLOG`</nobr> |
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR200`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`gpu_id`</nobr>, <nobr>`hw_slowdown`</nobr>, <nobr>`hw_thermal_slowdown`</nobr>, <nobr>`hw_power_brake_slowdown`</nobr> |
 
 **Rules**

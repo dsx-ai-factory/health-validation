@@ -13,23 +13,25 @@ health-validation itself.
 ## What is stable, and what is not
 
 > [!IMPORTANT]
-> **Build against the catalog. Treat the toolkit's sensor/backend layer as a
-> demonstration.**
+> **Build against the catalog and the collection seams.**
 >
 > - The **catalog** — the `catalog/health` vocabulary (`CheckDefinition`,
 >   `Rule`, `ThresholdSpec`, the `Measurement` interface, the enums) and the
 >   `catalog` registry/evaluation engine — is the extension surface. Your check
 >   definitions are data written against it.
-> - The **toolkit** collection wiring (the collect bridge and adapters, the
->   `toolkit.Collect` pipeline, the `app.App` builder, and the `GPUAdapter` and
->   `WithCollect` seams shown below) are **reference implementations for demonstration
->   and are subject to change.** They are functional today, but do not treat
->   their API as stable; expect the collection wiring to churn.
+> - The **collection seams** — `WithCollect`, `WithCollectAdapters`, `WithChecks`,
+>   and `GPUAdapter` in `toolkit/app`, the `app.New`, `App.Run`, and `App.Close`
+>   lifecycle they need, and `collect.Sensor`, its signal IDs, and the
+>   `CollectAdapter` interface — are guaranteed under the
+>   [compatibility policy](https://github.com/dsx-ai-factory/health-validation/blob/main/RELEASE.md#compatibility).
+> - The rest of the **toolkit** collection wiring (the collect bridge, the
+>   built-in adapters, the `toolkit.Collect` pipeline, and the rest of the
+>   `app.App` builder) is a **reference implementation and may change.**
 
-The practical consequence: put your *judgment* (what condition is unhealthy, at
-what threshold, with what remediation) in check definitions, which are durable.
-Keep your dependence on the collection wiring thin and localized so it is cheap
-to follow when it changes.
+Put your *judgment* (what condition is unhealthy, at what threshold, with what
+remediation) in check definitions, and read signals through the guaranteed
+seams. Keep any other dependence on the collection wiring thin and localized
+so it is cheap to follow when it changes.
 
 ## A check is data
 
@@ -52,7 +54,7 @@ func GPUClockCapped() health.CheckDefinition {
 		RequiredSignals: []string{"gpu_id", "sm_clock_mhz"},
 
 		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra},
-		Architectures:     []string{"GB200", "H100"},
+		Architectures:     []string{"H100", "GB200"},
 
 		// Your checks stay yours: the engine honors this classification as
 		// written. Use health.Private, the closest provenance for a definition
@@ -202,9 +204,10 @@ allowed only for a collection failure:
   also reports, as when an ID-less `nvidia-smi` path is left running beside
   NVML. Set an ID or implement `EntityKeyed`.
 
-The built-in `gpu.GPUMeasurement` and `nvlink.NVLinkMeasurement` take a key
-through `SetEntityKey`. Without one, a non-empty `GPUID` is treated as verified
-and an empty one as unidentified.
+The built-in `gpu.GPUMeasurement`, `nvlink.NVLinkMeasurement`, and
+`infiniband.PortMeasurement` take a key through `SetEntityKey`. Without one, a
+non-empty `GPUID` (or, for a port, a non-empty `EntityID()`) is treated as
+verified and an empty one as unidentified.
 
 ## Thresholds: types and bounds
 
@@ -327,10 +330,10 @@ func main() {
 ```
 
 `WithChecks` queues definitions for registration when the app builds the
-catalog for `run` or `collect`. A registration error stops either command with
-exit `2` before it collects check signals. `run` discovers GPU architecture
-before it builds the catalog. The command also exits `2` if two sensors claim
-the same signal.
+catalog. A registration error makes `run` and `collect` exit `2` before they
+collect check signals, and makes `serve` exit `2` before it starts listening.
+`run` discovers GPU architecture before it builds the catalog. If two sensors
+claim the same signal, `run` and `collect` also exit `2`.
 The example handles `GPUAdapter` errors, such as an unknown measurement field,
 before it calls `Run`.
 

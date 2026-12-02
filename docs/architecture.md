@@ -7,15 +7,37 @@
 | <nobr>`catalog/health`</nobr> | Shared vocabulary and node-verdict aggregation. Defines all domain types: `CheckDefinition`, `CheckVerdict`, `NodeVerdict`, the `Measurement` interface, and all enums. It depends on the module's leaf `internal/version` package for verdict provenance and does not import check-domain or evaluation packages. |
 | <nobr>`catalog`</nobr> | Thread-safe check registry and evaluation entry point. `Catalog` validates rule expressions and message placeholders against declared inputs before storing each definition. It exposes `EvaluateAll(measurements...)` plus per-run configuration through `EvaluateAllWithOptions`. Built-in checks are registered in `checks.go`. |
 | <nobr>`catalog/cpu`</nobr> | `cpu.CPUMeasurement` and the host-wide `CPUCount` and `NUMANodeCount` check definitions. |
-| <nobr>`catalog/gpu`</nobr> | `gpu.GPUMeasurement` struct consumed by GPU-category checks, plus the `GPUPowerLimit` and `GPUPowerState` check definitions. |
+| <nobr>`catalog/gpu`</nobr> | `gpu.GPUMeasurement` struct consumed by GPU-category checks, plus the `GPUPowerLimit` and `GPUPerformanceState` check definitions. |
 | <nobr>`catalog/node`</nobr> | `node.NodeMeasurement` struct and the node-level `GPUCount` check definition. |
 | <nobr>`catalog/nvlink`</nobr> | `nvlink.NVLinkMeasurement` struct and its NVLink check definitions (`NVLinkActive`, `NVLinkFabricHealth`, `NVLinkFabric`, `NVLinkBandwidthCountSpeed`, `NVLinkCapabilities`, `NVLinkP2P`). |
-| <nobr>`catalog/infiniband`</nobr> | `infiniband.LinkFlapMeasurement` struct and the `RDMALinkFlapFatal` check definition (category `infiniband`). |
+| <nobr>`catalog/infiniband`</nobr> | `infiniband.LinkFlapMeasurement` (journal link flaps) with the `RDMALinkFlapFatal` check, and `infiniband.PortMeasurement` (one sysfs port) with the `PortState` check; the two types share category `infiniband` with disjoint signals. |
 | <nobr>`catalog/xid`</nobr> | `xid.XidMeasurement` struct and the Xid check factory `xid.Checks()`, which returns one CRITICAL check per critical Xid code, architecture-scoped WARNING checks, the `gpu_xid_154` check, which reports the recovery action Xid 154 last requested for each GPU, `gpu_xid_informational`, which reports the Xid codes NVIDIA's catalog gives no resolution, and `gpu_xid_unknown`, which reports Xid codes no registered check covers. |
-| <nobr>`toolkit`</nobr> | The `Sensor` interface, `Collect()` / `CollectWithOptions()`, and the bridge that runs collect sensors and adapts their observations into measurements. |
-| <nobr>`catalog/internal/celeval`</nobr> | Compiles CEL expressions and checks their result types during registration. During a run it evaluates them against signal values and resolved thresholds and requires a boolean result. |
+| <nobr>`toolkit`</nobr> | The `Sensor` interface, `Collect()` / `CollectWithOptions()` / `CollectWithContext()`, and the bridge that runs collect sensors and adapts their observations into measurements. |
+| <nobr>`catalog/internal/celeval`</nobr> | Compiles CEL expressions and checks their result types during registration. Evaluates them against declared signal values and resolved thresholds, and requires a boolean result. |
 | <nobr>`catalog/internal/evaluation`</nobr> | Orchestrates a single check evaluation: filters by architecture/context, resolves threshold overrides, calls CEL, returns `CheckVerdict`. Not a public API. |
-| <nobr>`toolkit/cmd/health-validation`</nobr> | Binary entry point. Subcommands: `run`, `collect`, `version`. |
+| <nobr>`toolkit/cmd/health-validation`</nobr> | Binary entry point. Subcommands: `run`, `serve`, `collect`, `version`. |
+
+## CLI and transport
+
+`toolkit/app` owns one evaluation core shared by one-shot `run` and long-running
+`serve`. Configuration and backend/source handles live for the process; each
+request constructs a fresh collection cycle, discovers architecture, selects
+runnable checks, collects measurements, and aggregates a verdict. `run` writes
+JSON and exits; `serve` returns the verdict over HTTP or gRPC.
+
+`agentkit/verdictserver` is an experimental (v0) transport that accepts a host-supplied
+handler. It imports the verdict proto contract and does not import `catalog` or
+`toolkit`. `toolkit/verdictproto` converts between catalog types and that
+contract; the catalog has no protobuf dependency. The independent raw
+observation contract remains under `collect/proto`, served by `agentkit/server`
+without a verdict-schema dependency.
+
+The server serializes evaluation on each node. Cancellation returns promptly,
+while admission remains closed until any native calls abandoned by watchdogs
+finish. This preserves the single-collection guarantee across requests. Agent
+mode evaluates only when called; it adds no polling schedule, cross-node
+correlation, or remediation. See [Agent mode](/health-validation/operating/agent-mode)
+for transport and operating semantics.
 
 ## Data flow
 
@@ -38,9 +60,11 @@ measurements that share its `Category` and carry every signal in its
 `RequiredSignals`. The evaluation engine checks whether the definition applies
 to the run and whether its required signals were collected. It then resolves
 thresholds and runs CEL rules using those thresholds and declared signal values.
-Aggregation computes the node-level worst-case severity. The process exits 0 for
-PASS, INFO, or WARNING, 1 for CRITICAL or UNKNOWN, and 2 if the tool could not
-produce a verdict. The JSON reports the precise severity.
+Aggregation computes the node-level worst-case severity. The `run` command exits
+0 for PASS, INFO, or WARNING, 1 for CRITICAL or UNKNOWN, and 2 if it could not
+produce a verdict. The JSON reports the precise severity. Agent mode returns
+every produced verdict as a successful response and uses transport errors when
+it cannot produce one.
 
 ## Sensors and backends
 
@@ -71,11 +95,13 @@ The bridge is the production adapter layer between `collect` and the catalog. Ex
 | <nobr>`catalog.WithDriverVersion(v)`</nobr> | Records the host's NVIDIA driver version (a `health.DriverVersion`) for derived signals that depend on it. Leave it unset when the version is unknown. |
 | <nobr>`catalog.WithExecutionContext(health.OperatorInfra)`</nobr> | Checks that don't list this context are skipped with `SIGNAL_UNAVAILABLE_DEPLOYMENT_MODEL`. |
 | <nobr>`catalog.WithDisabledChecks("check_id", ...)`</nobr> | Named checks are skipped with `CHECK_DISABLED`. Built from a config file's `disabled_checks:` via `Config.DisabledCheckIDs()`. |
+| <nobr>`catalog.WithExperimentalChecks("check_id", ...)`</nobr> | Enables the named experimental checks. An experimental check is otherwise skipped with `CHECK_DISABLED`; naming a stable check has no effect. Built from a config file's `experimental.checks:` via `Config.ExperimentalCheckIDs()`. |
+| <nobr>`catalog.WithAllExperimentalChecks()`</nobr> | Enables every experimental check. Built from a config file's `experimental.enabled: true`. |
 | <nobr>`catalog.WithOverrides(overrides)`</nobr> | Applies operator threshold overrides. Built from a config file via `Config.Overrides()`. |
 
 Scheduling cadence is not a construction option. Set `Cadence` in per-run `catalog.EvaluationOptions` or `toolkit.CollectionOptions`; either zero value evaluates every registered check, and zero-value collection options also use the default timeout. Checks outside the requested window are reported with `CADENCE_MISMATCH`. One catalog can serve Continuous, Prolog, and Maintenance windows.
 
-`health-validation run` defaults to `TENANT_GUEST`; `--execution-context`
+`health-validation run` and `serve` default to `TENANT_GUEST`; `--execution-context`
 selects another context. The CLI applies the selected context through
 `catalog.WithExecutionContext` when constructing the catalog.
 
@@ -155,7 +181,7 @@ Severity is ordered PASS < INFO < WARNING < UNKNOWN < CRITICAL.
 | NOT_SKIPPED | The check ran normally. |
 | SIGNAL_UNAVAILABLE_ARCHITECTURE | The check does not apply to this GPU architecture. |
 | SIGNAL_UNAVAILABLE_DEPLOYMENT_MODEL | The check requires a different execution context. |
-| CHECK_DISABLED | An operator disabled this check. |
+| CHECK_DISABLED | An operator disabled this check, or it is experimental and was not enabled. |
 | INSUFFICIENT_HISTORY | Time-window data has not yet accumulated. Applies only to checks that evaluate over a window; no currently registered check uses it. |
 | CADENCE_MISMATCH | The check is not scheduled for the requested `--cadence` window. |
 | THRESHOLD_UNCONFIGURED | A threshold the operator must supply was not configured. |
