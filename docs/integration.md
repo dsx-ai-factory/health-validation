@@ -767,11 +767,14 @@ than presenting rack GUID bytes as a chassis serial.
 the DCGM sensor emits the same signals in both modes:
 
 - `NewStandaloneSource(StandaloneOptions{...})` connects to a running
-  `nv-hostengine`. `Address` defaults to `localhost`; set `IsSocket` when it is
-  a Unix socket path. It never starts DCGM itself. When no hostengine answers,
-  DCGM retries the connect for about 5 seconds and then reports
-  `DCGM_ST_CONNECTION_NOT_VALID`. That retry runs inside the first source call,
-  so the collection timeout must cover it.
+  `nv-hostengine`. `Endpoints` lists addresses in order of preference, each
+  with `IsSocket` set when it is a Unix socket path; each new connection uses
+  the first that answers. An empty list defaults to `localhost`. The `Address`
+  and `IsSocket` options are deprecated and become a one-entry list. It never
+  starts DCGM itself. When no hostengine answers, DCGM retries the connect for
+  about 5 seconds per address and then reports `DCGM_ST_CONNECTION_NOT_VALID`.
+  That retry runs inside the first source call, so the collection timeout must
+  cover it for every address in the list.
 - `NewEmbeddedSource(EmbeddedOptions{...})` starts DCGM inside the process on
   its first collection and shuts it down on `Close`. It never checks for
   another DCGM engine on the node; the caller must.
@@ -808,7 +811,7 @@ because the check finds the pod's `nv-hostengine`. Use standalone mode with
 
 The `health-validation` CLI connects to `localhost` by default. Set
 `HV_DCGM_ADDRESS` to an ordered, comma-separated list of hostengine addresses,
-each a `host:port` or `unix:<path>`. Every new connection, at startup and after a
+each a `host:port`, `unix:<path>`, or `unix://<path>`. Every new connection, at startup and after a
 lost connection, tries them in order and uses the first that answers. This
 covers the GPU Operator's service name changing between modes, for example
 `HV_DCGM_ADDRESS=nvidia-dcgm:5555,nvidia-dcgm-dra:5555`. A single address works
