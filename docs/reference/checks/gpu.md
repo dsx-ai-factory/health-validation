@@ -65,7 +65,7 @@ Fails when any compute process still holds a GPU.
 
 `gpu_pcie_link`
 
-Verifies each GPU's negotiated PCIe link width and generation against the maximum the GPU and its slot support.
+Verifies each GPU's negotiated PCIe link width and generation against the maximum the driver reports for that GPU. In a guest, that maximum reflects only the GPU, not the physical slot; set max_pcie_generation_deficit for a slot that supports less.
 
 | Property | Value |
 |---|---|
@@ -86,10 +86,10 @@ Verifies each GPU's negotiated PCIe link width and generation against the maximu
 
 **Rules**
 
-- **CRITICAL** when `pcie_link_width > 0 && pcie_link_width_max > 0 && pcie_link_width < pcie_link_width_max`
+- **CRITICAL** when `pcie_link_generation > 0 && pcie_link_generation_max > 0 && pcie_link_width > 0 && pcie_link_width_max > 0 && pcie_link_width < pcie_link_width_max`
   - Message: GPU $\{gpu_id\}: PCIe link negotiated x$\{pcie_link_width\}, below the supported x$\{pcie_link_width_max\}.
   - Action: operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
-- **CRITICAL** when `pcie_link_generation > 0 && pcie_link_generation_max > 0 && pcie_link_generation_max - pcie_link_generation > max_pcie_generation_deficit`
+- **CRITICAL** when `pcie_link_generation > 0 && pcie_link_generation_max > 0 && pcie_link_width > 0 && pcie_link_width_max > 0 && pcie_link_generation_max - pcie_link_generation > max_pcie_generation_deficit`
   - Message: GPU $\{gpu_id\}: PCIe link negotiated Gen$\{pcie_link_generation\}, below the supported Gen$\{pcie_link_generation_max\} (allowed deficit $\{max_pcie_generation_deficit\}).
   - Action: operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 - **INFO** when `pcie_link_generation <= 0 \|\| pcie_link_generation_max <= 0 \|\| pcie_link_width <= 0 \|\| pcie_link_width_max <= 0`

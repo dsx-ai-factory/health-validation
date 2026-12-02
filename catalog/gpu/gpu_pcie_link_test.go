@@ -65,6 +65,19 @@ func TestGPUPCIeLink_Scenarios(t *testing.T) {
 			name: "device reports no negotiated generation", measurement: pcieLink(0, 6, 16, 16),
 			wantSeverity: health.Info, wantMessageParts: []string{"reports no PCIe link"},
 		},
+		// A partial reading is not judged: neither half alone drains the node.
+		{
+			name: "downgraded generation without a width", measurement: pcieLink(1, 6, 0, 16),
+			wantSeverity: health.Info, wantMessageParts: []string{"reports no PCIe link"},
+		},
+		{
+			name: "narrower link without a generation", measurement: pcieLink(0, 6, 8, 16),
+			wantSeverity: health.Info, wantMessageParts: []string{"reports no PCIe link"},
+		},
+		{
+			name: "narrower link without a maximum generation", measurement: pcieLink(6, 0, 8, 16),
+			wantSeverity: health.Info, wantMessageParts: []string{"reports no PCIe link"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,6 +156,8 @@ func TestGPUPCIeLink_RecommendedActions(t *testing.T) {
 		{name: "downgraded generation", measurement: pcieLink(1, 6, 16, 16), want: health.GenericDrain()},
 		{name: "narrower link", measurement: pcieLink(6, 6, 8, 16), want: health.GenericDrain()},
 		{name: "no link reported", measurement: pcieLink(0, 0, 0, 0), want: health.NoAction},
+		{name: "downgraded generation without a width", measurement: pcieLink(1, 6, 0, 16), want: health.NoAction},
+		{name: "narrower link without a generation", measurement: pcieLink(0, 6, 8, 16), want: health.NoAction},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v, err := cat.Evaluate("gpu_pcie_link", tc.measurement)

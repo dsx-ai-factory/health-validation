@@ -8,13 +8,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Features
 
 - The new experimental `gpu_pcie_link` check is CRITICAL when a GPU's PCIe
-  link negotiated a narrower width or a lower generation than the GPU and its
-  slot support, for example Gen1 on a Gen6 device. Such a link can raise no
-  Xid, AER error, or replay count. It reads the negotiated and maximum link
-  from DCGM, so it runs on the host and in a guest, on every architecture. A
-  device that reports no link, such as a virtual GPU, is INFO. Enable it with
-  `experimental.checks` in the config, and set `max_pcie_generation_deficit`
-  (default 0) on platforms that lower the link generation at idle.
+  link negotiated a narrower width or a lower generation than the maximum the
+  driver reports for that GPU, for example Gen1 on a Gen6 device. Such a link
+  can raise no Xid, AER error, or replay count. In a guest that maximum
+  reflects only the GPU, not the physical slot. A device that reports no
+  link, such as a virtual GPU, is INFO. Enable it with `experimental.checks`
+  in the config, and set `max_pcie_generation_deficit` (default 0) on
+  platforms that lower the link generation at idle or for a slot that
+  supports less. The in-repo DCGM source and sensor gain the four signals it
+  reads: `gpu.pcie.link.generation`, `gpu.pcie.link.generation.max`,
+  `gpu.pcie.link.width` and `gpu.pcie.link.width.max`. A caller that replaces
+  the DCGM source must supply them for the check to run.
+  ([#402](https://github.com/dsx-ai-factory/health-validation/pull/402))
 - The verdict gRPC server serves gRPC reflection, so a client can read the
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
