@@ -8,14 +8,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Features
 
 - `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
-  CRITICAL, WARNING or INFO verdicts. ECC/parity reports are counted per GPU
-  and link within the collection window, triggering CRITICAL/drain with
-  `service_required` at `ecc_occurrences` (default 3). ECC/parity below
-  that threshold is WARNING with `monitor`. Repeat-class bits work the same
-  way per link, escalating at `repeat_occurrences` (default 2). Other
-  support-directed Hopper groups also recommend `service_required` without
-  reset or reboot.
-  On A100, any Xid 74 is CRITICAL with `GenericDrain`. Blackwell skips the check.
+  CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
+  WARNING until one link reaches `ecc_occurrences` or `repeat_occurrences`.
+  On A100, any Xid 74 is CRITICAL with `GenericDrain`.
   ([#311](https://github.com/dsx-ai-factory/health-validation/pull/311))
 - The verdict gRPC server serves gRPC reflection, so a client can read the
   verdict schema from the running service instead of keeping a copy of
