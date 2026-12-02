@@ -290,6 +290,20 @@ class PullRequestTest(unittest.TestCase):
             (q.entered, q.due), (pt(2026, 11, 19, 10), pt(2026, 11, 25, 10))
         )
 
+    def test_draft_replies_are_not_a_first_reply(self):
+        p = pr(opened=pt(2026, 11, 2, 10))
+        events = [
+            comment("maint", pt(2026, 11, 3, 10)),
+            actor_event("ready_for_review", "author", pt(2026, 11, 19, 10)),
+        ]
+        q = evaluate_pr(p, events, pt(2026, 11, 20, 11))
+        self.assertEqual(
+            (q.missing, q.entered, q.due),
+            (sd.NO_REPLY, pt(2026, 11, 19, 10), pt(2026, 11, 25, 10)),
+        )
+        events.append(comment("maint", pt(2026, 11, 20, 9)))
+        self.assertIsNone(evaluate_pr(p, events, pt(2026, 11, 20, 11)))
+
     def test_team_prs_never_wait(self):
         for author in ("outside-maintainer", "team-dev"):
             self.assertIsNone(evaluate_pr(pr(user=user(author)), [], pt(2026, 11, 30)))
@@ -983,12 +997,14 @@ def search_item(n: int, pr: bool = True) -> dict:
 
 
 class FakeClient:
-    def __init__(self, pulls, issues, timelines, results=None):
+    def __init__(self, pulls, issues, timelines, results=None, reviews=None):
         self.pulls = pulls
         self.issues = issues
         self.timelines = timelines
         self.results = results or {}
+        self.reviews = reviews or {}
         self.timeline_requests = []
+        self.review_requests = []
         self.searches = []
 
     def paginate(self, path, params):
@@ -997,6 +1013,9 @@ class FakeClient:
         if path.endswith("/issues"):
             return iter(self.issues)
         number = int(path.split("/")[-2])
+        if path.endswith("/reviews"):
+            self.review_requests.append(number)
+            return iter(self.reviews.get(number, []))
         self.timeline_requests.append(number)
         return iter(self.timelines.get(number, []))
 
@@ -1075,6 +1094,24 @@ class CollectTest(unittest.TestCase):
                 "New in queue": ["PR #1"],
             },
         )
+
+    def test_thread_reply_reviews_count_as_replies(self):
+        def api_review(review_id: int, login: str) -> dict:
+            r = review(login, pt(2026, 11, 17, 9), "COMMENTED")
+            return {k: v for k, v in r.items() if k != "event"} | {"id": review_id}
+
+        client = FakeClient(
+            pulls=[pr(1), pr(2), pr(3)],
+            issues=[],
+            timelines={
+                2: [{**review("maint", pt(2026, 11, 17, 9), "commented"), "id": 7}]
+            },
+            reviews={1: [api_review(5, "maint")], 2: [api_review(7, "maint")]},
+        )
+        r = sd.collect(client, "o/r", config(), pt(2026, 11, 23, 11))
+        self.assertEqual(client.review_requests, [1, 2, 3])
+        self.assertEqual([q.ref for q in r.queue], ["PR #3"])
+        self.assertEqual(r.pr_counts, sd.PRCounts(awaiting=1, feedback=2))
 
     def test_merged_links(self):
         def linked(n: int, state: str) -> sd.LinkedPR:

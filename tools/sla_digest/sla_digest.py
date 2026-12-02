@@ -601,7 +601,8 @@ def evaluate_pr(
         )
 
     responses = maintainer_responses(acts, author, cfg)
-    if not responses:
+    # A reply to the draft doesn't count as the first reply to the finished PR.
+    if not any(a.at >= start for a in responses):
         due = deadline(cfg.calendar, cfg.pr_first_response, start)
         status = sla_status(cfg.calendar, cfg.pr_first_response, due, now)
         return item(NO_REPLY, start, due=due, status=status)
@@ -1551,13 +1552,22 @@ def collect(
     page = {"state": "open", "per_page": "100"}
     start, end, window = activity_window(cfg.calendar, now)
 
-    def timeline(number: int) -> list[Activity]:
-        return parse_timeline(
-            client.paginate(
-                f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"}
-            ),
-            repo,
+    def timeline(number: int, pull: bool = False) -> list[Activity]:
+        params = {"per_page": "100"}
+        events = list(
+            client.paginate(f"/repos/{repo}/issues/{number}/timeline", params)
         )
+        if pull:
+            # The timeline leaves out reviews that only reply in an existing thread.
+            seen = {e.get("id") for e in events if e.get("event") == "reviewed"}
+            events += [
+                {**r, "event": "reviewed"}
+                for r in client.paginate(
+                    f"/repos/{repo}/pulls/{number}/reviews", params
+                )
+                if r.get("id") not in seen
+            ]
+        return parse_timeline(events, repo)
 
     def in_window(at: datetime) -> bool:
         return start <= at <= end
@@ -1578,7 +1588,7 @@ def collect(
         if cfg.is_team(login_of(pr)):
             standing["team"] += 1
             continue
-        acts = timeline(pr["number"])
+        acts = timeline(pr["number"], pull=True)
         item = evaluate_pr(pr, acts, cfg, now)
         if item:
             queue.append(item)
