@@ -309,6 +309,7 @@ func TestToMeasurementsLimitsNeutralUnsupportedToToolkitSignals(t *testing.T) {
 
 	want := []string{
 		"gpu.hw_power_brake_slowdown", "gpu.hw_slowdown", "gpu.hw_thermal_slowdown",
+		"gpu.pcie_link_generation", "gpu.pcie_link_generation_max", "gpu.pcie_link_width", "gpu.pcie_link_width_max",
 		"nvlink.fabric_access_timeout_recovery", "nvlink.fabric_bandwidth_degraded",
 		"nvlink.fabric_route_recovery_in_progress", "nvlink.fabric_route_unhealthy",
 	}

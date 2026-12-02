@@ -24,6 +24,7 @@ func builtinChecks() []health.CheckDefinition {
 		gpu.GPUPerformanceState(),
 		gpu.GPUSensorThrottle(),
 		gpu.GPUComputeApps(),
+		gpu.GPUPCIeLink(),
 		node.GPUCount(),
 		infiniband.RDMALinkFlapFatal(),
 		infiniband.PortState(),

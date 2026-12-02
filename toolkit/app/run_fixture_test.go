@@ -5,6 +5,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,7 @@ type fixtureGPU struct {
 	limitW      float64
 	enforcedW   float64
 	pstate      int64
+	pcieGen     int64 // negotiated PCIe generation; 0 means fixturePCIeGeneration, the maximum
 	slowdown    bool
 	thermal     bool
 	powerBrake  bool
@@ -77,6 +79,13 @@ func healthyNode(model string, n int, limitW float64, numaNodes int, nvlinkMBps 
 }
 
 func healthyGB200() nodeFixture { return healthyNode("NVIDIA GB200", 4, 1200, 34, 53125) }
+
+// fixturePCIeGeneration and fixturePCIeWidth are the PCIe link every fixture
+// GPU supports.
+const (
+	fixturePCIeGeneration = 6
+	fixturePCIeWidth      = 16
+)
 
 // fixtureLinks is every fixture GPU's NVLink count, the GB200 and H100
 // expectation.
@@ -112,7 +121,10 @@ func (g fixtureGPU) dcgm(now *timestamppb.Timestamp) []*observation.Observation 
 	boolean := func(v bool) *observation.Value {
 		return &observation.Value{Kind: &observation.Value_BoolValue{BoolValue: v}}
 	}
-	pstate := value(gpusignals.PerformanceState, &observation.Value{Kind: &observation.Value_IntValue{IntValue: g.pstate}})
+	integer := func(v int64) *observation.Value {
+		return &observation.Value{Kind: &observation.Value_IntValue{IntValue: v}}
+	}
+	pstate := value(gpusignals.PerformanceState, integer(g.pstate))
 	if g.pstateFails {
 		pstate = observation.NewCollectionErrorObservation(gpusignals.PerformanceState.ID(), gpusignals.PerformanceState.Unit(), "dcgm", "metrics", target, now,
 			&observation.CollectionError{Category: observation.CollectionErrorCategorySourceError, Detail: "pstate unreadable"})
@@ -125,6 +137,10 @@ func (g fixtureGPU) dcgm(now *timestamppb.Timestamp) []*observation.Observation 
 		value(gpusignals.HardwareSlowdownActive, boolean(g.slowdown)),
 		value(gpusignals.HardwareThermalSlowdownActive, boolean(g.thermal)),
 		value(gpusignals.HardwarePowerBrakeSlowdownActive, boolean(g.powerBrake)),
+		value(gpusignals.PCIeLinkGeneration, integer(cmp.Or(g.pcieGen, fixturePCIeGeneration))),
+		value(gpusignals.PCIeLinkGenerationMax, integer(fixturePCIeGeneration)),
+		value(gpusignals.PCIeLinkWidth, integer(fixturePCIeWidth)),
+		value(gpusignals.PCIeLinkWidthMax, integer(fixturePCIeWidth)),
 	}
 }
 

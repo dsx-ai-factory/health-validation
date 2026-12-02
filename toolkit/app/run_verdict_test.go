@@ -122,6 +122,23 @@ func fixtureCases() []fixtureCase {
 		{name: "healthy B300", node: healthyNode("NVIDIA B300 SXM6 AC", 8, 1100, 2, 53125), exit: exitOK},
 		// Read as GB300 (4 GPUs expected) or as unknown (gpu_count skipped), a
 		// B300 node with 4 GPUs would pass.
+		// The links measured on an HGX B300: two GPUs at Gen5 and one at Gen1,
+		// all supporting Gen6.
+		{
+			name: "B300 with downgraded PCIe links", exit: exitUnhealthy,
+			node: with(healthyNode("NVIDIA B300 SXM6 AC", 8, 1100, 2, 53125), func(f *nodeFixture) {
+				f.config = pcieLinkEnabled
+				f.gpus[0].pcieGen, f.gpus[4].pcieGen, f.gpus[5].pcieGen = 5, 5, 1
+			}),
+			want: perGPU("gpu_pcie_link", "GPU-0", "GPU-4", "GPU-5"),
+		},
+		{
+			name: "B300 with PCIe links within the allowed deficit", exit: exitOK,
+			node: with(healthyNode("NVIDIA B300 SXM6 AC", 8, 1100, 2, 53125), func(f *nodeFixture) {
+				f.config = pcieLinkEnabled + "checks:\n  gpu_pcie_link:\n    max_pcie_generation_deficit: 1\n"
+				f.gpus[0].pcieGen = 5
+			}),
+		},
 		{name: "B300 with 4 GPUs", node: healthyNode("NVIDIA B300 SXM6 AC", 4, 1100, 2, 53125), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_count", severity: health.Critical, action: hardware},
 		}},
@@ -138,6 +155,10 @@ var (
 // without a config that enables the experimental port check. Other
 // architectures report the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
+
+// pcieLinkEnabled is the config that enables the experimental PCIe link
+// check, which every fixture architecture otherwise reports as disabled.
+const pcieLinkEnabled = "experimental:\n  checks:\n    - gpu_pcie_link\n"
 
 // Each fixture node reports exactly its expected non-PASS results, passes
 // every other check it runs, and skips only checks its architecture, cadence,
@@ -176,6 +197,9 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			wantSkips := map[string]health.SkipReason{}
 			if strings.Contains(tc.node.model, "NVIDIA GB") {
 				wantSkips = maps.Clone(experimentalOffByDefault)
+			}
+			if !strings.HasPrefix(tc.node.config, pcieLinkEnabled) {
+				wantSkips["gpu_pcie_link"] = health.CheckDisabled
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

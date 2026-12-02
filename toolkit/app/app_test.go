@@ -454,6 +454,10 @@ func (s gpuSpySensor) Measure(_ context.Context, opts ...collect.OpOption) (*obs
 				value.Kind = &observation.Value_DoubleValue{DoubleValue: 1200}
 			case gpusignals.PerformanceState:
 				value.Kind = &observation.Value_IntValue{IntValue: 0}
+			case gpusignals.PCIeLinkGeneration, gpusignals.PCIeLinkGenerationMax:
+				value.Kind = &observation.Value_IntValue{IntValue: 5}
+			case gpusignals.PCIeLinkWidth, gpusignals.PCIeLinkWidthMax:
+				value.Kind = &observation.Value_IntValue{IntValue: 16}
 			case gpusignals.ProcessCount:
 				value.Kind = &observation.Value_UintValue{UintValue: 0}
 			case gpusignals.FabricManagerStatus:

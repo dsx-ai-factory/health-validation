@@ -151,6 +151,8 @@ var (
 		gpusignals.PowerDraw, gpusignals.PowerLimitRequested, gpusignals.PowerLimitEnforced,
 		gpusignals.PerformanceState, gpusignals.HardwareSlowdownActive,
 		gpusignals.HardwareThermalSlowdownActive, gpusignals.HardwarePowerBrakeSlowdownActive,
+		gpusignals.PCIeLinkGeneration, gpusignals.PCIeLinkGenerationMax,
+		gpusignals.PCIeLinkWidth, gpusignals.PCIeLinkWidthMax,
 	}
 	processGPUSignals = collect.Signals{gpusignals.ProcessCount, gpusignals.ProcessCmdline}
 )

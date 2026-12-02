@@ -82,6 +82,24 @@ var mappings = []mapping{
 		signal: gpusignals.HardwarePowerBrakeSlowdownActive, measurement: gpu.GPUMeasurement{},
 		catalog: []string{gpu.SignalHWPowerBrakeSlowdown}, unsupportedIsNeutral: true,
 	},
+	// A device that reports no PCIe link leaves these at zero, which
+	// gpu_pcie_link reads as nothing to judge.
+	{
+		signal: gpusignals.PCIeLinkGeneration, measurement: gpu.GPUMeasurement{},
+		catalog: []string{gpu.SignalPCIeLinkGeneration}, unit: "1", unsupportedIsNeutral: true,
+	},
+	{
+		signal: gpusignals.PCIeLinkGenerationMax, measurement: gpu.GPUMeasurement{},
+		catalog: []string{gpu.SignalPCIeLinkGenerationMax}, unit: "1", unsupportedIsNeutral: true,
+	},
+	{
+		signal: gpusignals.PCIeLinkWidth, measurement: gpu.GPUMeasurement{},
+		catalog: []string{gpu.SignalPCIeLinkWidth}, unit: "1", unsupportedIsNeutral: true,
+	},
+	{
+		signal: gpusignals.PCIeLinkWidthMax, measurement: gpu.GPUMeasurement{},
+		catalog: []string{gpu.SignalPCIeLinkWidthMax}, unit: "1", unsupportedIsNeutral: true,
+	},
 	{signal: gpusignals.ProcessCount, measurement: gpu.GPUMeasurement{}, catalog: []string{gpu.SignalComputeProcessCount}, unit: "1"},
 	// Folded per GPU by gpuProcesses.
 	{signal: gpusignals.ProcessCmdline, measurement: gpu.GPUMeasurement{}, catalog: []string{gpu.SignalComputeProcessCmdlines}},

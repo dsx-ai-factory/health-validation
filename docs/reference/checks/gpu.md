@@ -61,6 +61,40 @@ Fails when any compute process still holds a GPU.
 
 **Recommended action:** operational state `drain`, then `restart_os` → `service_required`
 
+## GPU PCIe Link
+
+`gpu_pcie_link`
+
+Verifies each GPU's negotiated PCIe link width and generation against the maximum the GPU and its slot support.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`pcie_link_generation`</nobr>, <nobr>`pcie_link_generation_max`</nobr>, <nobr>`pcie_link_width`</nobr>, <nobr>`pcie_link_width_max`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`max_pcie_generation_deficit`</nobr> | 0 | generations | <nobr>`ADJUSTABLE`</nobr> | Generations the negotiated PCIe link may be below the maximum (0 requires the maximum). Raise it on platforms that lower the link generation at idle. |
+
+**Rules**
+
+- **CRITICAL** when `pcie_link_width > 0 && pcie_link_width_max > 0 && pcie_link_width < pcie_link_width_max`
+  - Message: GPU $\{gpu_id\}: PCIe link negotiated x$\{pcie_link_width\}, below the supported x$\{pcie_link_width_max\}.
+  - Action: operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+- **CRITICAL** when `pcie_link_generation > 0 && pcie_link_generation_max > 0 && pcie_link_generation_max - pcie_link_generation > max_pcie_generation_deficit`
+  - Message: GPU $\{gpu_id\}: PCIe link negotiated Gen$\{pcie_link_generation\}, below the supported Gen$\{pcie_link_generation_max\} (allowed deficit $\{max_pcie_generation_deficit\}).
+  - Action: operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+- **INFO** when `pcie_link_generation <= 0 \|\| pcie_link_generation_max <= 0 \|\| pcie_link_width <= 0 \|\| pcie_link_width_max <= 0`
+  - Message: GPU $\{gpu_id\}: the device reports no PCIe link generation or width, so the link was not checked.
+
 ## GPU Performance State
 
 `gpu_performance_state`

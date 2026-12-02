@@ -106,6 +106,55 @@ func TestToMeasurementsLeavesReportedUnsupportedNeutral(t *testing.T) {
 	}
 }
 
+// The PCIe link signals feed gpu_pcie_link: a downgraded link fails it, and a
+// device that reports its link as unsupported, as a virtual GPU does, is not
+// judged and raises no collection failure.
+func TestToMeasurementsPCIeLink(t *testing.T) {
+	link := []string{
+		gpusignals.PCIeLinkGeneration.ID(), gpusignals.PCIeLinkGenerationMax.ID(),
+		gpusignals.PCIeLinkWidth.ID(), gpusignals.PCIeLinkWidthMax.ID(),
+	}
+	unsupported := healthyGPUObservations()
+	for _, signal := range link {
+		unsupported = replace(unsupported, signal, noValueObservation(signal, observation.NoValueReasonNotSupported))
+	}
+	for _, test := range []struct {
+		name         string
+		observations []*observation.Observation
+		want         health.Severity
+	}{
+		{name: "link at maximum", observations: healthyGPUObservations(), want: health.Pass},
+		{
+			name: "downgraded generation", want: health.Critical,
+			observations: replace(healthyGPUObservations(), gpusignals.PCIeLinkGeneration.ID(),
+				valueObservation(gpusignals.PCIeLinkGeneration.ID(), intValue(1))),
+		},
+		{name: "link unsupported", observations: unsupported, want: health.Info},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			measurements := ToMeasurements(test.observations)
+			if errs := mappedErrors(only[gpu.GPUMeasurement](t, measurements)); len(errs) != 0 {
+				t.Fatalf("unexpected GPU errors %v", errs)
+			}
+			cat := catalog.NewEmpty(
+				catalog.WithArchitecture("B300"),
+				catalog.WithExecutionContext(health.TenantGuest),
+				catalog.WithExperimentalChecks("gpu_pcie_link"),
+			)
+			if err := cat.Register(gpu.GPUPCIeLink()); err != nil {
+				t.Fatal(err)
+			}
+			verdict, err := cat.EvaluateAll(measurements...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(verdict.CheckResults) != 1 || verdict.CheckResults[0].Severity != test.want {
+				t.Fatalf("gpu_pcie_link results = %+v, want one %v", verdict.CheckResults, test.want)
+			}
+		})
+	}
+}
+
 // Only a NoValue reports a condition as unsupported; a collection error with
 // the unsupported category is a failure to read the source.
 func TestToMeasurementsFailsUnsupportedCollectionError(t *testing.T) {
@@ -430,6 +479,10 @@ func healthyGPUObservations() []*observation.Observation {
 		valueObservation(gpusignals.HardwareSlowdownActive.ID(), boolValue(false)),
 		valueObservation(gpusignals.HardwareThermalSlowdownActive.ID(), boolValue(true)),
 		valueObservation(gpusignals.HardwarePowerBrakeSlowdownActive.ID(), boolValue(false)),
+		valueObservation(gpusignals.PCIeLinkGeneration.ID(), intValue(5)),
+		valueObservation(gpusignals.PCIeLinkGenerationMax.ID(), intValue(5)),
+		valueObservation(gpusignals.PCIeLinkWidth.ID(), intValue(16)),
+		valueObservation(gpusignals.PCIeLinkWidthMax.ID(), intValue(16)),
 	}
 }
 
@@ -490,6 +543,10 @@ func TestMappedSignalsFor(t *testing.T) {
 		gpusignals.HardwareSlowdownActive.ID(),
 		gpusignals.HardwareThermalSlowdownActive.ID(),
 		gpusignals.HardwarePowerBrakeSlowdownActive.ID(),
+		gpusignals.PCIeLinkGeneration.ID(),
+		gpusignals.PCIeLinkGenerationMax.ID(),
+		gpusignals.PCIeLinkWidth.ID(),
+		gpusignals.PCIeLinkWidthMax.ID(),
 		gpusignals.ProcessCount.ID(),
 		gpusignals.ProcessCmdline.ID(),
 	}

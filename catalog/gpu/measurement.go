@@ -23,6 +23,10 @@ const (
 	SignalHWPowerBrakeSlowdown   = "hw_power_brake_slowdown"
 	SignalComputeProcessCount    = "compute_process_count"
 	SignalComputeProcessCmdlines = "compute_process_cmdlines"
+	SignalPCIeLinkGeneration     = "pcie_link_generation"
+	SignalPCIeLinkGenerationMax  = "pcie_link_generation_max"
+	SignalPCIeLinkWidth          = "pcie_link_width"
+	SignalPCIeLinkWidthMax       = "pcie_link_width_max"
 )
 
 var measurementSignals = []string{
@@ -36,6 +40,10 @@ var measurementSignals = []string{
 	SignalHWPowerBrakeSlowdown,
 	SignalComputeProcessCount,
 	SignalComputeProcessCmdlines,
+	SignalPCIeLinkGeneration,
+	SignalPCIeLinkGenerationMax,
+	SignalPCIeLinkWidth,
+	SignalPCIeLinkWidthMax,
 }
 
 // MeasurementSignals lists every signal a GPUMeasurement carries.
@@ -77,6 +85,14 @@ type GPUMeasurement struct {
 	// level N in P<N>: 0 is P0 (maximum performance) and higher values
 	// are progressively lower-power states.
 	GPUPstate int64 `json:"gpu_pstate"`
+	// PCIeLinkGeneration and PCIeLinkWidth are the PCIe generation (1 is
+	// 2.5 GT/s, 6 is 64 GT/s) and lane count the GPU's link negotiated.
+	// PCIeLinkGenerationMax and PCIeLinkWidthMax are the highest the GPU and
+	// its slot support, as the driver reports them.
+	PCIeLinkGeneration    int64 `json:"pcie_link_generation"`
+	PCIeLinkGenerationMax int64 `json:"pcie_link_generation_max"`
+	PCIeLinkWidth         int64 `json:"pcie_link_width"`
+	PCIeLinkWidthMax      int64 `json:"pcie_link_width_max"`
 	// HWSlowdown, HWThermalSlowdown, and HWPowerBrakeSlowdown report NVML
 	// clocks-event-reasons bits: whether hardware protection logic (generic,
 	// thermal, or external power-brake respectively) is actively clamping

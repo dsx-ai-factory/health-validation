@@ -220,6 +220,7 @@ The catalog includes these check families:
 | `gpu_average_power_draw` | gpu | Whether each GPU's one-second average power draw is within the configured range | `min_power_w`, `max_power_w` |
 | `gpu_power_limit` | gpu | Whether each GPU's power limit matches the expected value | `expected_power_limit_w` |
 | `gpu_performance_state` | gpu | Whether each GPU is within the accepted performance state range | `max_performance_pstate`, `min_performance_pstate` |
+| `gpu_pcie_link` | gpu | Whether each GPU's PCIe link negotiated the width and generation it supports. Experimental: off unless enabled | `max_pcie_generation_deficit` |
 | `gpu_sensor_throttle` | gpu | Whether any GPU is being clamped by hardware slowdown, thermal, or power-brake protection | None |
 | `gpu_compute_apps` | gpu | Whether any compute process still holds a GPU | None |
 | `gpu_count` | node | Number of GPUs present on the node | `expected_gpu_count` |

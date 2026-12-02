@@ -24,8 +24,9 @@ type fieldMapping struct {
 	// fabric fields set it because the GPU has no fabric to report, which the
 	// toolkit reads as unregistered fabric and neutral health; the clock-event
 	// fields because a GPU that cannot report clock-event reasons is not known
-	// to be throttling. Both match the NVML source. Other fields keep the
-	// collection error their checks expect.
+	// to be throttling. Both match the NVML source. The PCIe link fields set it
+	// because a device that reports no link, such as a virtual GPU, has none
+	// to judge. Other fields keep the collection error their checks expect.
 	unsupportedAsNoValue bool
 }
 
@@ -94,6 +95,10 @@ var fieldsBySignal = indexFieldMappings([]fieldMapping{
 	dcgmField(gpusignals.RemapRowsAvailableNone, godcgm.DCGM_FI_DEV_BANK_REMAP_AVAIL_NONE),
 	dcgmField(gpusignals.RemapRowsAvailablePartial, godcgm.DCGM_FI_DEV_BANK_REMAP_AVAIL_PARTIAL),
 	dcgmField(gpusignals.PCIeReplayCount, godcgm.DCGM_FI_DEV_PCIE_REPLAY_TOTAL),
+	notSupportedAsNoValue(dcgmField(gpusignals.PCIeLinkGeneration, godcgm.DCGM_FI_DEV_PCIE_LINK_GEN)),
+	notSupportedAsNoValue(dcgmField(gpusignals.PCIeLinkGenerationMax, godcgm.DCGM_FI_DEV_PCIE_MAX_LINK_GEN)),
+	notSupportedAsNoValue(dcgmField(gpusignals.PCIeLinkWidth, godcgm.DCGM_FI_DEV_PCIE_LINK_WIDTH)),
+	notSupportedAsNoValue(dcgmField(gpusignals.PCIeLinkWidthMax, godcgm.DCGM_FI_DEV_PCIE_MAX_LINK_WIDTH)),
 	dcgmField(gpusignals.NVLinkThroughputTotal, godcgm.DCGM_FI_DEV_NVLINK_THROUGHPUT_TOTAL),
 	dcgmField(gpusignals.NVLinkDLCrcErrorCount, godcgm.DCGM_FI_DEV_NVLINK_CRC_ERROR_TOTAL),
 	dcgmField(gpusignals.NVLinkDLRecoveryErrorCount, godcgm.DCGM_FI_DEV_NVLINK_RECOVERY_TOTAL),

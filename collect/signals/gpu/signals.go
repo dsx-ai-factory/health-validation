@@ -74,6 +74,10 @@ var (
 	RemapRowsAvailableNone              = collect.NewSignal("gpu.memory.remap_rows.available.none", "1")
 	RemapRowsAvailablePartial           = collect.NewSignal("gpu.memory.remap_rows.available.partial", "1")
 	PCIeReplayCount                     = collect.NewSignal("gpu.pcie.replay.count", "1")
+	PCIeLinkGeneration                  = collect.NewSignal("gpu.pcie.link.generation", "1")
+	PCIeLinkGenerationMax               = collect.NewSignal("gpu.pcie.link.generation.max", "1")
+	PCIeLinkWidth                       = collect.NewSignal("gpu.pcie.link.width", "1")
+	PCIeLinkWidthMax                    = collect.NewSignal("gpu.pcie.link.width.max", "1")
 	NVLinkThroughputTotal               = collect.NewSignal("gpu.nvlink.throughput.total", "megabytes_per_second")
 	NVLinkDLCrcErrorCount               = collect.NewSignal("gpu.nvlink.error.dl_crc.count", "1")
 	NVLinkDLRecoveryErrorCount          = collect.NewSignal("gpu.nvlink.error.dl_recovery.count", "1")
@@ -116,7 +120,8 @@ var all = collect.Signals{
 	ECCDoubleBitVolatileDevice, ECCSingleBitAggregateDevice,
 	ECCDoubleBitAggregateDevice, RemapRowsAvailableHigh, RemapRowsAvailableLow,
 	RemapRowsAvailableMax, RemapRowsAvailableNone, RemapRowsAvailablePartial,
-	PCIeReplayCount, NVLinkThroughputTotal, NVLinkDLCrcErrorCount,
+	PCIeReplayCount, PCIeLinkGeneration, PCIeLinkGenerationMax, PCIeLinkWidth, PCIeLinkWidthMax,
+	NVLinkThroughputTotal, NVLinkDLCrcErrorCount,
 	NVLinkDLRecoveryErrorCount, NVLinkDLReplayErrorCount,
 	NVLinkRecoverySuccessfulCount, NVLinkRecoveryFailedCount, FabricManagerStatus,
 	NVLinkFabricBandwidthDegraded, NVLinkFabricRouteRecoveryActive,
