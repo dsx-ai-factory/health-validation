@@ -311,7 +311,7 @@ func TestInsufficientHistoryIsInfoWithoutDrain(t *testing.T) {
 		if len(got) != 1 || got[0].Severity != health.Info || got[0].RecommendedAction.OperationalState == health.OperationalDrain {
 			t.Fatalf("%s verdicts = %+v, want one INFO that does not drain", tc.checkID, got)
 		}
-		if !strings.Contains(got[0].Messages[0], "too little history") || !strings.Contains(got[0].Messages[0], "GPU-A") {
+		if !strings.Contains(got[0].Messages[0], "warm-up grace period") || !strings.Contains(got[0].Messages[0], "GPU-A") {
 			t.Errorf("%s message = %q, want the GPU and the reason", tc.checkID, got[0].Messages[0])
 		}
 		faulted := gpuMeasurements("GPU-A", "0000:19:00.0", map[dcgmhealth.System]reading{tc.system: {"bad", dcgmhealth.ResultFail}})

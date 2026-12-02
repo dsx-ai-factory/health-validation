@@ -29,7 +29,7 @@ Reports the DCGM passive-health result for the PCIe system of each GPU. WARN is 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a PCIe health warning. $\{dcgm_pcie_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_pcie_result == -1`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM has too little history to evaluate the PCIe system yet.
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the PCIe system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`

@@ -580,11 +580,14 @@ category, and every GPU keeps its own results. Several
 of these checks overlap existing ones (`gpu_sensor_throttle` and `gpu_xid_154`
 among them), so a single fault can appear under more than one check ID.
 
-PCIe, thermal and power results depend on sample history. Until DCGM has
-watched a group for one update interval, an empty result for those systems
-reports INFO with a monitor action, not PASS and not a drain, and any fault DCGM
-did report still wins. A one-shot `run` reads a fresh watch, so it reports INFO
-for those three systems unless the hostengine was already watching.
+PCIe, thermal and power results depend on sample history, so a new watch has a
+warm-up grace period of one update interval, measured from when the watch's
+group was created. During it, an empty result for those systems reports INFO
+with a monitor action, not PASS and not a drain, and any WARN or FAIL DCGM did
+report still wins. A one-shot `run` creates a fresh group each time, so it
+usually reports INFO for those three systems even when the hostengine has
+enough history. Use `serve` for repeated evaluations: only its first request
+falls in the grace period.
 
 `dcgm_health_driver` needs DCGM 4.5.0 or later. Earlier releases accept the
 driver watch without evaluating it, so on them the check reports PASS without

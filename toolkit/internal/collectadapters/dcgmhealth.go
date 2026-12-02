@@ -53,9 +53,10 @@ type dcgmHealthAdapter struct {
 	warmup   time.Duration
 }
 
-// WithWarmup returns the adapter reading a system that needs sample history
-// (see [dcgmhealth.NeedsHistory]) as having insufficient history, not as a PASS,
-// until its group has been watched for warmup. Zero turns this off.
+// WithWarmup returns the adapter treating the first warmup of a group's watch
+// as a grace period: a system that needs sample history (see
+// [dcgmhealth.NeedsHistory]) with no fault reads as insufficient history, not
+// as a PASS. Zero turns this off.
 func (a *dcgmHealthAdapter) WithWarmup(warmup time.Duration) *dcgmHealthAdapter {
 	scoped := *a
 	scoped.warmup = warmup

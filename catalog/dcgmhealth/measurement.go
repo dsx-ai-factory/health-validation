@@ -42,8 +42,9 @@ const (
 	ResultFail int64 = 20
 
 	// ResultInsufficientHistory is not a DCGM result. An adapter sets it for a
-	// system that needs sample history DCGM has not collected yet, and for which
-	// it found no fault, so an empty report is not read as a PASS.
+	// system that needs sample history and is still within the watch warm-up
+	// grace period, and for which it found no fault, so an empty report is not
+	// read as a PASS.
 	ResultInsufficientHistory int64 = -1
 )
 

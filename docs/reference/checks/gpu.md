@@ -110,7 +110,7 @@ Reports the DCGM passive-health result for the Power system of each GPU. WARN is
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Power health warning. $\{dcgm_power_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_power_result == -1`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM has too little history to evaluate the Power system yet.
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Power system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
@@ -140,7 +140,7 @@ Reports the DCGM passive-health result for the Thermal system of each GPU. WARN 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Thermal health warning. $\{dcgm_thermal_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_thermal_result == -1`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM has too little history to evaluate the Thermal system yet.
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`

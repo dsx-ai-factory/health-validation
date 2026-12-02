@@ -77,7 +77,7 @@ func check(s system) health.CheckDefinition {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression:        fmt.Sprintf("%s == %d", s.result, ResultInsufficientHistory),
 			Severity:          health.Info,
-			Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM has too little history to evaluate the %s system yet.", SignalGPUID, SignalPCIAddress, s.name),
+			Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM is in its watch warm-up grace period, so the %s system has too little history to evaluate yet.", SignalGPUID, SignalPCIAddress, s.name),
 			RecommendedAction: health.Monitor,
 		})
 	}

@@ -27,7 +27,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   enables them under `experimental`. A collection failure on one GPU affects only
   that GPU, which keeps any fault it reported. A failure no GPU owns, such as one
   system's error or a fault on a non-GPU entity like an IMEX domain, is reported
-  once as a separate UNKNOWN result, and every GPU keeps its own results. Error messages include the DCGM status. `dcgm_health_pcie`, `_thermal` and `_power` report INFO, without a drain, until DCGM has sampled for one update interval. `dcgm_health_driver` needs DCGM 4.5.0 or later. `dcgm_health_nvlink` runs on
+  once as a separate UNKNOWN result, and every GPU keeps its own results. Error messages include the DCGM status. `dcgm_health_pcie`, `_thermal` and `_power` report INFO, without a drain, during a watch warm-up grace period of one update interval; use `serve` for repeated evaluations, since a one-shot `run` always starts one. `dcgm_health_driver` needs DCGM 4.5.0 or later. `dcgm_health_nvlink` runs on
   GB200, GB300 and VR with `nvlink_fabric_health`'s hold policy, and `collect`
   does not read DCGM health.
   The new `dcgm_health` config block sets `update_interval_seconds` and
