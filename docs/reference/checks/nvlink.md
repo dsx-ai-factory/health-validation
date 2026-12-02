@@ -13,12 +13,12 @@ Reports the DCGM passive-health result for the NVLink system of each GPU. WARN i
 | Property | Value |
 |---|---|
 | Provenance | <nobr>`nvidia`</nobr> |
-| Condition scope | <nobr>`NODE`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
 | Execution class | <nobr>`PASSIVE`</nobr> |
 | Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`A100`</nobr>, <nobr>`VR`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_result`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr> |
 
 **Rules**
@@ -29,7 +29,7 @@ Reports the DCGM passive-health result for the NVLink system of each GPU. WARN i
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a NVLink health warning. $\{dcgm_nvlink_incidents\}
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
 
 ## NVLink Active Links
 

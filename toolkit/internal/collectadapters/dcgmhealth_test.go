@@ -537,3 +537,59 @@ func TestDCGMHealthDeduplicatesRepeatedMessages(t *testing.T) {
 		t.Errorf("incidents = %q, want each distinct message once", text)
 	}
 }
+
+// A fault on an entity that is no GPU, such as an IMEX domain, has no GPU to
+// blame, so it must not leave the GPUs reading PASS for the systems it names.
+func TestDCGMHealthNonGPUEntityFaultsFailTheirSystemsOnEveryGPU(t *testing.T) {
+	domain := &observation.DCGMHealthEntityResult{
+		Entity:           observation.NodeTarget("n"),
+		CollectionErrors: []*observation.DCGMHealthEntityError{{Systems: healthsignals.SystemDriver, Error: &observation.CollectionError{SourceError: "DCGM_ST_NOT_SUPPORTED"}}},
+		Incidents: []*observation.DCGMHealthIncident{
+			incident(healthsignals.SystemPower, observation.DCGMHealthResultFail, "IMEX domain down"),
+			incident(healthsignals.SystemAll, observation.DCGMHealthResultWarn, "IMEX domain degraded"),
+			incident(healthsignals.SystemThermal, observation.DCGMHealthResultPass, "fine"),
+			{System: healthsignals.SystemMemory, Message: "no native result"},
+		},
+	}
+	got := build(t, reportObservation(report(gpuGroup(domain, gpuEntity("GPU-A", "0000:19:00.0")))))
+	if len(got) != 1 {
+		t.Fatalf("measurements = %d, want only GPU-A", len(got))
+	}
+	a := got[0]
+	failed := failedSignals(a)
+	for _, system := range []dcgmhealth.System{dcgmhealth.SystemDriver, dcgmhealth.SystemPower, dcgmhealth.SystemMemory, dcgmhealth.SystemInfoROM} {
+		for _, signal := range dcgmhealth.SystemSignals(system) {
+			if !slices.Contains(failed, signal) {
+				t.Errorf("%s not failed in %v", signal, failed)
+			}
+		}
+	}
+	if text := errorText(a); !strings.Contains(text, "DCGM_ST_NOT_SUPPORTED") || !strings.Contains(text, "IMEX domain down") {
+		t.Errorf("error text = %q, want the status and the incident", text)
+	}
+}
+
+// A GPU that reported a fault keeps it when the report is also missing data: a
+// fault is at least as severe as the check, and the gap is named beside it.
+func TestDCGMHealthFaultSurvivesIncompleteReport(t *testing.T) {
+	r := report(gpuGroup(
+		gpuEntity("GPU-A", "0000:19:00.0", incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed")),
+		gpuEntity("GPU-B", "0000:1a:00.0"),
+	))
+	r.SystemErrors = map[uint64]*observation.CollectionError{healthsignals.SystemMemory: {SourceError: "DCGM_ST_TIMEOUT"}}
+	got := build(t, reportObservation(r))
+
+	a := signalValues(byGPU(t, got, "GPU-A"))
+	if a[dcgmhealth.SignalMemoryResult] != dcgmhealth.ResultFail {
+		t.Errorf("GPU-A memory result = %v, want its FAIL kept", a[dcgmhealth.SignalMemoryResult])
+	}
+	if text := a[dcgmhealth.SignalMemoryIncidents].(string); !strings.Contains(text, "row remap failed") || !strings.Contains(text, "DCGM data incomplete") || !strings.Contains(text, "DCGM_ST_TIMEOUT") {
+		t.Errorf("GPU-A memory incidents = %q, want the fault and the gap", text)
+	}
+	if failed := failedSignals(byGPU(t, got, "GPU-A")); len(failed) != 0 {
+		t.Errorf("GPU-A failed signals = %v, want none: it has a fault to report", failed)
+	}
+	if failed := failedSignals(byGPU(t, got, "GPU-B")); !slices.Equal(failed, sorted(dcgmhealth.SystemSignals(dcgmhealth.SystemMemory))) {
+		t.Errorf("GPU-B failed signals = %v, want its memory system: nothing to report there", failed)
+	}
+}

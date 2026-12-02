@@ -130,7 +130,6 @@ func TestCatalog_B300Coverage(t *testing.T) {
 		"dcgm_health_driver",
 		"dcgm_health_inforom",
 		"dcgm_health_memory",
-		"dcgm_health_nvlink",
 		"dcgm_health_pcie",
 		"dcgm_health_power",
 		"dcgm_health_thermal",

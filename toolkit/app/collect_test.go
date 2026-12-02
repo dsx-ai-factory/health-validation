@@ -77,6 +77,7 @@ func TestMigratedDomainsDefaultToCollectSensors(t *testing.T) {
 	}{
 		{name: "default", app: New(), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink", "dcgm_health_gpu", "dcgm_health_nvlink", "dcgm_health_pcie"}},
 		// A claim replaces a built-in source's signals, not the source list.
+		{name: "collect omits DCGM health", app: func() *App { a := New(); a.noDCGMHealth = true; return a }(), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink"}},
 		{name: "CPU claimed", app: withCPU(New(), healthyCPU()), sources: []string{"test.gpu", cpusensor.ID, gpuinventory.SensorID, xidsensor.ID, linkflapsensor.ID, ibsensor.ID}, adapters: []string{"gpu", "cpu", "node", "xid", "infiniband", "nvlink", "dcgm_health_gpu", "dcgm_health_nvlink", "dcgm_health_pcie"}},
 	}
 	for _, test := range tests {

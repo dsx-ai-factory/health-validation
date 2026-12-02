@@ -12,6 +12,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	"github.com/dsx-ai-factory/health-validation/catalog/nvlink"
 )
 
 func newCatalog(opts ...catalog.Option) *catalog.Catalog {
@@ -269,5 +270,24 @@ func TestChecksSkippedUnlessExperimentalEnabled(t *testing.T) {
 	}
 	if skipped != 7 {
 		t.Errorf("disabled DCGM health checks = %d, want 7", skipped)
+	}
+}
+
+// DCGM reports the route-unhealthy flag nvlink_fabric_health handles, so its
+// NVLink check follows that check's shared-fabric policy, which ends in hold
+// rather than service_required.
+func TestNVLinkCheckFollowsSharedFabricPolicy(t *testing.T) {
+	fabric := nvlink.NVLinkFabricHealth()
+	for _, cd := range dcgmhealth.Checks() {
+		if cd.ID != "dcgm_health_nvlink" {
+			if cd.ConditionScope != health.NodeScope || !slices.Contains(cd.Architectures, "H100") {
+				t.Errorf("%s: scope %v and architectures %v, want the node-scoped generic policy", cd.ID, cd.ConditionScope, cd.Architectures)
+			}
+			continue
+		}
+		if cd.ConditionScope != fabric.ConditionScope || !slices.Equal(cd.Architectures, fabric.Architectures) || !cd.RecommendedAction.Equal(fabric.RecommendedAction) {
+			t.Errorf("%s: scope %v, architectures %v, action %v; want nvlink_fabric_health's %v, %v, %v",
+				cd.ID, cd.ConditionScope, cd.Architectures, cd.RecommendedAction, fabric.ConditionScope, fabric.Architectures, fabric.RecommendedAction)
+		}
 	}
 }

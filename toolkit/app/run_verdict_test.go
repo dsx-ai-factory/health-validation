@@ -140,8 +140,8 @@ var (
 // architectures report the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
-// dcgmHealthOffByDefault holds the experimental DCGM health checks, which apply
-// to every architecture.
+// dcgmHealthOffByDefault holds the experimental DCGM health checks. The NVLink
+// one runs only on GB200, GB300 and VR.
 var dcgmHealthOffByDefault = func() map[string]health.SkipReason {
 	out := make(map[string]health.SkipReason)
 	for _, cd := range dcgmhealth.Checks() {
@@ -187,6 +187,8 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			wantSkips := maps.Clone(dcgmHealthOffByDefault)
 			if strings.Contains(tc.node.model, "NVIDIA GB") {
 				maps.Copy(wantSkips, experimentalOffByDefault)
+			} else {
+				delete(wantSkips, "dcgm_health_nvlink")
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

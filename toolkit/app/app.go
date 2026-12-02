@@ -117,6 +117,9 @@ type App struct {
 	// stderr-backed slog default honoring --verbose.
 	stderrLogging bool
 	nodeIDSet     bool
+	// noDCGMHealth drops the DCGM health domains from collection. collect
+	// writes per-GPU health under the node target, which replay cannot read back.
+	noDCGMHealth bool
 }
 
 // New returns an App wired to the production host backend (NVML and DCGM on
@@ -548,8 +551,9 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	a.host.setDCGMHealthWatch(cfg.DCGMHealth.watchOptions())
-	allSensors, err := a.sensors(cycle, required, xidJournal)
+	collection := *a
+	collection.noDCGMHealth = true
+	allSensors, err := collection.sensors(cycle, required, xidJournal)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: register collect sensors: %v\n", a.prog, err)
 		return exitError

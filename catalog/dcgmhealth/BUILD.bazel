@@ -18,5 +18,6 @@ go_test(
         ":dcgmhealth",
         "//catalog",
         "//catalog/health",
+        "//catalog/nvlink",
     ],
 )

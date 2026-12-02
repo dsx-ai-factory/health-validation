@@ -120,6 +120,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 		for _, entity := range group.GetEntityResults() {
 			ref := entity.GetEntity().GetGpu()
 			if ref == nil {
+				nodeFailures = append(nodeFailures, nonGPUFailures(entity, systems)...)
 				continue
 			}
 			key, slot := ref.GetUuid(), ref.GetBusId()
@@ -201,6 +202,27 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport) []health
 	return out
 }
 
+// nonGPUFailures turns the errors and faults of an entity that is no GPU, such
+// as an IMEX domain, into failures: no GPU owns them, so they cover the
+// systems they name on every GPU.
+func nonGPUFailures(entity *observation.DCGMHealthEntityResult, groupSystems uint64) []nodeFailure {
+	var failures []nodeFailure
+	for _, e := range entity.GetCollectionErrors() {
+		failures = append(failures, nodeFailure{detail: describeCollectionError(e.GetError()), systems: e.GetSystems()})
+	}
+	for _, incident := range entity.GetIncidents() {
+		if incident.NativeHealth != nil && int64(incident.GetNativeHealth()) == dcgmhealth.ResultPass {
+			continue
+		}
+		systems := incident.GetSystem()
+		if systems == healthsignals.SystemAll {
+			systems = groupSystems
+		}
+		failures = append(failures, nodeFailure{detail: "DCGM reported a fault on a non-GPU entity: " + incident.GetMessage(), systems: systems})
+	}
+	return failures
+}
+
 // systemBits is the union of the health-system bits this adapter's category carries.
 func (a *dcgmHealthAdapter) systemBits() uint64 {
 	var bits uint64
@@ -273,11 +295,20 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 			continue
 		}
 		signals := dcgmhealth.SystemSignals(s.system)
-		for _, detail := range g.failures[s.bit] {
-			m.AddError(g.describe(detail), signals...)
-		}
+		failures := g.failures[s.bit]
 		switch {
-		case len(g.failures[s.bit]) != 0:
+		case g.worst[s.bit] > dcgmhealth.ResultPass:
+			// A fault DCGM did report outranks data it could not read: the check
+			// is at least that severe, and the gap is named beside the fault.
+			notes := slices.Clone(g.messages[s.bit])
+			for _, detail := range failures {
+				notes = append(notes, "DCGM data incomplete: "+detail)
+			}
+			m.Set(s.system, g.worst[s.bit], strings.Join(notes, "\n"))
+		case len(failures) != 0:
+			for _, detail := range failures {
+				m.AddError(g.describe(detail), signals...)
+			}
 		case report.GetRequestedSystems()&s.bit == 0 || g.requested&s.bit == 0:
 			m.AddError(g.describe("system not reported by DCGM"), signals...)
 		default:

@@ -16,8 +16,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
   UUID and PCI address in `observed_values`. They are off unless the config
   enables them under `experimental`. A collection failure on one GPU affects only
-  that GPU, while a failure of one system or of the whole report affects every
-  GPU it covers. Error messages include the DCGM status.
+  that GPU, while a failure of one system, or of a non-GPU entity such as an IMEX
+  domain, affects every GPU it covers, except a GPU that reported a fault, which
+  keeps it. Error messages include the DCGM status. `dcgm_health_nvlink` runs on
+  GB200, GB300 and VR with `nvlink_fabric_health`'s hold policy, and `collect`
+  does not read DCGM health.
   The new `dcgm_health` config block sets `update_interval_seconds` and
   `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for

@@ -570,12 +570,18 @@ dcgm_health:
   max_keep_age_seconds: 600     # default 600
 ```
 
-Only an enabled check makes `run` and `serve` read the DCGM health report. A
-failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
-the message. A failure of one health system, or of the whole report, reports
-UNKNOWN for every GPU it covers. Several of these checks overlap existing ones (`gpu_sensor_throttle`
-and `gpu_xid_154` among them), so a single fault can appear under more than one
-check ID.
+Only an enabled check makes `run` and `serve` read the DCGM health report;
+`collect` does not, because a saved batch cannot yet keep per-GPU health for
+replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM
+status in the message. A failure of one health system, or of one non-GPU entity
+such as an IMEX domain, reports UNKNOWN for every GPU it covers, except a GPU
+that also reported a fault, which keeps it and notes the missing data. Several
+of these checks overlap existing ones (`gpu_sensor_throttle` and `gpu_xid_154`
+among them), so a single fault can appear under more than one check ID.
+
+`dcgm_health_nvlink` runs only on GB200, GB300 and VR, and shares
+`nvlink_fabric_health`'s shared-fabric policy (domain scope, ending in `hold`),
+because DCGM reports the same route-unhealthy flag.
 
 ### Publishing metrics
 

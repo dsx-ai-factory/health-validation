@@ -944,3 +944,18 @@ func TestEvaluateOncePassesDCGMHealthSamplingToHost(t *testing.T) {
 		t.Errorf("host watch = %+v, want 5s and 1m from the config", got)
 	}
 }
+
+// collect writes per-GPU health under the node target, where replay cannot
+// read it back, so it must not start the health watch.
+func TestCollectCommandLeavesDCGMHealthUnwatched(t *testing.T) {
+	var got *dcgmsource.HealthWatchOptions
+	a := New()
+	a.host = recordingHost{watch: &got, fakeHost: fakeHost{b: spyBackend{called: new(bool)}}}
+	var stdout, stderr bytes.Buffer
+	if code := a.collectCommand([]string{"--node-id", "node-1"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("collect exit = %d; stderr = %q", code, stderr.String())
+	}
+	if got != nil {
+		t.Errorf("host watch = %+v, want none", got)
+	}
+}

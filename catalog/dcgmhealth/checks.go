@@ -40,7 +40,7 @@ func Checks() []health.CheckDefinition {
 }
 
 func check(s system) health.CheckDefinition {
-	return health.CheckDefinition{
+	def := health.CheckDefinition{
 		ID:          "dcgm_health_" + string(s.id),
 		Name:        "DCGM Health: " + s.name,
 		Description: fmt.Sprintf("Reports the DCGM passive-health result for the %s system of each GPU. WARN is WARNING and FAIL is CRITICAL. %s", s.name, s.overlap),
@@ -72,4 +72,13 @@ func check(s system) health.CheckDefinition {
 			},
 		},
 	}
+	if s.id == SystemNVLink {
+		// DCGM reports the route-unhealthy flag that nvlink_fabric_health
+		// handles, so this check follows its shared-fabric policy: the same
+		// architectures, domain scope, and a ladder that ends in hold.
+		def.Architectures = []string{"GB200", "GB300", "VR"}
+		def.ConditionScope = health.DomainScope
+		def.RecommendedAction = health.Drain(health.RemediationActionResetGPU, health.RemediationActionRestartOS, health.RemediationActionHold)
+	}
+	return def
 }
