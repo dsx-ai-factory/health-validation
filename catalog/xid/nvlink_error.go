@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
@@ -16,7 +17,7 @@ import (
 // status in registers 1, 3, 4 and 5.
 var (
 	nvlinkErrorPrefixRE = regexp.MustCompile(`(?i)\bNVLINK:`)
-	nvlinkLinkTupleRE   = regexp.MustCompile(`(?i)\blink\s+\d+\s*\(([^()]*)\)`)
+	nvlinkLinkTupleRE   = regexp.MustCompile(`(?i)\blink\s+(\d+)\s*\(([^()]*)\)`)
 	// nvlinkLinkWordRE finds every "link" after the prefix, so a header
 	// that is truncated ("link 4") or malformed ("link x(") is not skipped.
 	nvlinkLinkWordRE = regexp.MustCompile(`(?i)\blink\b`)
@@ -41,6 +42,10 @@ type nvlinkErrorGroup struct {
 	// label names a deferring group in its accompanied message.
 	label   string
 	message string
+	// perLinkThreshold names the threshold at which reports of a monitor group
+	// on one link become CRITICAL, with escalatedMessage as the message.
+	perLinkThreshold string
+	escalatedMessage string
 	// masks holds one bit mask per register; index 0 is the first register.
 	masks [7]uint32
 	// benign bits need no action.
@@ -69,34 +74,39 @@ var nvlinkErrorGroups = []nvlinkErrorGroup{
 		label:   "Secondary-error",
 		defers:  true,
 		masks:   [7]uint32{0: 1<<1 | 1<<20, 3: 1<<16 | 1<<17},
-		message: "Secondary NVLink error without accompanying fabric-reset, ECC/parity, link-hardware, repeat-class or unexpected bits in the report. Contact support if it persists.",
+		message: "Secondary NVLink error without accompanying fabric-reset, ECC/parity, link-hardware, repeat-class or unexpected bits in the report. Contact support.",
 	},
 	{
-		key: "ecc",
+		key:     "ecc",
+		monitor: true,
 		masks: [7]uint32{
 			0: 1<<4 | 1<<5,
 			2: 1<<0 | 1<<1 | 1<<2 | 1<<6,
 			4: 1<<18 | 1<<19 | 1<<21 | 1<<22 | 1<<24 | 1<<25 | 1<<27 | 1<<28,
 		},
-		message: "NVLink ECC/parity error. Contact support if it recurs on the same link.",
+		message:          "NVLink ECC/parity error. Contact support if it recurs on the same link.",
+		perLinkThreshold: "ecc_occurrences",
+		escalatedMessage: "NVLink ECC/parity reports reached the same-link threshold. Contact support.",
 	},
 	{
 		key:     "mechanical",
 		masks:   [7]uint32{0: 1<<8 | 1<<9 | 1<<12 | 1<<16 | 1<<17 | 1<<24 | 1<<28},
-		message: "Possible NVLink hardware issue. Check the link connections; contact support if it persists.",
+		message: "Possible NVLink hardware issue. Contact support to investigate the link connections.",
 	},
 	{
 		key:     "signal_integrity",
 		label:   "Signal-integrity",
 		defers:  true,
 		masks:   [7]uint32{0: 1<<21 | 1<<22},
-		message: "Marginal NVLink signal integrity without accompanying fabric-reset, ECC/parity, link-hardware, repeat-class or unexpected bits in the report. Check the link connections; contact support if it persists.",
+		message: "Marginal NVLink signal integrity without accompanying fabric-reset, ECC/parity, link-hardware, repeat-class or unexpected bits in the report. Contact support to investigate the link connections.",
 	},
 	{
-		key:     "recurring",
-		monitor: true,
-		masks:   [7]uint32{0: 1<<27 | 1<<29, 2: 1<<16 | 1<<17 | 1<<18 | 1<<19},
-		message: "NVLink error detected. Contact support if it occurs repeatedly on the same link.",
+		key:              "recurring",
+		monitor:          true,
+		masks:            [7]uint32{0: 1<<27 | 1<<29, 2: 1<<16 | 1<<17 | 1<<18 | 1<<19},
+		message:          "NVLink error detected. Contact support if it occurs repeatedly on the same link.",
+		perLinkThreshold: "repeat_occurrences",
+		escalatedMessage: "NVLink error reports repeated on the same link. Contact support.",
 	},
 	{
 		key:     "unexpected_in_production",
@@ -122,9 +132,15 @@ var nvlinkKnownBits = func() [7]uint32 {
 	return known
 }()
 
-// nvlinkErrorRegisters returns the seven registers of each link in an Xid 74
-// message, or false if any link in the message cannot be read.
-func nvlinkErrorRegisters(message string) ([][7]uint32, bool) {
+// nvlinkErrorLink preserves the link identity alongside its Hopper status registers.
+type nvlinkErrorLink struct {
+	registers [7]uint32
+	number    uint32
+}
+
+// nvlinkErrorRegisters returns each link number and its seven registers, or false
+// if any link in the Xid 74 message cannot be read.
+func nvlinkErrorRegisters(message string) ([]nvlinkErrorLink, bool) {
 	prefix := nvlinkErrorPrefixRE.FindStringIndex(message)
 	if prefix == nil {
 		return nil, false
@@ -134,10 +150,14 @@ func nvlinkErrorRegisters(message string) ([][7]uint32, bool) {
 	if len(matches) == 0 || len(matches) != len(nvlinkLinkWordRE.FindAllStringIndex(rest, -1)) {
 		return nil, false
 	}
-	out := make([][7]uint32, 0, len(matches))
+	out := make([]nvlinkErrorLink, 0, len(matches))
 	for _, match := range matches {
+		number, err := strconv.ParseUint(match[1], 10, 32)
+		if err != nil {
+			return nil, false
+		}
 		var registers [7]uint32
-		fields := nvlinkRegisterSeparatorRE.Split(strings.TrimSpace(match[1]), -1)
+		fields := nvlinkRegisterSeparatorRE.Split(strings.TrimSpace(match[2]), -1)
 		if len(fields) != len(registers) {
 			return nil, false
 		}
@@ -151,15 +171,21 @@ func nvlinkErrorRegisters(message string) ([][7]uint32, bool) {
 			}
 			registers[i] = value
 		}
-		out = append(out, registers)
+		out = append(out, nvlinkErrorLink{registers: registers, number: uint32(number)})
 	}
 	return out, true
 }
 
-// nvlinkErrorCounts counts the Xid 74 reports that match each key, once per
-// report however many of its bits or links match.
-func (m XidMeasurement) nvlinkErrorCounts() map[string]int64 {
+// nvlinkErrorCounts counts Xid 74 reports per group, and per link for groups
+// with a repeat threshold. A report counts at most once per group and link.
+func (m XidMeasurement) nvlinkErrorCounts() (map[string]int64, map[string]map[int64]int64) {
 	counts := map[string]int64{}
+	linkCounts := map[string]map[int64]int64{}
+	for _, group := range nvlinkErrorGroups {
+		if group.perLinkThreshold != "" {
+			linkCounts[group.key] = map[int64]int64{}
+		}
+	}
 	var events int64
 	for _, event := range m.Events {
 		if event.XidCode != 74 {
@@ -173,7 +199,9 @@ func (m XidMeasurement) nvlinkErrorCounts() map[string]int64 {
 		}
 		matched := map[string]bool{}
 		hit := map[string]bool{}
-		for _, registers := range links {
+		linkHit := map[string]map[uint32]bool{}
+		for _, link := range links {
+			registers := link.registers
 			var populated uint32
 			unknown := false
 			for i, value := range registers {
@@ -187,8 +215,19 @@ func (m XidMeasurement) nvlinkErrorCounts() map[string]int64 {
 				for i, mask := range group.masks {
 					if registers[i]&mask != 0 {
 						hit[group.key] = true
+						if group.perLinkThreshold != "" {
+							if linkHit[group.key] == nil {
+								linkHit[group.key] = map[uint32]bool{}
+							}
+							linkHit[group.key][link.number] = true
+						}
 					}
 				}
+			}
+		}
+		for key, links := range linkHit {
+			for link := range links {
+				linkCounts[key][int64(link)]++
 			}
 		}
 		// Benign and deferring groups cannot explain another deferring group.
@@ -217,7 +256,7 @@ func (m XidMeasurement) nvlinkErrorCounts() map[string]int64 {
 	if events > 0 {
 		counts[nvlinkKeyTotal] = events
 	}
-	return counts
+	return counts, linkCounts
 }
 
 // xid74Check returns the check for Xid 74 (NVLink error). On Hopper it
@@ -227,7 +266,7 @@ func xid74Check() health.CheckDefinition {
 	def := baseCheck(codeCheckID(74), "GPU Xid 74 (NVLink error)",
 		"Detects NVRM Xid 74 in the system journal within the collection window; on H100 and H200, decodes the NVLink error registers to set severity and recommended action.", health.NoAction)
 	def.Architectures = slices.Clone(ampereHopperArchitectures)
-	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalXidCounts, SignalHopperNVLinkErrorCounts}
+	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalXidCounts, SignalHopperNVLinkErrorCounts, SignalHopperNVLinkECCCounts, SignalHopperNVLinkRecurringCounts}
 	def.Thresholds["decode_hopper_registers"] = health.ThresholdSpec{
 		Value:           false,
 		ValueType:       health.ThresholdBool,
@@ -235,8 +274,24 @@ func xid74Check() health.CheckDefinition {
 		Description:     "Whether the architecture uses the Hopper Xid 74 register layout. Fixed per architecture.",
 		PerArchitecture: map[string]any{"H100": true, "H200": true, "A100": false},
 	}
+	def.Thresholds["ecc_occurrences"] = health.ThresholdSpec{
+		Value:       int64(3),
+		ValueType:   health.ThresholdInt64,
+		ValueMin:    int64(1),
+		Category:    health.DefaultThreshold,
+		Unit:        "count",
+		Description: "ECC/parity reports on the same GPU and link within the collection window that trigger CRITICAL and service_required on H100/H200. All documented ECC/parity bits count together, at most once per report per link. Below this threshold, ECC/parity reports WARNING with monitor once occurrences is reached. No history is retained between runs. A100 does not use this threshold.",
+	}
+	def.Thresholds["repeat_occurrences"] = health.ThresholdSpec{
+		Value:       int64(2),
+		ValueType:   health.ThresholdInt64,
+		ValueMin:    int64(1),
+		Category:    health.DefaultThreshold,
+		Unit:        "count",
+		Description: "Reports with repeat-class bits on the same GPU and link within the collection window that trigger CRITICAL and service_required on H100/H200. All repeat-class bits count together, at most once per report per link. Below this threshold, they report WARNING with monitor once occurrences is reached. No history is retained between runs. A100 does not use this threshold.",
+	}
 	occurrences := def.Thresholds["occurrences"]
-	occurrences.Description = "Number of matching Xid 74 reports on one GPU within the collection window that triggers a rule. H100/H200 count each classification separately, including accompanied and unaccompanied secondary/signal-integrity bits; reports in different classifications do not add together. Each report counts at most once per classification, regardless of matching bits or links. A100 counts all Xid 74 reports together."
+	occurrences.Description = "Number of matching Xid 74 reports on one GPU within the collection window that triggers a rule. H100/H200 count each classification separately, including accompanied and unaccompanied secondary/signal-integrity bits; reports in different classifications do not add together. Each report counts at most once per classification, regardless of matching bits or links. ECC/parity and repeat-class bits escalate per link through ecc_occurrences and repeat_occurrences, which occurrences does not gate. A100 counts all Xid 74 reports together."
 	def.Thresholds["occurrences"] = occurrences
 	reached := func(key string) string {
 		return fmt.Sprintf("%[1]q in hopper_nvlink_error_counts && hopper_nvlink_error_counts[%[1]q] >= occurrences", key)
@@ -247,30 +302,32 @@ func xid74Check() health.CheckDefinition {
 		Message:           "GPU Xid 74 detected: NVLink connection error. Reset the GPU or reboot the node to clear the error. Inspect nvidia-smi nvlink output and the peer device; contact support if recovery fails.",
 		RecommendedAction: health.GenericDrain(),
 	}}
-	add := func(key, message string, severity health.Severity, action health.RecommendedAction) {
+	add := func(expression, message string, severity health.Severity, action health.RecommendedAction) {
 		def.Rules = append(def.Rules, health.Rule{
-			Expression:        "decode_hopper_registers && (" + reached(key) + ")",
+			Expression:        "decode_hopper_registers && (" + expression + ")",
 			Severity:          severity,
 			Message:           "GPU Xid 74: " + message,
 			RecommendedAction: action,
 		})
 	}
 	for _, group := range nvlinkErrorGroups {
-		severity, action := health.Critical, health.GenericDrain()
+		severity, action := health.Critical, health.Drain(health.RemediationActionServiceRequired)
 		switch {
 		case group.benign:
 			severity, action = health.Info, health.NoAction
 		case group.monitor:
 			severity, action = health.Warning, health.Monitor
-		case group.key == "fabric_reset":
-			action = health.Drain(health.RemediationActionServiceRequired)
 		}
-		add(group.key, group.message, severity, action)
+		add(reached(group.key), group.message, severity, action)
+		if group.perLinkThreshold != "" {
+			signal := "hopper_nvlink_" + group.key + "_counts"
+			add(fmt.Sprintf("%[1]s.exists(link, %[1]s[link] >= %[2]s)", signal, group.perLinkThreshold), group.escalatedMessage, health.Critical, health.Drain(health.RemediationActionServiceRequired))
+		}
 		if group.defers {
-			add(group.key+nvlinkAccompaniedSuffix, group.label+" bits accompanied other documented error bits in the report; follow the guidance for those bits.", health.Info, health.NoAction)
+			add(reached(group.key+nvlinkAccompaniedSuffix), group.label+" bits accompanied other documented error bits in the report; follow the guidance for those bits.", health.Info, health.NoAction)
 		}
 	}
-	add(nvlinkKeyUnknownOrEmptyStatus, "NVLink register dump with undocumented bits or no status bits set. Inspect the log line and contact support.", health.Warning, health.Monitor)
-	add(nvlinkKeyUnreadable, "NVLink link number or registers could not be read. Inspect the log line and contact support.", health.Warning, health.Monitor)
+	add(reached(nvlinkKeyUnknownOrEmptyStatus), "NVLink register dump with undocumented bits or no status bits set. Inspect the log line and contact support.", health.Warning, health.Monitor)
+	add(reached(nvlinkKeyUnreadable), "NVLink link number or registers could not be read. Inspect the log line and contact support.", health.Warning, health.Monitor)
 	return def
 }

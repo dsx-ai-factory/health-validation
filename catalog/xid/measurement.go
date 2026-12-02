@@ -34,6 +34,13 @@ const (
 	// group, decoded from the event messages with the H100/H200 register
 	// layout. On A100 the check reads only total.
 	SignalHopperNVLinkErrorCounts = "hopper_nvlink_error_counts"
+	// SignalHopperNVLinkECCCounts counts ECC/parity reports per link on this GPU
+	// using the H100/H200 register layout. Each report counts once per link,
+	// regardless of matching bits or duplicate link tuples. A100 ignores it.
+	SignalHopperNVLinkECCCounts = "hopper_nvlink_ecc_counts"
+	// SignalHopperNVLinkRecurringCounts counts reports with repeat-class bits
+	// per link on this GPU, the same way. A100 ignores it.
+	SignalHopperNVLinkRecurringCounts = "hopper_nvlink_recurring_counts"
 )
 
 var measurementSignals = []string{
@@ -47,6 +54,8 @@ var measurementSignals = []string{
 	SignalInformationalXidCounts,
 	SignalRecoveryActionCounts,
 	SignalHopperNVLinkErrorCounts,
+	SignalHopperNVLinkECCCounts,
+	SignalHopperNVLinkRecurringCounts,
 	SignalSince,
 	SignalEventCount,
 }

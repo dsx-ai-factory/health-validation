@@ -12,11 +12,14 @@ var _ health.DerivedSignaler = XidMeasurement{}
 // Xid events gets them interpreted the same way instead of each
 // reimplementing the NVIDIA-specific parts.
 func (m XidMeasurement) DerivedSignals(health.Host) map[string]any {
+	groups, links := m.nvlinkErrorCounts()
 	return map[string]any{
-		SignalSubXidCodeCounts:        subXidCodeCounts(m.Events),
-		SignalUnknownXidCounts:        m.unknownCounts(),
-		SignalInformationalXidCounts:  m.informationalCounts(),
-		SignalRecoveryActionCounts:    recoveryActionCounts(m.Events, m.EntityID()),
-		SignalHopperNVLinkErrorCounts: m.nvlinkErrorCounts(),
+		SignalSubXidCodeCounts:            subXidCodeCounts(m.Events),
+		SignalUnknownXidCounts:            m.unknownCounts(),
+		SignalInformationalXidCounts:      m.informationalCounts(),
+		SignalRecoveryActionCounts:        recoveryActionCounts(m.Events, m.EntityID()),
+		SignalHopperNVLinkErrorCounts:     groups,
+		SignalHopperNVLinkECCCounts:       links["ecc"],
+		SignalHopperNVLinkRecurringCounts: links["recurring"],
 	}
 }
