@@ -34,11 +34,11 @@ RAW_CONFIG = {
         "labels": ["priority/P0", "priority/P1", "priority/P2"],
         "field": "Priority",
         "field_values": {
+            "Urgent": "priority/P0",
             "High": "priority/P0",
             "Medium": "priority/P1",
             "Low": "priority/P2",
         },
-        "misprioritized_values": ["Urgent"],
         "duration": 7,
         "unit": "calendar_days",
         "due_soon": 2,
@@ -308,30 +308,6 @@ class PullRequestTest(unittest.TestCase):
         for author in ("outside-maintainer", "team-dev"):
             self.assertIsNone(evaluate_pr(pr(user=user(author)), [], pt(2026, 11, 30)))
 
-    def test_rereview_after_author_update(self):
-        for update in (
-            {"event": "committed", "committer": {"date": iso(pt(2026, 11, 18, 9))}},
-            comment("author", pt(2026, 11, 18, 9)),
-            actor_event("review_requested", "author", pt(2026, 11, 18, 9)),
-            actor_event("head_ref_force_pushed", "author", pt(2026, 11, 18, 9)),
-        ):
-            events = [review("maint", pt(2026, 11, 17, 9), "changes_requested"), update]
-            q = evaluate_pr(pr(), events, pt(2026, 11, 20, 10))
-            self.assertEqual(q.missing, sd.REREVIEW)
-            self.assertEqual(q.entered, pt(2026, 11, 18, 9))
-            self.assertIsNone(q.due)
-
-    def test_not_queued_once_approved_or_before_update(self):
-        approved = [
-            review("maint", pt(2026, 11, 17, 9), "changes_requested"),
-            comment("author", pt(2026, 11, 18, 9)),
-            review("maint", pt(2026, 11, 18, 12), "approved"),
-            comment("author", pt(2026, 11, 18, 13)),
-        ]
-        self.assertIsNone(evaluate_pr(pr(), approved, pt(2026, 11, 20, 10)))
-        no_update = [review("maint", pt(2026, 11, 17, 9), "changes_requested")]
-        self.assertIsNone(evaluate_pr(pr(), no_update, pt(2026, 11, 20, 10)))
-
 
 class IssueTest(unittest.TestCase):
     def test_unprioritized_issue_is_queued(self):
@@ -358,10 +334,10 @@ class IssueTest(unittest.TestCase):
         replied, _ = evaluate_issue(issue(), [comment("maint", pt(2026, 11, 11))], now)
         self.assertFalse(replied.no_reply)
         self.assertEqual(sd.waiting_for(replied), "Priority")
-        urgent, _ = evaluate_issue(
-            issue(issue_field_values=priority_field("Urgent")), [], now
+        unknown, _ = evaluate_issue(
+            issue(issue_field_values=priority_field("Someday")), [], now
         )
-        self.assertEqual(sd.waiting_for(urgent), "Fix priority + first reply")
+        self.assertEqual(sd.waiting_for(unknown), "Fix priority + first reply")
         team, _ = evaluate_issue(issue(user=user("Team-Dev")), [], now)
         self.assertFalse(team.no_reply)
 
@@ -435,19 +411,25 @@ class IssueTest(unittest.TestCase):
             cell_texts(tables(rows)[-1]["rows"][1])[0], "P1 ⚠️ label P1, field Low"
         )
 
-    def test_urgent_is_misprioritized(self):
-        i = issue(issue_field_values=priority_field("Urgent"))
+    def test_urgent_is_p0(self):
+        _, p = evaluate_issue(
+            issue(issue_field_values=priority_field("Urgent")), [], pt(2026, 11, 12)
+        )
+        self.assertEqual((p.priority, p.mismatch), ("P0", ""))
+
+    def test_unknown_field_value_is_misprioritized(self):
+        i = issue(issue_field_values=priority_field("Someday"))
         q, p = evaluate_issue(i, [], pt(2026, 11, 12, 11))
         self.assertIsNone(p)
-        self.assertEqual(q.missing, "Misprioritized (Urgent)")
+        self.assertEqual(q.missing, "Misprioritized (Someday)")
         self.assertEqual(q.due, pt(2026, 11, 17, 10))
         row = cell_texts(tables(sd.to_slack(report([q]))["blocks"])[0]["rows"][1])
         self.assertEqual(row[3], "Fix priority + first reply")
         labeled_too = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("Urgent")
+            labels=["priority/P1"], issue_field_values=priority_field("Someday")
         )
         _, p = evaluate_issue(labeled_too, [], pt(2026, 11, 12, 11))
-        self.assertEqual((p.priority, p.mismatch), ("P1", "label P1, field Urgent"))
+        self.assertEqual((p.priority, p.mismatch), ("P1", "label P1, field Someday"))
 
     def test_p0_clock_can_start_when_opened(self):
         raw_fix = copy.deepcopy(RAW_CONFIG["issue_fix"])
@@ -529,7 +511,7 @@ def report(
     now=pt(2026, 11, 24, 9),
     cfg=None,
     activity=(),
-    pr_counts=sd.PRCounts(team=3, awaiting=6, rereview=2, feedback=3),
+    pr_counts=sd.PRCounts(team=3, awaiting=6, feedback=5),
 ) -> sd.Report:
     cfg = cfg or config()
     start, _, window = sd.activity_window(cfg.calendar, now)
@@ -605,7 +587,7 @@ class ReportTest(unittest.TestCase):
         higher = issue(
             labels=["priority/P1"], issue_field_values=priority_field("High")
         )
-        self.assertEqual(queries(higher)["priority/P0"], "field.priority:High")
+        self.assertEqual(queries(higher)["priority/P0"], "field.priority:Urgent,High")
         self.assertEqual(queries(higher, label_only)["priority/P1"], "")
 
     def test_far_off_priority_is_not_attention(self):
@@ -638,17 +620,17 @@ class ReportTest(unittest.TestCase):
         pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
         self.assertIn(
             f"- [Issues 4]({issues}) ("
-            f"[P0 0]({issues}+field.priority%3AHigh) · "
+            f"[P0 0]({issues}+field.priority%3AUrgent%2CHigh) · "
             f"[P1 1]({issues}+label%3Apriority%2FP1) · "
             f"[P2 2]({issues}+label%3Apriority%2FP2) · "
             f"[no priority 1]({issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AHigh%2CMedium%2CLow)) · "
+            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
             f"[PRs 19]({pulls}) ([5 drafts]({pulls}+is%3Adraft) · "
             f"[3 team]({pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
             "author%3Ateam-dev%29) · "
             f"[11 from contributors]({pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
-            "+-author%3Ateam-dev): 6 awaiting first reply · 2 re-review · "
-            "3 with reviewer feedback) · Total 23",
+            "+-author%3Ateam-dev): 6 awaiting first reply · "
+            "5 with reviewer feedback) · Total 23",
             markdown,
         )
         self.assertIn(f"<{pulls}+is%3Adraft|5 drafts>", str(sd.to_slack(r)))
@@ -714,11 +696,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             texts[0],
             "*Open now: 23*\n"
-            f"*<{issues}|4 issues>*  ·  🔴 <{issues}+field.priority%3AHigh|0 P0>  ·  "
+            f"*<{issues}|4 issues>*  ·  🔴 <{issues}+field.priority%3AUrgent%2CHigh|0 P0>  ·  "
             f"🟠 <{issues}+label%3Apriority%2FP1|1 P1>  ·  "
             f"🟡 <{issues}+label%3Apriority%2FP2|2 P2>  ·  "
             f"⚪ <{issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AHigh%2CMedium%2CLow"
+            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
             "|1 not prioritized>\n"
             f"*<{pulls}|19 PRs>*  ·  📝 <{pulls}+is%3Adraft|5 drafts>  ·  "
             f"👥 <{pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
@@ -1263,9 +1245,10 @@ class ConfigTest(unittest.TestCase):
         with open(committed_config(), "rb") as f:
             cfg = sd.parse_config(tomllib.load(f))
         self.assertEqual(
-            cfg.pr_first_response, sd.Target(5, "business_days", 2, "business_days")
+            cfg.pr_first_response, sd.Target(4, "business_days", 2, "business_days")
         )
         self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
+        self.assertEqual(sd.field_values_for(cfg, "priority/P0"), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())
         self.assertEqual(
             cfg.users, frozenset(), "team logins belong in SLA_TEAM_USERS, not the repo"
@@ -1302,9 +1285,7 @@ class ConfigTest(unittest.TestCase):
                 )
             },
             "field: required": {
-                "issue_priority": dict(
-                    RAW_CONFIG["issue_priority"], field="", misprioritized_values=["X"]
-                )
+                "issue_priority": dict(RAW_CONFIG["issue_priority"], field="")
             },
         }
         for message, overrides in cases.items():

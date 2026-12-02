@@ -27,7 +27,6 @@ BREACHED = "overdue"
 DUE_SOON = "due soon"
 
 NO_REPLY = "No maintainer reply"
-REREVIEW = "Re-review after author update"
 NO_PRIORITY = "No priority"
 MISPRIORITIZED = "Misprioritized"
 
@@ -98,7 +97,6 @@ class Config:
     priority_labels: tuple[str, ...]
     priority_field: str
     field_priorities: dict[str, str]
-    misprioritized: frozenset[str]
     issue_priority: Target
     fix_clock_starts: str
     fix_targets: dict[str, Target]
@@ -130,7 +128,7 @@ class LinkedPR:
 
 @dataclass(frozen=True)
 class Activity:
-    kind: str  # comment, review, push, ready, review_request, label, field, xref
+    kind: str  # comment, review, ready, label, field, xref
     at: datetime
     login: str = ""
     association: str = ""
@@ -198,7 +196,6 @@ class PRCounts:
 
     team: int = 0
     awaiting: int = 0  # contributor PRs with no team reply yet
-    rereview: int = 0  # contributor PRs waiting on the team again after an update
     feedback: int = 0  # contributor PRs the team has replied to
     exempt: int = 0  # PRs by exempt authors, such as bots
 
@@ -352,7 +349,7 @@ def parse_config(raw: dict) -> Config:
     priority_target = _target(
         ip,
         "issue_priority",
-        frozenset({"labels", "field", "field_values", "misprioritized_values"}),
+        frozenset({"labels", "field", "field_values"}),
     )
     labels = _strings(ip.get("labels", []), "issue_priority.labels")
     if not labels:
@@ -370,12 +367,7 @@ def parse_config(raw: dict) -> Config:
             raise ConfigError(
                 f"issue_priority.field_values.{value}: not one of issue_priority.labels"
             )
-    misprioritized = frozenset(
-        _strings(
-            ip.get("misprioritized_values", []), "issue_priority.misprioritized_values"
-        )
-    )
-    if (field_values or misprioritized) and not field:
+    if field_values and not field:
         raise ConfigError("issue_priority.field: required with field_values")
 
     fix = _table(raw, "issue_fix", {"clock_starts", "targets"})
@@ -419,7 +411,6 @@ def parse_config(raw: dict) -> Config:
         priority_labels=labels,
         priority_field=field,
         field_priorities=dict(field_values),
-        misprioritized=misprioritized,
         issue_priority=priority_target,
         fix_clock_starts=clock_starts,
         fix_targets=targets,
@@ -465,9 +456,7 @@ def linked_pr(source: dict, repo: str) -> LinkedPR | None:
 
 def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
     kinds = {
-        "head_ref_force_pushed": "push",
         "ready_for_review": "ready",
-        "review_requested": "review_request",
         "labeled": "label",
         # These events do not say which field changed or to what.
         "issue_field_added": "field",
@@ -494,10 +483,6 @@ def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
                     body=e.get("body") or "",
                 )
             )
-        elif event == "committed":
-            when = (e.get("committer") or {}).get("date")
-            if when:
-                out.append(Activity(kind="push", at=parse_time(when)))
         elif event == "cross-referenced" and e.get("created_at"):
             linked = linked_pr(e.get("source") or {}, repo)
             if linked:
@@ -543,14 +528,6 @@ def maintainer_responses(
     acts: Iterable[Activity], author: str, cfg: Config
 ) -> list[Activity]:
     return [a for a in acts if is_response(a, author, cfg)]
-
-
-def is_author_update(a: Activity, author: str) -> bool:
-    login = a.login.lower()
-    if a.kind == "push":
-        # Commit events carry no GitHub login; treat them as the author's.
-        return not login or login == author.lower()
-    return a.kind in ("comment", "review", "review_request") and login == author.lower()
 
 
 def deadline(cal: BusinessCalendar, target: Target, start: datetime) -> datetime:
@@ -606,26 +583,11 @@ def evaluate_pr(
 
     responses = maintainer_responses(acts, author, cfg)
     # A reply to the draft doesn't count as the first reply to the finished PR.
-    if not any(a.at >= start for a in responses):
-        due = deadline(cfg.calendar, cfg.pr_first_response, start)
-        status = sla_status(cfg.calendar, cfg.pr_first_response, due, now)
-        return item(NO_REPLY, start, due=due, status=status)
-
-    latest_review: dict[str, str] = {}
-    for a in responses:
-        if a.kind == "review" and a.state in (
-            "approved",
-            "changes_requested",
-            "dismissed",
-        ):
-            latest_review[a.login.lower()] = a.state
-    if "changes_requested" not in latest_review.values():
+    if any(a.at >= start for a in responses):
         return None
-    last_response = responses[-1].at
-    for a in acts:
-        if a.at > last_response and is_author_update(a, author):
-            return item(REREVIEW, a.at)
-    return None
+    due = deadline(cfg.calendar, cfg.pr_first_response, start)
+    status = sla_status(cfg.calendar, cfg.pr_first_response, due, now)
+    return item(NO_REPLY, start, due=due, status=status)
 
 
 @dataclass(frozen=True)
@@ -633,7 +595,7 @@ class IssuePriority:
     label: str | None  # the priority label in effect, from a label or the field
     from_field: bool = False
     mismatch: str = ""  # set when the label and the field disagree
-    misprioritized: str = ""  # a field value that is not a usable priority
+    misprioritized: str = ""  # a field value that is not one of field_values
     labeled: str | None = None  # the priority label on the issue, if any
     field: str = ""  # the priority field value on the issue, if any
 
@@ -663,7 +625,7 @@ def issue_priority(issue: dict, cfg: Config) -> IssuePriority:
         label=best,
         from_field=best is not None and best != label,
         mismatch=mismatch,
-        misprioritized=value if best is None and value in cfg.misprioritized else "",
+        misprioritized=value if best is None else "",
         labeled=label,
         field=value,
     )
@@ -976,7 +938,7 @@ def open_now_line(r: Report, s: Style) -> str:
         for name, n, qualifier in r.issue_counts
     )
     c = r.pr_counts
-    contributors = c.awaiting + c.rereview + c.feedback
+    contributors = c.awaiting + c.feedback
     team_q, exempt_q, contributors_q = author_qualifiers(r)
     team = f"{c.team} team"
     team = prs_link(r, s, team, team_q) if team_q else team
@@ -985,8 +947,7 @@ def open_now_line(r: Report, s: Style) -> str:
     contributed = prs_link(r, s, f"{contributors} from contributors", contributors_q)
     # The reply-based groups have no GitHub search equivalent, so no links.
     standing = (
-        f"{c.awaiting} awaiting first reply · {c.rereview} re-review · "
-        f"{c.feedback} with reviewer feedback"
+        f"{c.awaiting} awaiting first reply · {c.feedback} with reviewer feedback"
     )
     return (
         f"{issues_link(r, s, f'Issues {issues}')} ({by_priority}) · "
@@ -1046,7 +1007,7 @@ def slack_open_now(r: Report) -> str:
     contributors = prs_link(
         r,
         s,
-        plural(c.awaiting + c.rereview + c.feedback, "contributor"),
+        plural(c.awaiting + c.feedback, "contributor"),
         contributors_q,
     )
     by_author = [
@@ -1249,7 +1210,7 @@ def pr_number_links(prs: Iterable[LinkedPR]) -> list[str | tuple[str, str]]:
     return parts
 
 
-WAITING_FOR = {NO_REPLY: "First reply", REREVIEW: "Re-review", NO_PRIORITY: "Priority"}
+WAITING_FOR = {NO_REPLY: "First reply", NO_PRIORITY: "Priority"}
 
 
 def waiting_for(q: QueueItem) -> str:
@@ -1572,7 +1533,7 @@ def collect(
     queue: list[QueueItem] = []
     priority: list[PriorityItem] = []
     open_prs = drafts = 0
-    standing = {"team": 0, "awaiting": 0, "rereview": 0, "feedback": 0, "exempt": 0}
+    standing = {"team": 0, "awaiting": 0, "feedback": 0, "exempt": 0}
     for pr in client.paginate(f"/repos/{repo}/pulls", page):
         open_prs += 1
         if pr.get("draft"):
@@ -1588,10 +1549,7 @@ def collect(
         item = evaluate_pr(pr, acts, cfg, now)
         if item:
             queue.append(item)
-        if item and item.missing == NO_REPLY:
             standing["awaiting"] += 1
-        elif item:
-            standing["rereview"] += 1
         else:
             standing["feedback"] += 1
 

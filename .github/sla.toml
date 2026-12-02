@@ -18,8 +18,8 @@ business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 # workflow's token can't see who is a MEMBER. Turn it back on once a GitHub App
 # can read org membership.
 # associations = ["OWNER", "MEMBER", "COLLABORATOR"]
-# Left empty on purpose: team logins are supplied from secretswhen the digest runs, and it
-# stops if there are none.
+# Left empty on purpose: team logins are supplied from secrets when the digest
+# runs, and it stops if there are none.
 users = []
 # Pull requests and issues by these accounts have no reply or prioritization
 # deadline and are left out of Needs action. Their P0/P1 issues still have fix
@@ -32,7 +32,7 @@ ignore_comment_patterns = ['^\s*/ok to test\b']
 # the PR is opened, or last marked ready for review. Drafts, team PRs, and
 # exempt authors' PRs have no deadline.
 [pr_first_response]
-duration = 5
+duration = 4
 unit = "business_days"
 due_soon = 2
 
@@ -43,9 +43,9 @@ due_soon = 2
 # Most urgent first.
 labels = ["priority/P0", "priority/P1", "priority/P2"]
 field = "Priority"
-field_values = { High = "priority/P0", Medium = "priority/P1", Low = "priority/P2" }
-# Field values that are not a real priority; the issue is listed as misprioritized until it gets one.
-misprioritized_values = ["Urgent"]
+# Any other field value is not a priority; the issue is listed as misprioritized
+# until it gets one of these.
+field_values = { Urgent = "priority/P0", High = "priority/P0", Medium = "priority/P1", Low = "priority/P2" }
 duration = 7
 unit = "calendar_days"
 due_soon = 2
