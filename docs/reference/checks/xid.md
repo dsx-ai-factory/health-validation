@@ -109,7 +109,7 @@ These 16 checks share the properties below and each has one rule.
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 14 checks share the properties below and each has one rule.
+These 15 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -144,6 +144,7 @@ These 14 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_155`</nobr> | GPU Xid 155 (NVLink SW-defined error) | <nobr>`155 in xid_counts && xid_counts[155] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_159`</nobr> | GPU Xid 159 (CHI non-data error) | <nobr>`159 in xid_counts && xid_counts[159] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_166`</nobr> | GPU Xid 166 (NVLink secure crypto error) | <nobr>`166 in xid_counts && xid_counts[166] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_170`</nobr> | GPU Xid 170 Warning | <nobr>`170 in xid_counts && xid_counts[170] >= occurrences`</nobr> | WARNING | <nobr>`monitor`</nobr>: <nobr>`restart_app`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `sub_xid_code_counts`, `events`
 
