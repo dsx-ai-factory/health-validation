@@ -12,6 +12,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,18 +31,18 @@ func TestNativeInitSelectsMode(t *testing.T) {
 		{
 			name:     "standalone tcp",
 			wantArgs: []string{"10.0.0.1:5555", "0"},
-			options:  StandaloneOptions{Address: "10.0.0.1:5555"},
+			options:  StandaloneOptions{Endpoints: []Endpoint{{Address: "10.0.0.1:5555"}}},
 			mode:     standaloneMode,
 		},
 		{
 			name:     "standalone socket",
 			wantArgs: []string{"/run/nvidia-dcgm/socket", "1"},
-			options:  StandaloneOptions{Address: "/run/nvidia-dcgm/socket", IsSocket: true},
+			options:  StandaloneOptions{Endpoints: []Endpoint{{Address: "/run/nvidia-dcgm/socket", IsSocket: true}}},
 			mode:     standaloneMode,
 		},
 		{
 			name:    "embedded",
-			options: StandaloneOptions{Address: "ignored", IsSocket: true},
+			options: StandaloneOptions{Endpoints: []Endpoint{{Address: "ignored", IsSocket: true}}},
 			mode:    embeddedMode,
 		},
 	}
@@ -79,6 +80,96 @@ func TestNativeInitSelectsMode(t *testing.T) {
 				t.Fatalf("cleanup calls = %d, want 1", cleanups)
 			}
 		})
+	}
+}
+
+func TestNativeInitTriesEndpointsInOrder(t *testing.T) {
+	var tried []string
+	library := &nativeLibrary{
+		mode:    standaloneMode,
+		options: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}, {Address: "/b.sock", IsSocket: true}, {Address: "c:1"}}},
+		dcgmInit: func(_ sessionMode, args ...string) (func() error, error) {
+			tried = append(tried, args[0]+" "+args[1])
+			if args[0] == "c:1" {
+				return func() error { return nil }, nil
+			}
+			return nil, errors.New("connect failed")
+		},
+	}
+	cleanup, err := library.Init()
+	if err != nil || cleanup == nil {
+		t.Fatalf("Init() = %v, %v; want success", cleanup != nil, err)
+	}
+	if want := []string{"a:1 0", "/b.sock 1", "c:1 0"}; !slices.Equal(tried, want) {
+		t.Fatalf("tried %q, want %q", tried, want)
+	}
+}
+
+func TestNativeInitFailsWhenNoEndpointAnswers(t *testing.T) {
+	library := &nativeLibrary{
+		mode:    standaloneMode,
+		options: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}},
+		dcgmInit: func(sessionMode, ...string) (func() error, error) {
+			return nil, errors.New("connect failed")
+		},
+	}
+	cleanup, err := library.Init()
+	if cleanup != nil || err == nil {
+		t.Fatalf("Init() = %v, %v; want failure", cleanup != nil, err)
+	}
+	for _, want := range []string{"a:1", "b:1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Init() error %q does not name %s", err, want)
+		}
+	}
+}
+
+func TestNativeInitReportsAnsweringEndpointFailure(t *testing.T) {
+	lost := &dcgmError{sourceError: connectionNotValidStatus, detail: "unreachable"}
+	mismatch := &dcgmError{sourceError: "DCGM_ST_VER_MISMATCH", detail: "version mismatch"}
+	library := &nativeLibrary{
+		mode:    standaloneMode,
+		options: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}},
+		dcgmInit: func(_ sessionMode, args ...string) (func() error, error) {
+			if args[0] == "a:1" {
+				return nil, lost
+			}
+			return nil, mismatch
+		},
+	}
+	_, err := library.Init()
+	var got *dcgmError
+	if !errors.As(err, &got) || got.sourceError != mismatch.sourceError {
+		t.Fatalf("Init() status = %+v, want the answering endpoint's %q", got, mismatch.sourceError)
+	}
+	for _, name := range []string{"a:1", "b:1", "unreachable", "version mismatch"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Fatalf("Init() error %q does not contain %q", err, name)
+		}
+	}
+}
+
+func TestNewStandaloneSourceCopiesEndpoints(t *testing.T) {
+	endpoints := []Endpoint{{Address: "a:1"}}
+	source := NewStandaloneSource(StandaloneOptions{Endpoints: endpoints})
+	endpoints[0].Address = "changed:1"
+	if got := source.native.(*nativeLibrary).options.Endpoints[0].Address; got != "a:1" {
+		t.Fatalf("source endpoint = %q, want the copy taken at construction", got)
+	}
+}
+
+func TestNativeInitSingleEndpointErrorUnwrapped(t *testing.T) {
+	library := &nativeLibrary{
+		mode:    standaloneMode,
+		options: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}}},
+		dcgmInit: func(sessionMode, ...string) (func() error, error) {
+			return nil, errors.New("connect failed")
+		},
+	}
+	_, err := library.Init()
+	var failure *dcgmError
+	if !errors.As(err, &failure) || strings.Contains(err.Error(), "a:1") {
+		t.Fatalf("Init() error = %v, want an unprefixed *dcgmError", err)
 	}
 }
 
@@ -193,12 +284,17 @@ func TestNewStandaloneSourceNativeOptions(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			want: StandaloneOptions{Address: "localhost", HealthWatch: healthDefaults},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "localhost"}}, HealthWatch: healthDefaults},
 		},
 		{
 			name: "explicit",
 			in:   StandaloneOptions{Address: "/run/x", GroupNamePrefix: "hv", IsSocket: true, LiveMetrics: true},
-			want: StandaloneOptions{Address: "/run/x", GroupNamePrefix: "hv", IsSocket: true, LiveMetrics: true, HealthWatch: healthDefaults},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "/run/x", IsSocket: true}}, GroupNamePrefix: "hv", LiveMetrics: true, HealthWatch: healthDefaults},
+		},
+		{
+			name: "endpoints win over address",
+			in:   StandaloneOptions{Address: "ignored", Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}},
+			want: StandaloneOptions{Endpoints: []Endpoint{{Address: "a:1"}, {Address: "b:1"}}, HealthWatch: healthDefaults},
 		},
 	}
 	for _, test := range tests {

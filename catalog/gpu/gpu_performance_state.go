@@ -35,7 +35,7 @@ func GPUPerformanceState() health.CheckDefinition {
 		ExecutionClass:    health.Passive,
 		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra, health.TenantGuest},
 		SchedulingCadence: health.Continuous,
-		Architectures:     []string{"GB200", "GB300", "B200", "B300", "H100", "A100", "VR"},
+		Architectures:     []string{"A100", "H100", "B200", "B300", "GB200", "GB300", "VR"},
 
 		ConditionScope:    health.NodeScope,
 		Provenance:        health.NVIDIA,

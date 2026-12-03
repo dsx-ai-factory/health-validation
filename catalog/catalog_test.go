@@ -147,6 +147,35 @@ func TestCatalog_B300Coverage(t *testing.T) {
 	}
 }
 
+// TestCatalog_VRFollowsGB300 checks that every built-in check that runs on
+// GB300 also runs on VR, so a new GB300 check cannot leave VR out by
+// accident. gb300NotVR names the exceptions and why; one that gains VR, or
+// no longer exists, must be removed from it.
+func TestCatalog_VRFollowsGB300(t *testing.T) {
+	gb300NotVR := map[string]string{
+		"ib_port_state": "scoped to GB200 and GB300 in #201, pending validation on other GPUs",
+	}
+	seen := map[string]bool{}
+	for _, cd := range New().List(Filter{}) {
+		reason, listed := gb300NotVR[cd.ID]
+		if listed {
+			seen[cd.ID] = true
+		}
+		vr := slices.Contains(cd.Architectures, "VR")
+		switch {
+		case listed && vr:
+			t.Errorf("%s now runs on VR (was excluded: %s); remove it from gb300NotVR", cd.ID, reason)
+		case !listed && !vr && slices.Contains(cd.Architectures, "GB300"):
+			t.Errorf("%s runs on GB300 but not VR; add VR, or add it to gb300NotVR with a reason", cd.ID)
+		}
+	}
+	for id := range gb300NotVR {
+		if !seen[id] {
+			t.Errorf("gb300NotVR lists %s, which is not a built-in check", id)
+		}
+	}
+}
+
 func TestCatalog_Len(t *testing.T) {
 	cat := NewEmpty()
 	if cat.Len() != 0 {
@@ -321,4 +350,92 @@ func TestCatalog_RegisterRejectsCheckWithoutRequiredSignals(t *testing.T) {
 		}
 	}()
 	cat.MustRegister(cd)
+}
+
+func TestCatalog_RegisterRejectsUndeclaredCELInput(t *testing.T) {
+	const expression = "gpu_pstate != expected_pstate"
+	cat := NewEmpty(WithArchitecture("A100"))
+	cd := health.CheckDefinition{
+		ID:              "gpu_pstate_probe",
+		Category:        health.GPU,
+		Architectures:   []string{"GB200"},
+		RequiredSignals: []string{"gpu_id"},
+		Thresholds: map[string]health.ThresholdSpec{
+			"expected_pstate": {
+				ValueType:        health.ThresholdInt64,
+				Category:         health.DefaultThreshold,
+				RequiredOverride: true,
+			},
+		},
+		Rules: []health.Rule{{Expression: expression, Severity: health.Critical}},
+	}
+
+	err := cat.Register(cd)
+	if err == nil {
+		t.Error("Register accepted an undeclared CEL input")
+	} else {
+		for _, want := range []string{cd.ID, expression, "undeclared reference to 'gpu_pstate'"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("Register error = %v, want it to contain %q", err, want)
+			}
+		}
+	}
+	if _, err := cat.Get(cd.ID); err == nil {
+		t.Error("rejected check was stored")
+	}
+
+	cd.RequiredSignals = append(cd.RequiredSignals, "gpu_pstate")
+	cd.Rules[0].Message = "pstate ${gpu_pstate}, expected ${expected_pstate}"
+	if err := cat.Register(cd); err != nil {
+		t.Fatalf("Register corrected check: %v", err)
+	}
+}
+
+func TestCatalog_RegisterRejectsInvalidRuleInputs(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		expression string
+		message    string
+		threshold  string
+		want       string
+	}{
+		{
+			name:       "signal and threshold overlap",
+			expression: "gpu_pstate > 0",
+			threshold:  "gpu_pstate",
+			want:       `signal and threshold share the name "gpu_pstate"`,
+		},
+		{
+			name:       "undeclared message placeholder",
+			expression: "gpu_pstate > expected_pstate",
+			message:    "GPU ${gpu_id} exceeds pstate ${expected_pstate}",
+			threshold:  "expected_pstate",
+			want:       `message placeholder "gpu_id" names an undeclared input`,
+		},
+		{
+			name:       "nonboolean rule",
+			expression: "gpu_pstate + 1",
+			threshold:  "expected_pstate",
+			want:       `expression "gpu_pstate + 1" has type int, want bool`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cat := NewEmpty()
+			cd := health.CheckDefinition{
+				ID:              "gpu_pstate_probe",
+				Category:        health.GPU,
+				RequiredSignals: []string{"gpu_pstate"},
+				Thresholds: map[string]health.ThresholdSpec{
+					tt.threshold: {Value: int64(0), ValueType: health.ThresholdInt64, Category: health.DefaultThreshold},
+				},
+				Rules: []health.Rule{{Expression: tt.expression, Message: tt.message, Severity: health.Critical}},
+			}
+			if err := cat.Register(cd); err == nil || !strings.Contains(err.Error(), cd.ID) || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Register error = %v, want check %q and %q", err, cd.ID, tt.want)
+			}
+			if _, err := cat.Get(cd.ID); err == nil {
+				t.Error("rejected check was stored")
+			}
+		})
+	}
 }
