@@ -150,6 +150,21 @@ func TestMeasureEmitsEventsAndMarker(t *testing.T) {
 	require.Len(t, got, 2*5+6+3+4+6+3+1+5)
 }
 
+func TestMeasureNVLink5WithUnknownPID(t *testing.T) {
+	message := "NVRM: Xid (PCI:0018:01:00): 149, pid='<unknown>', name=python3, NETIR_LINK_EVT Fatal XC0 i0 Link 08 (0x004505c6 0x00000000 0x00000001)"
+	got := keyed(t, measure(t, context.Background(), lines(entryLine("c1", entryTime, message))))
+	require.Equal(t, int64(149), got[xidsignals.Code.ID()+"|c1"].GetValue().GetIntValue())
+	require.Equal(t, message, got[xidsignals.Message.ID()+"|c1"].GetValue().GetStringValue())
+	require.Equal(t, "NETIR_LINK_EVT", got[xidsignals.NVLink5SubComponent.ID()+"|c1"].GetValue().GetStringValue())
+	require.True(t, got[xidsignals.NVLink5Fatal.ID()+"|c1"].GetValue().GetBoolValue())
+	require.Equal(t, int64(8), got[xidsignals.NVLink5Link.ID()+"|c1"].GetValue().GetIntValue())
+	require.Equal(t, "0x004505c6", got[xidsignals.NVLink5IntrInfo.ID()+"|c1"].GetValue().GetStringValue())
+	require.Equal(t, "0x00000000", got[xidsignals.NVLink5ErrorStatus.ID()+"|c1"].GetValue().GetStringValue())
+	require.Equal(t, "0x00000001", got[xidsignals.NVLink5DebugData.ID()+"|c1"].GetValue().GetStringValue())
+	require.NotContains(t, got, xidsignals.PID.ID()+"|c1")
+	require.NotContains(t, got, xidsignals.ProcessName.ID()+"|c1")
+}
+
 func TestMeasureCleanScan(t *testing.T) {
 	batch := measure(t, context.Background(), lines(entryLine("c1", entryTime, "usb 1-1: new device")+entryLine("c2", entryTime, "eth0: link up")))
 	require.Len(t, batch.GetObservations(), 1)
