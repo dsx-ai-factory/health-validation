@@ -72,7 +72,7 @@ func NVLinkBandwidthCountSpeed() health.CheckDefinition {
 				PerArchitecture: map[string]any{
 					"GB200": int64(53125),
 					"GB300": int64(53125),
-					"B200":  int64(53125),
+					"B200":  int64(50000),
 					"B300":  int64(53125),
 					"H100":  int64(26562),
 					"VR":    int64(41000),
@@ -80,7 +80,7 @@ func NVLinkBandwidthCountSpeed() health.CheckDefinition {
 				ValueType:   health.ThresholdInt64,
 				ValueMin:    int64(1),
 				Category:    health.DefaultThreshold,
-				Description: "Expected per-link NVLink speed in MegaBytes per second. GB200, GB300, B200 and B300 NVLink 5 at 53125, H100 NVLink 4 at 26562, VR at 41000.",
+				Description: "Expected per-link NVLink speed in MegaBytes per second. GB200, GB300 and B300 NVLink 5 at 53125, B200 NVLink 5 at 50000 (as healthy HGX B200 nodes report), H100 NVLink 4 at 26562, VR at 41000.",
 				Unit:        "MB/s",
 			},
 		},
