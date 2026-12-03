@@ -34,6 +34,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
+- `nvlink_bandwidth_count_speed` expects 50000 MB/s per NVLink on B200, the
+  speed healthy HGX B200 nodes report, instead of the GB200 value of 53125, so
+  it no longer marks healthy B200 nodes CRITICAL.
+  ([#405](https://github.com/dsx-ai-factory/health-validation/pull/405))
+
 - `Catalog.Register` validates CEL rules and message placeholders against
   each check's required signals and thresholds. Registration rejects invalid
   CEL, undeclared names, names shared by a signal and a threshold, and rule

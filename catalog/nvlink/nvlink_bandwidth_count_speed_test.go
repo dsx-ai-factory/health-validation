@@ -183,6 +183,36 @@ func TestNVLinkBandwidthCountSpeed(t *testing.T) {
 			wantSeverity: health.Pass,
 		},
 		{
+			// Healthy HGX B200 nodes report 50000 MB/s per NVLink 5 link,
+			// not the GB200 rate (#404).
+			name: "B200 passes against its own expected speed",
+			cat: func() *catalog.Catalog {
+				return catalog.New(
+					catalog.WithArchitecture("B200"),
+					catalog.WithExecutionContext(health.OperatorInfra),
+				)
+			},
+			measurement: func() nvlink.NVLinkMeasurement {
+				return nvlink.NVLinkMeasurement{GPUID: "GPU-0", LinkCount: 18, SpeedMBytesPerSec: 50000}
+			},
+			wantSeverity: health.Pass,
+		},
+		{
+			// A B200 GPU whose links trained at the NVLink 4 rate fails.
+			name: "B200 at the NVLink 4 rate fails",
+			cat: func() *catalog.Catalog {
+				return catalog.New(
+					catalog.WithArchitecture("B200"),
+					catalog.WithExecutionContext(health.OperatorInfra),
+				)
+			},
+			measurement: func() nvlink.NVLinkMeasurement {
+				return nvlink.NVLinkMeasurement{GPUID: "GPU-0", LinkCount: 18, SpeedMBytesPerSec: 26562}
+			},
+			wantSeverity:     health.Critical,
+			wantMessageParts: []string{"GPU-0", "50000", "26562"},
+		},
+		{
 			// A B300 GPU whose links trained at the NVLink 4 rate fails.
 			name: "B300 at the NVLink 4 rate fails",
 			cat: func() *catalog.Catalog {

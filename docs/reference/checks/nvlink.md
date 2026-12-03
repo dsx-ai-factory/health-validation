@@ -56,7 +56,7 @@ Verifies each GPU's NVLink link count and per-link speed match expected values.
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
 | <nobr>`expected_link_count`</nobr> | B200: 18, B300: 18, GB200: 18, GB300: 18, H100: 18, VR: 36, other: 18 | count | <nobr>`DEFAULT`</nobr> | Expected NVLinks per GPU. GB200, GB300, B200 and B300 expose 18 NVLink 5 links; H100 exposes 18 NVLink 4 links; VR exposes 36 links. |
-| <nobr>`expected_speed_mbytes_per_sec`</nobr> | B200: 53125, B300: 53125, GB200: 53125, GB300: 53125, H100: 26562, VR: 41000, other: 53125 | MB/s | <nobr>`DEFAULT`</nobr> | Expected per-link NVLink speed in MegaBytes per second. GB200, GB300, B200 and B300 NVLink 5 at 53125, H100 NVLink 4 at 26562, VR at 41000. |
+| <nobr>`expected_speed_mbytes_per_sec`</nobr> | B200: 50000, B300: 53125, GB200: 53125, GB300: 53125, H100: 26562, VR: 41000, other: 53125 | MB/s | <nobr>`DEFAULT`</nobr> | Expected per-link NVLink speed in MegaBytes per second. GB200, GB300 and B300 NVLink 5 at 53125, B200 NVLink 5 at 50000 (as healthy HGX B200 nodes report), H100 NVLink 4 at 26562, VR at 41000. |
 
 **Rules**
 
