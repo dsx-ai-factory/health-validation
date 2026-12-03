@@ -34,6 +34,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
+- Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
+  details. Fatal events now count toward CRITICAL verdicts and applicable
+  subcode checks instead of being treated as nonfatal events. Process
+  attribution remains absent when the PID is unknown.
+  ([#406](https://github.com/dsx-ai-factory/health-validation/pull/406))
 - `Catalog.Register` validates CEL rules and message placeholders against
   each check's required signals and thresholds. Registration rejects invalid
   CEL, undeclared names, names shared by a signal and a threshold, and rule
