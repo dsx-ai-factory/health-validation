@@ -33,6 +33,12 @@ func incident(system uint64, result observation.DCGMHealthResult, message string
 	return &observation.DCGMHealthIncident{System: system, NativeHealth: &result, Message: message}
 }
 
+// withCode sets the DCGM error code an incident carries.
+func withCode(i *observation.DCGMHealthIncident, code uint64) *observation.DCGMHealthIncident {
+	i.ErrorCode = code
+	return i
+}
+
 func gpuGroup(entities ...*observation.DCGMHealthEntityResult) *observation.DCGMHealthGroupResult {
 	return &observation.DCGMHealthGroupResult{EntityKind: 1, Systems: allGPUSystems, EntityResults: entities}
 }
@@ -162,15 +168,16 @@ func TestDCGMHealthPassesEveryGPUWithNoIncidents(t *testing.T) {
 func TestDCGMHealthMapsIncidentsToSystems(t *testing.T) {
 	r := reportObservation(report(gpuGroup(
 		gpuEntity("GPU-A", "0000:19:00.0",
-			incident(healthsignals.SystemMemory, observation.DCGMHealthResultWarn, "pending retirement"),
-			incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"),
-			incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"),
-			incident(healthsignals.SystemPCIe, observation.DCGMHealthResultWarn, "replay"),
-			incident(healthsignals.SystemNVLink, observation.DCGMHealthResultFail, "link"),
-			incident(healthsignals.SystemInfoROM, observation.DCGMHealthResultWarn, "rom"),
-			incident(healthsignals.SystemThermal, observation.DCGMHealthResultFail, "hot"),
-			incident(healthsignals.SystemPower, observation.DCGMHealthResultWarn, "watts"),
-			incident(healthsignals.SystemDriver, observation.DCGMHealthResultFail, "reset"),
+			withCode(incident(healthsignals.SystemMemory, observation.DCGMHealthResultWarn, "pending retirement"), 6),
+			withCode(incident(healthsignals.SystemMemory, observation.DCGMHealthResultWarn, "row remap failed"), 80),
+			withCode(incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"), 80),
+			withCode(incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"), 80),
+			withCode(incident(healthsignals.SystemPCIe, observation.DCGMHealthResultWarn, "replay"), 3),
+			withCode(incident(healthsignals.SystemNVLink, observation.DCGMHealthResultFail, "link"), 14),
+			withCode(incident(healthsignals.SystemInfoROM, observation.DCGMHealthResultWarn, "rom"), 9),
+			withCode(incident(healthsignals.SystemThermal, observation.DCGMHealthResultFail, "hot"), 42),
+			withCode(incident(healthsignals.SystemPower, observation.DCGMHealthResultWarn, "watts"), 12),
+			withCode(incident(healthsignals.SystemDriver, observation.DCGMHealthResultFail, "reset"), 125),
 		),
 		gpuEntity("GPU-B", "0000:1a:00.0"),
 	)))
@@ -182,6 +189,10 @@ func TestDCGMHealthMapsIncidentsToSystems(t *testing.T) {
 		dcgmhealth.SignalThermalResult: dcgmhealth.ResultFail, dcgmhealth.SignalThermalIncidents: "hot",
 		dcgmhealth.SignalPowerResult: dcgmhealth.ResultWarn, dcgmhealth.SignalPowerIncidents: "watts",
 		dcgmhealth.SignalDriverResult: dcgmhealth.ResultFail, dcgmhealth.SignalDriverIncidents: "reset",
+		dcgmhealth.SignalMemoryCodes: map[int64]int64{6: dcgmhealth.ResultWarn, 80: dcgmhealth.ResultFail}, dcgmhealth.SignalPCIeCodes: map[int64]int64{3: dcgmhealth.ResultWarn},
+		dcgmhealth.SignalNVLinkCodes: map[int64]int64{14: dcgmhealth.ResultFail}, dcgmhealth.SignalInfoROMCodes: map[int64]int64{9: dcgmhealth.ResultWarn},
+		dcgmhealth.SignalThermalCodes: map[int64]int64{42: dcgmhealth.ResultFail}, dcgmhealth.SignalPowerCodes: map[int64]int64{12: dcgmhealth.ResultWarn},
+		dcgmhealth.SignalDriverCodes: map[int64]int64{125: dcgmhealth.ResultFail}, dcgmhealth.SignalUnknownCodes: map[int64]int64{},
 	}
 	for _, category := range dcgmhealth.Categories() {
 		got := buildFor(t, category, r)
@@ -192,7 +203,7 @@ func TestDCGMHealthMapsIncidentsToSystems(t *testing.T) {
 		values := signalValues(a)
 		for _, system := range dcgmhealth.SystemsFor(category) {
 			for _, signal := range dcgmhealth.SystemSignals(system) {
-				if values[signal] != want[signal] {
+				if !reflect.DeepEqual(values[signal], want[signal]) {
 					t.Errorf("%s %s = %v, want %v", category, signal, values[signal], want[signal])
 				}
 			}
@@ -472,9 +483,10 @@ func TestDescribeCollectionError(t *testing.T) {
 func TestDCGMHealthEvaluatesEndToEnd(t *testing.T) {
 	r := reportObservation(report(gpuGroup(
 		gpuEntity("GPU-A", "0000:19:00.0",
-			incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"),
-			incident(healthsignals.SystemNVLink, observation.DCGMHealthResultWarn, "crc"),
-			incident(healthsignals.SystemPCIe, observation.DCGMHealthResultFail, "replay")),
+			withCode(incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"), 80),
+			withCode(incident(healthsignals.SystemNVLink, observation.DCGMHealthResultWarn, "crc"), 14),
+			withCode(incident(healthsignals.SystemPCIe, observation.DCGMHealthResultFail, "replay"), 3),
+			withCode(incident(healthsignals.SystemPower, observation.DCGMHealthResultFail, "a code from a newer DCGM"), 999)),
 		gpuEntity("GPU-B", "0000:1a:00.0"),
 	)))
 	var measurements []health.Measurement
@@ -486,8 +498,8 @@ func TestDCGMHealthEvaluatesEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]health.Severity{
-		"dcgm_health_memory": health.Critical, "dcgm_health_nvlink": health.Warning, "dcgm_health_pcie": health.Critical,
-		"dcgm_health_thermal": health.Pass,
+		"dcgm_health_row_remap_failure": health.Critical, "dcgm_health_nvlink_down_shared_fabric": health.Warning, "dcgm_health_pci_replay_rate": health.Critical,
+		"dcgm_health_temp_violation": health.Pass, "dcgm_health_unknown_gpu": health.Warning,
 	}
 	for checkID, severity := range want {
 		got := map[string]health.Severity{}
@@ -652,13 +664,12 @@ func warmingReport(since int64, entity *observation.DCGMHealthEntityResult) *obs
 	return o
 }
 
-// Until DCGM has sampled for the warm-up, a history-dependent system with no
-// fault is not a PASS, a system that needs no history still is, and a reported
-// fault still wins.
+// Until DCGM has sampled for a minute, a history-dependent system with no fault
+// is not a PASS, a system that needs no history still is, and a reported fault
+// still wins.
 func TestDCGMHealthWarmingSystemsAreNotAPass(t *testing.T) {
 	clean := gpuEntity("GPU-A", "0000:19:00.0")
-	adapter := DCGMHealth(health.GPU).WithWarmup(30 * time.Second)
-	values := signalValues(adapter.Build([]*observation.Observation{warmingReport(90, clean)})[0])
+	values := signalValues(build(t, warmingReport(50, clean))[0])
 	for _, signal := range []string{dcgmhealth.SignalThermalResult, dcgmhealth.SignalPowerResult} {
 		if values[signal] != dcgmhealth.ResultInsufficientHistory {
 			t.Errorf("%s = %v, want insufficient history", signal, values[signal])
@@ -671,30 +682,58 @@ func TestDCGMHealthWarmingSystemsAreNotAPass(t *testing.T) {
 	}
 
 	faulted := gpuEntity("GPU-A", "0000:19:00.0", incident(healthsignals.SystemPower, observation.DCGMHealthResultWarn, "near limit"))
-	if v := signalValues(adapter.Build([]*observation.Observation{warmingReport(90, faulted)})[0])[dcgmhealth.SignalPowerResult]; v != dcgmhealth.ResultWarn {
+	if v := signalValues(build(t, warmingReport(50, faulted))[0])[dcgmhealth.SignalPowerResult]; v != dcgmhealth.ResultWarn {
 		t.Errorf("power result = %v, want the reported WARN", v)
 	}
-	pcie := signalValues(DCGMHealth(health.PCIe).WithWarmup(30 * time.Second).Build([]*observation.Observation{warmingReport(90, clean)})[0])
-	if pcie[dcgmhealth.SignalPCIeResult] != dcgmhealth.ResultInsufficientHistory {
-		t.Errorf("PCIe result = %v, want insufficient history", pcie[dcgmhealth.SignalPCIeResult])
+	for category, signal := range map[health.Category]string{health.PCIe: dcgmhealth.SignalPCIeResult, health.NVLink: dcgmhealth.SignalNVLinkResult} {
+		if got := signalValues(buildFor(t, category, warmingReport(50, clean))[0])[signal]; got != dcgmhealth.ResultInsufficientHistory {
+			t.Errorf("%s = %v, want insufficient history", signal, got)
+		}
 	}
 }
 
+// The grace period is a minute whatever the update interval, and a group with
+// no start time is not warming: nothing says how long it was watched.
 func TestDCGMHealthWarmedUpOrUnknownHistoryIsAPass(t *testing.T) {
 	clean := gpuEntity("GPU-A", "0000:19:00.0")
 	noStart := reportObservation(report(gpuGroup(clean)))
 	noStart.ObservedAt = timestamppb.New(time.Unix(100, 0))
-	for name, tc := range map[string]struct {
-		adapter *dcgmHealthAdapter
-		obs     *observation.Observation
-	}{
-		"watched long enough": {DCGMHealth(health.GPU).WithWarmup(30 * time.Second), warmingReport(70, clean)},
-		"no start time":       {DCGMHealth(health.GPU).WithWarmup(30 * time.Second), noStart},
-		"warm-up off":         {DCGMHealth(health.GPU), warmingReport(99, clean)},
+	for name, obs := range map[string]*observation.Observation{
+		"watched for a minute": warmingReport(40, clean),
+		"no start time":        noStart,
 	} {
-		if v := signalValues(tc.adapter.Build([]*observation.Observation{tc.obs})[0])[dcgmhealth.SignalThermalResult]; v != dcgmhealth.ResultPass {
+		if v := signalValues(build(t, obs)[0])[dcgmhealth.SignalThermalResult]; v != dcgmhealth.ResultPass {
 			t.Errorf("%s: thermal result = %v, want PASS", name, v)
 		}
+	}
+	if v := signalValues(build(t, warmingReport(41, clean))[0])[dcgmhealth.SignalThermalResult]; v != dcgmhealth.ResultInsufficientHistory {
+		t.Errorf("watched for 59s: thermal result = %v, want insufficient history", v)
+	}
+}
+
+// A group DCGM may have cut off at its incident limit cannot show a system
+// healthy by having no incident, but a fault that did come back still counts.
+func TestDCGMHealthTruncatedGroupIsNotAPass(t *testing.T) {
+	entity := gpuEntity("GPU-A", "0000:19:00.0", incident(healthsignals.SystemMemory, observation.DCGMHealthResultFail, "row remap failed"))
+	group := gpuGroup(entity)
+	group.PossiblyTruncated = true
+	a := byGPU(t, build(t, reportObservation(report(group))), "GPU-A")
+	values := signalValues(a)
+	if values[dcgmhealth.SignalMemoryResult] != dcgmhealth.ResultFail {
+		t.Errorf("memory result = %v, want the FAIL that was returned", values[dcgmhealth.SignalMemoryResult])
+	}
+	if got := failedSignals(a); !slices.Contains(got, dcgmhealth.SignalThermalResult) || slices.Contains(got, dcgmhealth.SignalMemoryResult) {
+		t.Errorf("failed signals = %v, want the systems with no incident and not the memory fault", got)
+	}
+	if text := errorText(a); !strings.Contains(text, "omitted incidents") {
+		t.Errorf("error = %q, want the truncation named", text)
+	}
+
+	empty := gpuGroup()
+	empty.PossiblyTruncated = true
+	got := build(t, reportObservation(report(gpuGroup(gpuEntity("GPU-B", "0000:1a:00.0")), empty)))
+	if sf := sourceFailures(got); len(sf) != 1 || !strings.Contains(errorText(sf[0]), "omitted incidents") {
+		t.Errorf("source failures = %+v, want one for the truncated group that names no GPU", sf)
 	}
 }
 
@@ -743,6 +782,13 @@ func TestDCGMHealthTimeoutOnlyFailuresRecommendRetry(t *testing.T) {
 	mixed.SystemErrors = map[uint64]*observation.CollectionError{
 		healthsignals.SystemMemory: timeoutError("DCGM_ST_TIMEOUT"), healthsignals.SystemPower: {SourceError: "DCGM_ST_GENERIC_ERROR"},
 	}
+	noUUIDTimeout := gpuEntity("", "0000:19:00.0")
+	noUUIDTimeout.CollectionErrors = []*observation.DCGMHealthEntityError{{Systems: healthsignals.SystemMemory, Error: timeoutError("DCGM_ST_TIMEOUT")}}
+	noUUIDMixed := gpuEntity("", "0000:19:00.0")
+	noUUIDMixed.CollectionErrors = []*observation.DCGMHealthEntityError{
+		{Systems: healthsignals.SystemMemory, Error: timeoutError("DCGM_ST_TIMEOUT")},
+		{Systems: healthsignals.SystemMemory, Error: &observation.CollectionError{SourceError: "DCGM_ST_GENERIC_ERROR"}},
+	}
 	wholeReport := reportObservation(nil)
 	wholeReport.Outcome = &observation.Observation_CollectionError{CollectionError: timeoutError("DCGM_ST_TIMEOUT")}
 	wholeReportOther := reportObservation(nil)
@@ -759,12 +805,14 @@ func TestDCGMHealthTimeoutOnlyFailuresRecommendRetry(t *testing.T) {
 		"a group naming no GPU timed out": {reportObservation(report(gpuGroup(gpuEntity("GPU-A", "0000:19:00.0")), noMembers)), retry},
 		"a system error timed out":        {reportObservation(systemErr), retry},
 		"timeouts mixed with another":     {reportObservation(mixed), check},
+		"a GPU with no UUID timed out":    {reportObservation(report(gpuGroup(noUUIDTimeout))), retry},
+		"no UUID, timeout and another":    {reportObservation(report(gpuGroup(noUUIDMixed))), check},
 	} {
 		// The memory check is the one every case's failure touches; a group
 		// that read only memory leaves the other systems unreported for a
 		// different reason.
-		if got := remediations(t, tc.obs)["dcgm_health_memory"]; !slices.Equal(got, tc.want) {
-			t.Errorf("%s: dcgm_health_memory recommends %v, want %v", name, got, tc.want)
+		if got := remediations(t, tc.obs)["dcgm_health_row_remap_failure"]; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: dcgm_health_row_remap_failure recommends %v, want %v", name, got, tc.want)
 		}
 	}
 }

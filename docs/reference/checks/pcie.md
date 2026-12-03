@@ -4,11 +4,11 @@
 
 PCIe covers PCI Express bus health: link width, speed degradation, and error counters.
 
-## DCGM Health: PCIe
+## DCGM Health: pci replay rate
 
-`dcgm_health_pcie`
+`dcgm_health_pci_replay_rate`
 
-Reports the DCGM passive-health result for the PCIe system of each GPU. WARN is WARNING and FAIL is CRITICAL. No other check covers PCIe errors.
+Reports DCGM error code DCGM_FR_PCI_REPLAY_RATE (3) from the PCIe health system of each GPU: the PCIe replay rate is unacceptable. WARN is WARNING and FAIL is CRITICAL. No other check covers PCIe errors.
 
 | Property | Value |
 |---|---|
@@ -19,18 +19,42 @@ Reports the DCGM passive-health result for the PCIe system of each GPU. WARN is 
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_pcie_result`</nobr>, <nobr>`dcgm_pcie_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_pcie_codes`</nobr>, <nobr>`dcgm_pcie_incidents`</nobr>, <nobr>`dcgm_pcie_result`</nobr> |
 
 **Rules**
 
-- **CRITICAL** when `dcgm_pcie_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a PCIe health failure. $\{dcgm_pcie_incidents\}
-- **WARNING** when `dcgm_pcie_result >= 10 && dcgm_pcie_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a PCIe health warning. $\{dcgm_pcie_incidents\}
+- **CRITICAL** when `3 in dcgm_pcie_codes && dcgm_pcie_codes[3] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the PCIe replay rate is unacceptable (DCGM_FR_PCI_REPLAY_RATE (3)). $\{dcgm_pcie_incidents\}
+- **WARNING** when `3 in dcgm_pcie_codes && dcgm_pcie_codes[3] >= 10 && dcgm_pcie_codes[3] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the PCIe replay rate is unacceptable (DCGM_FR_PCI_REPLAY_RATE (3)). $\{dcgm_pcie_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_pcie_result == -1`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the PCIe system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: pcie code not described by the catalog
+
+`dcgm_health_unknown_pcie`
+
+Reports DCGM error codes from the pcie health systems that no Health Validation check covers and that the Xid checks do not already report. WARN and FAIL are both WARNING, because the catalog cannot say what the code needs.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_unknown_codes`</nobr> |
+
+**Rules**
+
+- **WARNING** when `dcgm_unknown_codes.exists(c, dcgm_unknown_codes[c] >= 10)`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reported an error code Health Validation has no check for, so it recommends no action. Code and result: $\{dcgm_unknown_codes\}
+
+**Recommended action:** operational state `monitor`
 

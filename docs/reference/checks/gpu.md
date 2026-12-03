@@ -4,38 +4,11 @@
 
 GPU covers GPU device health: driver-reported events (XID), thermal state, driver status, power, and clock behavior.
 
-## DCGM Health: Driver
+## DCGM Health: clocks event power
 
-`dcgm_health_driver`
+`dcgm_health_clocks_event_power`
 
-Reports the DCGM passive-health result for the Driver system of each GPU. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
-
-| Property | Value |
-|---|---|
-| Provenance | <nobr>`nvidia`</nobr> |
-| Condition scope | <nobr>`NODE`</nobr> |
-| Execution class | <nobr>`PASSIVE`</nobr> |
-| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
-| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
-| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_result`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
-
-**Rules**
-
-- **CRITICAL** when `dcgm_driver_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Driver health failure. $\{dcgm_driver_incidents\}
-- **WARNING** when `dcgm_driver_result >= 10 && dcgm_driver_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Driver health warning. $\{dcgm_driver_incidents\}
-  - Action: operational state `monitor`
-
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
-
-## DCGM Health: InfoROM
-
-`dcgm_health_inforom`
-
-Reports the DCGM passive-health result for the InfoROM system of each GPU. WARN is WARNING and FAIL is CRITICAL. No other check covers InfoROM corruption.
+Reports DCGM error code DCGM_FR_CLOCKS_EVENT_POWER (12) from the Power health system of each GPU: clocks are being reduced to meet the power limit. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.
 
 | Property | Value |
 |---|---|
@@ -46,68 +19,14 @@ Reports the DCGM passive-health result for the InfoROM system of each GPU. WARN 
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_inforom_result`</nobr>, <nobr>`dcgm_inforom_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_power_codes`</nobr>, <nobr>`dcgm_power_incidents`</nobr>, <nobr>`dcgm_power_result`</nobr> |
 
 **Rules**
 
-- **CRITICAL** when `dcgm_inforom_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a InfoROM health failure. $\{dcgm_inforom_incidents\}
-- **WARNING** when `dcgm_inforom_result >= 10 && dcgm_inforom_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a InfoROM health warning. $\{dcgm_inforom_incidents\}
-  - Action: operational state `monitor`
-
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
-
-## DCGM Health: Memory
-
-`dcgm_health_memory`
-
-Reports the DCGM passive-health result for the Memory system of each GPU. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
-
-| Property | Value |
-|---|---|
-| Provenance | <nobr>`nvidia`</nobr> |
-| Condition scope | <nobr>`NODE`</nobr> |
-| Execution class | <nobr>`PASSIVE`</nobr> |
-| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
-| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
-| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_result`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
-
-**Rules**
-
-- **CRITICAL** when `dcgm_memory_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Memory health failure. $\{dcgm_memory_incidents\}
-- **WARNING** when `dcgm_memory_result >= 10 && dcgm_memory_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Memory health warning. $\{dcgm_memory_incidents\}
-  - Action: operational state `monitor`
-
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
-
-## DCGM Health: Power
-
-`dcgm_health_power`
-
-Reports the DCGM passive-health result for the Power system of each GPU. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.
-
-| Property | Value |
-|---|---|
-| Provenance | <nobr>`nvidia`</nobr> |
-| Condition scope | <nobr>`NODE`</nobr> |
-| Execution class | <nobr>`PASSIVE`</nobr> |
-| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
-| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
-| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
-| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_power_result`</nobr>, <nobr>`dcgm_power_incidents`</nobr> |
-
-**Rules**
-
-- **CRITICAL** when `dcgm_power_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Power health failure. $\{dcgm_power_incidents\}
-- **WARNING** when `dcgm_power_result >= 10 && dcgm_power_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Power health warning. $\{dcgm_power_incidents\}
+- **CRITICAL** when `12 in dcgm_power_codes && dcgm_power_codes[12] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: clocks are being reduced to meet the power limit (DCGM_FR_CLOCKS_EVENT_POWER (12)). $\{dcgm_power_incidents\}
+- **WARNING** when `12 in dcgm_power_codes && dcgm_power_codes[12] >= 10 && dcgm_power_codes[12] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: clocks are being reduced to meet the power limit (DCGM_FR_CLOCKS_EVENT_POWER (12)). $\{dcgm_power_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_power_result == -1`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Power system has too little history to evaluate yet.
@@ -115,11 +34,11 @@ Reports the DCGM passive-health result for the Power system of each GPU. WARN is
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 
-## DCGM Health: Thermal
+## DCGM Health: clocks event thermal
 
-`dcgm_health_thermal`
+`dcgm_health_clocks_event_thermal`
 
-Reports the DCGM passive-health result for the Thermal system of each GPU. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_sensor_throttle, which reports slowdown already in effect.
+Reports DCGM error code DCGM_FR_CLOCKS_EVENT_THERMAL (10) from the Thermal health system of each GPU: clocks are being reduced for thermal reasons. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_sensor_throttle, which reports slowdown already in effect.
 
 | Property | Value |
 |---|---|
@@ -130,17 +49,590 @@ Reports the DCGM passive-health result for the Thermal system of each GPU. WARN 
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_thermal_result`</nobr>, <nobr>`dcgm_thermal_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_thermal_codes`</nobr>, <nobr>`dcgm_thermal_incidents`</nobr>, <nobr>`dcgm_thermal_result`</nobr> |
 
 **Rules**
 
-- **CRITICAL** when `dcgm_thermal_result >= 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Thermal health failure. $\{dcgm_thermal_incidents\}
-- **WARNING** when `dcgm_thermal_result >= 10 && dcgm_thermal_result < 20`
-  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a Thermal health warning. $\{dcgm_thermal_incidents\}
+- **CRITICAL** when `10 in dcgm_thermal_codes && dcgm_thermal_codes[10] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: clocks are being reduced for thermal reasons (DCGM_FR_CLOCKS_EVENT_THERMAL (10)). $\{dcgm_thermal_incidents\}
+- **WARNING** when `10 in dcgm_thermal_codes && dcgm_thermal_codes[10] >= 10 && dcgm_thermal_codes[10] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: clocks are being reduced for thermal reasons (DCGM_FR_CLOCKS_EVENT_THERMAL (10)). $\{dcgm_thermal_incidents\}
   - Action: operational state `monitor`
 - **INFO** when `dcgm_thermal_result == -1`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: corrupt inforom
+
+`dcgm_health_corrupt_inforom`
+
+Reports DCGM error code DCGM_FR_CORRUPT_INFOROM (9) from the InfoROM health system of each GPU: the InfoROM is corrupt. WARN is WARNING and FAIL is CRITICAL. No other check covers InfoROM corruption.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_inforom_codes`</nobr>, <nobr>`dcgm_inforom_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `9 in dcgm_inforom_codes && dcgm_inforom_codes[9] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the InfoROM is corrupt (DCGM_FR_CORRUPT_INFOROM (9)). $\{dcgm_inforom_incidents\}
+- **WARNING** when `9 in dcgm_inforom_codes && dcgm_inforom_codes[9] >= 10 && dcgm_inforom_codes[9] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the InfoROM is corrupt (DCGM_FR_CORRUPT_INFOROM (9)). $\{dcgm_inforom_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: dbe pending page retirements
+
+`dcgm_health_dbe_pending_page_retirements`
+
+Reports DCGM error code DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83) from the Memory health system of each GPU: page retirements are pending after a double-bit error. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `83 in dcgm_memory_codes && dcgm_memory_codes[83] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: page retirements are pending after a double-bit error (DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83)). $\{dcgm_memory_incidents\}
+- **WARNING** when `83 in dcgm_memory_codes && dcgm_memory_codes[83] >= 10 && dcgm_memory_codes[83] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: page retirements are pending after a double-bit error (DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: gpu recovery drain p2p
+
+`dcgm_health_gpu_recovery_drain_p2p`
+
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver health system of each GPU: the driver requests that peer-to-peer traffic be drained. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `127 in dcgm_driver_codes && dcgm_driver_codes[127] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests that peer-to-peer traffic be drained (DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127)). $\{dcgm_driver_incidents\}
+- **WARNING** when `127 in dcgm_driver_codes && dcgm_driver_codes[127] >= 10 && dcgm_driver_codes[127] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests that peer-to-peer traffic be drained (DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `stop_p2p_traffic` → `reset_gpu` → `service_required`
+
+## DCGM Health: gpu recovery drain reset
+
+`dcgm_health_gpu_recovery_drain_reset`
+
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver health system of each GPU: the driver requests a drain and reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `128 in dcgm_driver_codes && dcgm_driver_codes[128] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests a drain and reset (DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128)). $\{dcgm_driver_incidents\}
+- **WARNING** when `128 in dcgm_driver_codes && dcgm_driver_codes[128] >= 10 && dcgm_driver_codes[128] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a drain and reset (DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`
+
+## DCGM Health: gpu recovery imex domain
+
+`dcgm_health_gpu_recovery_imex_domain`
+
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver health system of each GPU: the driver requests IMEX domain recovery. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `142 in dcgm_driver_codes && dcgm_driver_codes[142] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests IMEX domain recovery (DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142)). $\{dcgm_driver_incidents\}
+- **WARNING** when `142 in dcgm_driver_codes && dcgm_driver_codes[142] >= 10 && dcgm_driver_codes[142] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests IMEX domain recovery (DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: gpu recovery reboot
+
+`dcgm_health_gpu_recovery_reboot`
+
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health system of each GPU: the driver requests a reboot. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `126 in dcgm_driver_codes && dcgm_driver_codes[126] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests a reboot (DCGM_FR_GPU_RECOVERY_REBOOT (126)). $\{dcgm_driver_incidents\}
+- **WARNING** when `126 in dcgm_driver_codes && dcgm_driver_codes[126] >= 10 && dcgm_driver_codes[126] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a reboot (DCGM_FR_GPU_RECOVERY_REBOOT (126)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `restart_os` → `service_required`
+
+## DCGM Health: gpu recovery reset
+
+`dcgm_health_gpu_recovery_reset`
+
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health system of each GPU: the driver requests a GPU reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `125 in dcgm_driver_codes && dcgm_driver_codes[125] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests a GPU reset (DCGM_FR_GPU_RECOVERY_RESET (125)). $\{dcgm_driver_incidents\}
+- **WARNING** when `125 in dcgm_driver_codes && dcgm_driver_codes[125] >= 10 && dcgm_driver_codes[125] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a GPU reset (DCGM_FR_GPU_RECOVERY_RESET (125)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`
+
+## DCGM Health: pending page retirements
+
+`dcgm_health_pending_page_retirements`
+
+Reports DCGM error code DCGM_FR_PENDING_PAGE_RETIREMENTS (6) from the Memory health system of each GPU: page retirements are pending. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `6 in dcgm_memory_codes && dcgm_memory_codes[6] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: page retirements are pending (DCGM_FR_PENDING_PAGE_RETIREMENTS (6)). $\{dcgm_memory_incidents\}
+- **WARNING** when `6 in dcgm_memory_codes && dcgm_memory_codes[6] >= 10 && dcgm_memory_codes[6] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: page retirements are pending (DCGM_FR_PENDING_PAGE_RETIREMENTS (6)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: pending row remap
+
+`dcgm_health_pending_row_remap`
+
+Reports DCGM error code DCGM_FR_PENDING_ROW_REMAP (85) from the Memory health system of each GPU: a row remap is pending. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `85 in dcgm_memory_codes && dcgm_memory_codes[85] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: a row remap is pending (DCGM_FR_PENDING_ROW_REMAP (85)). $\{dcgm_memory_incidents\}
+- **WARNING** when `85 in dcgm_memory_codes && dcgm_memory_codes[85] >= 10 && dcgm_memory_codes[85] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: a row remap is pending (DCGM_FR_PENDING_ROW_REMAP (85)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: power unreadable
+
+`dcgm_health_power_unreadable`
+
+Reports DCGM error code DCGM_FR_POWER_UNREADABLE (11) from the Power health system of each GPU: power cannot be read. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_power_codes`</nobr>, <nobr>`dcgm_power_incidents`</nobr>, <nobr>`dcgm_power_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `11 in dcgm_power_codes && dcgm_power_codes[11] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: power cannot be read (DCGM_FR_POWER_UNREADABLE (11)). $\{dcgm_power_incidents\}
+- **WARNING** when `11 in dcgm_power_codes && dcgm_power_codes[11] >= 10 && dcgm_power_codes[11] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: power cannot be read (DCGM_FR_POWER_UNREADABLE (11)). $\{dcgm_power_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_power_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Power system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: retired pages dbe limit
+
+`dcgm_health_retired_pages_dbe_limit`
+
+Reports DCGM error code DCGM_FR_RETIRED_PAGES_DBE_LIMIT (8) from the Memory health system of each GPU: the total of pages retired for uncorrectable errors is unacceptable. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `8 in dcgm_memory_codes && dcgm_memory_codes[8] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the total of pages retired for uncorrectable errors is unacceptable (DCGM_FR_RETIRED_PAGES_DBE_LIMIT (8)). $\{dcgm_memory_incidents\}
+- **WARNING** when `8 in dcgm_memory_codes && dcgm_memory_codes[8] >= 10 && dcgm_memory_codes[8] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the total of pages retired for uncorrectable errors is unacceptable (DCGM_FR_RETIRED_PAGES_DBE_LIMIT (8)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: retired pages limit
+
+`dcgm_health_retired_pages_limit`
+
+Reports DCGM error code DCGM_FR_RETIRED_PAGES_LIMIT (7) from the Memory health system of each GPU: the total of retired pages is unacceptable. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `7 in dcgm_memory_codes && dcgm_memory_codes[7] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the total of retired pages is unacceptable (DCGM_FR_RETIRED_PAGES_LIMIT (7)). $\{dcgm_memory_incidents\}
+- **WARNING** when `7 in dcgm_memory_codes && dcgm_memory_codes[7] >= 10 && dcgm_memory_codes[7] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the total of retired pages is unacceptable (DCGM_FR_RETIRED_PAGES_LIMIT (7)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: row remap failure
+
+`dcgm_health_row_remap_failure`
+
+Reports DCGM error code DCGM_FR_ROW_REMAP_FAILURE (80) from the Memory health system of each GPU: row remapping failed. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `80 in dcgm_memory_codes && dcgm_memory_codes[80] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: row remapping failed (DCGM_FR_ROW_REMAP_FAILURE (80)). $\{dcgm_memory_incidents\}
+- **WARNING** when `80 in dcgm_memory_codes && dcgm_memory_codes[80] >= 10 && dcgm_memory_codes[80] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: row remapping failed (DCGM_FR_ROW_REMAP_FAILURE (80)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: sram threshold
+
+`dcgm_health_sram_threshold`
+
+Reports DCGM error code DCGM_FR_SRAM_THRESHOLD (118) from the Memory health system of each GPU: the SRAM error count exceeds the threshold. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `118 in dcgm_memory_codes && dcgm_memory_codes[118] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the SRAM error count exceeds the threshold (DCGM_FR_SRAM_THRESHOLD (118)). $\{dcgm_memory_incidents\}
+- **WARNING** when `118 in dcgm_memory_codes && dcgm_memory_codes[118] >= 10 && dcgm_memory_codes[118] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the SRAM error count exceeds the threshold (DCGM_FR_SRAM_THRESHOLD (118)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: temp violation
+
+`dcgm_health_temp_violation`
+
+Reports DCGM error code DCGM_FR_TEMP_VIOLATION (42) from the Thermal health system of each GPU: the temperature is too high. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_sensor_throttle, which reports slowdown already in effect.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_thermal_codes`</nobr>, <nobr>`dcgm_thermal_incidents`</nobr>, <nobr>`dcgm_thermal_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `42 in dcgm_thermal_codes && dcgm_thermal_codes[42] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the temperature is too high (DCGM_FR_TEMP_VIOLATION (42)). $\{dcgm_thermal_incidents\}
+- **WARNING** when `42 in dcgm_thermal_codes && dcgm_thermal_codes[42] >= 10 && dcgm_thermal_codes[42] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the temperature is too high (DCGM_FR_TEMP_VIOLATION (42)). $\{dcgm_thermal_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_thermal_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: thermal violations
+
+`dcgm_health_thermal_violations`
+
+Reports DCGM error code DCGM_FR_THERMAL_VIOLATIONS (40) from the Thermal health system of each GPU: thermal violations were detected. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_sensor_throttle, which reports slowdown already in effect.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_thermal_codes`</nobr>, <nobr>`dcgm_thermal_incidents`</nobr>, <nobr>`dcgm_thermal_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `40 in dcgm_thermal_codes && dcgm_thermal_codes[40] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: thermal violations were detected (DCGM_FR_THERMAL_VIOLATIONS (40)). $\{dcgm_thermal_incidents\}
+- **WARNING** when `40 in dcgm_thermal_codes && dcgm_thermal_codes[40] >= 10 && dcgm_thermal_codes[40] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: thermal violations were detected (DCGM_FR_THERMAL_VIOLATIONS (40)). $\{dcgm_thermal_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_thermal_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the Thermal system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: uncorrectable row remap
+
+`dcgm_health_uncorrectable_row_remap`
+
+Reports DCGM error code DCGM_FR_UNCORRECTABLE_ROW_REMAP (84) from the Memory health system of each GPU: an uncorrectable row was remapped. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `84 in dcgm_memory_codes && dcgm_memory_codes[84] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an uncorrectable row was remapped (DCGM_FR_UNCORRECTABLE_ROW_REMAP (84)). $\{dcgm_memory_incidents\}
+- **WARNING** when `84 in dcgm_memory_codes && dcgm_memory_codes[84] >= 10 && dcgm_memory_codes[84] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an uncorrectable row was remapped (DCGM_FR_UNCORRECTABLE_ROW_REMAP (84)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: uncorrectable row remap limit
+
+`dcgm_health_uncorrectable_row_remap_limit`
+
+Reports DCGM error code DCGM_FR_UNCORRECTABLE_ROW_REMAP_LIMIT (132) from the Memory health system of each GPU: uncorrectable row remaps exceed the limit. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `132 in dcgm_memory_codes && dcgm_memory_codes[132] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: uncorrectable row remaps exceed the limit (DCGM_FR_UNCORRECTABLE_ROW_REMAP_LIMIT (132)). $\{dcgm_memory_incidents\}
+- **WARNING** when `132 in dcgm_memory_codes && dcgm_memory_codes[132] >= 10 && dcgm_memory_codes[132] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: uncorrectable row remaps exceed the limit (DCGM_FR_UNCORRECTABLE_ROW_REMAP_LIMIT (132)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: gpu code not described by the catalog
+
+`dcgm_health_unknown_gpu`
+
+Reports DCGM error codes from the gpu health systems that no Health Validation check covers and that the Xid checks do not already report. WARN and FAIL are both WARNING, because the catalog cannot say what the code needs.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_unknown_codes`</nobr> |
+
+**Rules**
+
+- **WARNING** when `dcgm_unknown_codes.exists(c, dcgm_unknown_codes[c] >= 10)`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reported an error code Health Validation has no check for, so it recommends no action. Code and result: $\{dcgm_unknown_codes\}
+
+**Recommended action:** operational state `monitor`
+
+## DCGM Health: volatile dbe detected
+
+`dcgm_health_volatile_dbe_detected`
+
+Reports DCGM error code DCGM_FR_VOLATILE_DBE_DETECTED (4) from the Memory health system of each GPU: an uncorrectable volatile double-bit error was detected. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `4 in dcgm_memory_codes && dcgm_memory_codes[4] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an uncorrectable volatile double-bit error was detected (DCGM_FR_VOLATILE_DBE_DETECTED (4)). $\{dcgm_memory_incidents\}
+- **WARNING** when `4 in dcgm_memory_codes && dcgm_memory_codes[4] >= 10 && dcgm_memory_codes[4] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an uncorrectable volatile double-bit error was detected (DCGM_FR_VOLATILE_DBE_DETECTED (4)). $\{dcgm_memory_incidents\}
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: volatile sbe detected
+
+`dcgm_health_volatile_sbe_detected`
+
+Reports DCGM error code DCGM_FR_VOLATILE_SBE_DETECTED (5) from the Memory health system of each GPU: the volatile single-bit error rate is unacceptable. WARN is WARNING and FAIL is CRITICAL. Covers ECC and page retirement, which are otherwise reported only through Xid checks.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_memory_codes`</nobr>, <nobr>`dcgm_memory_incidents`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `5 in dcgm_memory_codes && dcgm_memory_codes[5] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the volatile single-bit error rate is unacceptable (DCGM_FR_VOLATILE_SBE_DETECTED (5)). $\{dcgm_memory_incidents\}
+- **WARNING** when `5 in dcgm_memory_codes && dcgm_memory_codes[5] >= 10 && dcgm_memory_codes[5] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the volatile single-bit error rate is unacceptable (DCGM_FR_VOLATILE_SBE_DETECTED (5)). $\{dcgm_memory_incidents\}
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`

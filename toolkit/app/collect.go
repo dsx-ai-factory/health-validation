@@ -213,9 +213,9 @@ func (a *App) builtinCollect(cycle *collect.Cycle) ([]collect.Sensor, []CollectA
 	}
 	if !a.noDCGMHealth {
 		adapters = append(adapters,
-			collectadapters.DCGMHealth(health.GPU).WithWarmup(a.healthWarmup),
-			collectadapters.DCGMHealth(health.NVLink).WithWarmup(a.healthWarmup),
-			collectadapters.DCGMHealth(health.PCIe).WithWarmup(a.healthWarmup))
+			collectadapters.DCGMHealth(health.GPU),
+			collectadapters.DCGMHealth(health.NVLink),
+			collectadapters.DCGMHealth(health.PCIe))
 	}
 	return sources, adapters
 }

@@ -121,9 +121,6 @@ type App struct {
 	// noDCGMHealth drops the DCGM health domains from collection. collect
 	// writes per-GPU health under the node target, which replay cannot read back.
 	noDCGMHealth bool
-	// healthWarmup is how long DCGM must have watched a system before an empty
-	// health result counts as a PASS; see DCGMHealthConfig.
-	healthWarmup time.Duration
 }
 
 // New returns an App wired to the production host backend (NVML and DCGM on

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
@@ -127,12 +128,6 @@ func TestCatalog_B300Coverage(t *testing.T) {
 	}
 	want := []string{
 		"cpu_count",
-		"dcgm_health_driver",
-		"dcgm_health_inforom",
-		"dcgm_health_memory",
-		"dcgm_health_pcie",
-		"dcgm_health_power",
-		"dcgm_health_thermal",
 		"gpu_average_power_draw",
 		"gpu_compute_apps",
 		"gpu_count",
@@ -143,6 +138,17 @@ func TestCatalog_B300Coverage(t *testing.T) {
 		"nvlink_capabilities",
 		"nvlink_p2p",
 		"rdma_linkflap_fatal",
+	}
+	// The DCGM health checks that apply to B300 are the node-scoped ones: its
+	// NVLink domain is not shared, so the shared-fabric variants stay off.
+	for _, cd := range dcgmhealth.Checks() {
+		if slices.Contains(cd.Architectures, "B300") {
+			want = append(want, cd.ID)
+		}
+	}
+	slices.Sort(want)
+	if slices.Contains(want, "dcgm_health_nvlink_down_shared_fabric") || !slices.Contains(want, "dcgm_health_nvlink_down") {
+		t.Errorf("B300 DCGM NVLink checks = %v, want the node-scoped variants", want)
 	}
 	if got := ids("B300", false); !slices.Equal(got, want) {
 		t.Errorf("non-Xid checks on B300 = %v, want %v", got, want)

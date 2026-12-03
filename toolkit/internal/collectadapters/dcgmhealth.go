@@ -21,6 +21,11 @@ const (
 	dcgmHealthSource = "dcgm_health"
 	// dcgmGPUEntityKind is DCGM's entity kind for a GPU group.
 	dcgmGPUEntityKind = 1
+	// dcgmHealthWarmup is how long DCGM must have watched a group before an empty
+	// result for a system that needs sample history counts as a PASS. DCGM's rate
+	// checks compare the first sample of the last minute with the latest, so it
+	// does not depend on the update interval.
+	dcgmHealthWarmup = time.Minute
 )
 
 // healthSystems maps each DCGM health-system bit to the system it fills.
@@ -39,7 +44,10 @@ var healthSystems = []struct {
 
 // DCGMHealth builds one measurement of category per GPU from the node-wide DCGM
 // passive-health report, for the health systems whose checks live in category
-// (GPU, NVLink or PCIe). A failure on one GPU affects only that GPU's systems.
+// (GPU, NVLink or PCIe). The first minute of a group's watch is a grace period:
+// a system that needs sample history (see [dcgmhealth.NeedsHistory]) with no
+// fault reads as insufficient history, not as a PASS. A failure on one GPU
+// affects only that GPU's systems.
 // A failure no GPU owns, such as one system's error or a fault on a non-GPU
 // entity, is one separate source failure of the category and leaves every GPU's
 // results alone. The error text carries the DCGM status.
@@ -50,17 +58,6 @@ func DCGMHealth(category health.Category) *dcgmHealthAdapter {
 type dcgmHealthAdapter struct {
 	name     string
 	category health.Category
-	warmup   time.Duration
-}
-
-// WithWarmup returns the adapter treating the first warmup of a group's watch
-// as a grace period: a system that needs sample history (see
-// [dcgmhealth.NeedsHistory]) with no fault reads as insufficient history, not
-// as a PASS. Zero turns this off.
-func (a *dcgmHealthAdapter) WithWarmup(warmup time.Duration) *dcgmHealthAdapter {
-	scoped := *a
-	scoped.warmup = warmup
-	return &scoped
 }
 
 func (a *dcgmHealthAdapter) Name() string { return a.name }
@@ -138,6 +135,7 @@ type nodeFailure struct {
 type gpuHealth struct {
 	messages  map[uint64][]string
 	worst     map[uint64]int64
+	codes     map[uint64]map[int64]int64
 	failures  map[uint64][]failure
 	uuid      string
 	pci       string
@@ -182,7 +180,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 			if g == nil {
 				g = &gpuHealth{
 					uuid: ref.GetUuid(), pci: ref.GetBusId(), slot: slot,
-					messages: map[uint64][]string{}, worst: map[uint64]int64{}, failures: map[uint64][]failure{},
+					messages: map[uint64][]string{}, worst: map[uint64]int64{}, codes: map[uint64]map[int64]int64{}, failures: map[uint64][]failure{},
 				}
 				gpus[key] = g
 				order = append(order, key)
@@ -200,8 +198,14 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 				g.add(incident, systems)
 			}
 		}
+		var groupFailures []failure
 		if groupErr := group.GetCollectionError(); groupErr != nil {
-			f := failureOf(groupErr)
+			groupFailures = append(groupFailures, failureOf(groupErr))
+		}
+		if group.GetPossiblyTruncated() {
+			groupFailures = append(groupFailures, failure{detail: "DCGM may have omitted incidents at its limit, so a system with none is not known to be healthy"})
+		}
+		for _, f := range groupFailures {
 			for _, key := range members {
 				gpus[key].fail(systems, f)
 			}
@@ -252,7 +256,7 @@ func (a *dcgmHealthAdapter) build(report *observation.DCGMHealthReport, observed
 // not warming: nothing says how long it has been watched.
 func (a *dcgmHealthAdapter) warmingSystems(group *observation.DCGMHealthGroupResult, observedAt time.Time) uint64 {
 	since := group.GetMonitoredSince()
-	if a.warmup <= 0 || since == nil || observedAt.Sub(since.AsTime()) >= a.warmup {
+	if since == nil || observedAt.Sub(since.AsTime()) >= dcgmHealthWarmup {
 		return 0
 	}
 	var bits uint64
@@ -326,6 +330,12 @@ func (g *gpuHealth) add(incident *observation.DCGMHealthIncident, groupSystems u
 			continue
 		}
 		g.worst[s.bit] = max(g.worst[s.bit], result)
+		if result > dcgmhealth.ResultPass {
+			if g.codes[s.bit] == nil {
+				g.codes[s.bit] = map[int64]int64{}
+			}
+			g.codes[s.bit][int64(incident.GetErrorCode())] = max(g.codes[s.bit][int64(incident.GetErrorCode())], result)
+		}
 		if !slices.Contains(g.messages[s.bit], incident.GetMessage()) {
 			g.messages[s.bit] = append(g.messages[s.bit], incident.GetMessage())
 		}
@@ -350,9 +360,11 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 	m := dcgmhealth.New(category, g.uuid, g.pci)
 	if g.uuid == "" {
 		details := []string{"GPU UUID unavailable"}
+		timeout, failed := true, false
 		for _, s := range healthSystems {
 			if slices.Contains(dcgmhealth.SystemsFor(category), s.system) {
 				for _, f := range g.failures[s.bit] {
+					timeout, failed = timeout && f.timeout, true
 					if !slices.Contains(details, f.detail) {
 						details = append(details, f.detail)
 					}
@@ -364,7 +376,7 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 				}
 			}
 		}
-		m.AddError(g.describe(failure{detail: strings.Join(details, "; ")}), dcgmhealth.MeasurementSignals(category)...)
+		m.AddError(g.describe(failure{detail: strings.Join(details, "; "), timeout: timeout && failed}), dcgmhealth.MeasurementSignals(category)...)
 		m.SetEntityKey(health.ProvisionalEntity("dcgm", g.slot))
 		return m.Value()
 	}
@@ -382,7 +394,7 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 			for _, f := range failures {
 				notes = append(notes, "DCGM data incomplete: "+f.detail)
 			}
-			m.Set(s.system, g.worst[s.bit], strings.Join(notes, "\n"))
+			m.Set(s.system, g.worst[s.bit], g.codes[s.bit], strings.Join(notes, "\n"))
 		case len(failures) != 0:
 			for _, f := range failures {
 				m.AddError(g.describe(f), signals...)
@@ -396,7 +408,7 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 			if result == dcgmhealth.ResultPass && g.warming&s.bit != 0 {
 				result = dcgmhealth.ResultInsufficientHistory
 			}
-			m.Set(s.system, result, strings.Join(g.messages[s.bit], "\n"))
+			m.Set(s.system, result, g.codes[s.bit], strings.Join(g.messages[s.bit], "\n"))
 		}
 	}
 	return m.Value()

@@ -367,7 +367,7 @@ func TestExperimentalOffAgreesWithTheCatalog(t *testing.T) {
 			runnable := runnableIDs(t, cat)
 			checked := 0
 			for _, cd := range cat.List(catalog.Filter{}) {
-				if cd.MaturityLevel != health.Experimental {
+				if cd.MaturityLevel != health.Experimental || (len(cd.Architectures) != 0 && !slices.Contains(cd.Architectures, "GB200")) {
 					continue
 				}
 				checked++
@@ -393,25 +393,25 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 	}{
 		{
 			name:        "enabled alone",
-			cfg:         &Config{Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}}},
-			wantSkipped: []string{"dcgm_health_pcie"},
+			cfg:         &Config{Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pci_replay_rate"}}},
+			wantSkipped: []string{"dcgm_health_pci_replay_rate"},
 		},
 		{
 			name: "enabled beside other checks",
 			cfg: &Config{
-				Checks:       map[string]map[string]any{"dcgm_health_pcie": {}, "gpu_count": {}},
-				Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}},
+				Checks:       map[string]map[string]any{"dcgm_health_pci_replay_rate": {}, "gpu_count": {}},
+				Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pci_replay_rate"}},
 			},
-			wantSkipped: []string{"dcgm_health_pcie"},
+			wantSkipped: []string{"dcgm_health_pci_replay_rate"},
 		},
 		{
 			name:    "selected alone",
-			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pcie": {}}, Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pcie"}}},
-			wantErr: "collect does not read DCGM health: dcgm_health_pcie; use run or serve",
+			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pci_replay_rate": {}}, Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pci_replay_rate"}}},
+			wantErr: "collect does not read DCGM health: dcgm_health_pci_replay_rate; use run or serve",
 		},
 		{
 			name:    "selected alone and also not enabled",
-			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pcie": {}, portCheck: {}}},
+			cfg:     &Config{Checks: map[string]map[string]any{"dcgm_health_pci_replay_rate": {}, portCheck: {}}},
 			wantErr: "experimental checks not enabled",
 		},
 		{
@@ -448,7 +448,7 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 // note saying where the DCGM health checks went.
 func TestCollectCommandSkipsDCGMHealthChecksWithANote(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "operator.yaml")
-	if err := os.WriteFile(path, []byte("experimental:\n  checks:\n    - dcgm_health_pcie\n    - dcgm_health_memory\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("experimental:\n  checks:\n    - dcgm_health_pci_replay_rate\n    - dcgm_health_row_remap_failure\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a := cadenceRunApp()
@@ -456,7 +456,7 @@ func TestCollectCommandSkipsDCGMHealthChecksWithANote(t *testing.T) {
 	if code := a.collectCommand([]string{"--config", path, "--node-id", testNodeID}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("collect exit = %d; stderr = %q", code, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "dcgm_health_memory, dcgm_health_pcie") && !strings.Contains(stderr.String(), "dcgm_health_pcie, dcgm_health_memory") {
+	if !strings.Contains(stderr.String(), "dcgm_health_row_remap_failure, dcgm_health_pci_replay_rate") && !strings.Contains(stderr.String(), "dcgm_health_pci_replay_rate, dcgm_health_row_remap_failure") {
 		t.Errorf("stderr = %q, want a note naming both skipped checks", stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "use run or serve") {

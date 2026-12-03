@@ -4,6 +4,7 @@ go_library(
     name = "dcgmhealth",
     srcs = [
         "checks.go",
+        "codes.go",
         "measurement.go",
     ],
     importpath = "github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth",
@@ -13,9 +14,12 @@ go_library(
 
 go_test(
     name = "dcgmhealth_test",
-    srcs = ["checks_test.go"],
+    srcs = [
+        "checks_test.go",
+        "export_test.go",
+    ],
+    embed = [":dcgmhealth"],
     deps = [
-        ":dcgmhealth",
         "//catalog",
         "//catalog/health",
         "//catalog/nvlink",

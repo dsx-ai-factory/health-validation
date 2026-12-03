@@ -72,13 +72,13 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 	if err != nil {
 		return health.NodeVerdict{}, fmt.Errorf("select runnable checks: %w", err)
 	}
-	scoped := *a
-	scoped.healthWarmup = cfg.DCGMHealth.warmup()
+	collectionApp := a
 	if claim := request.xidClaim; claim != nil {
+		scoped := *a
 		scoped.collectSources = slices.Clone(a.collectSources)
 		scoped.collectSources[claim.index].sensor = claim.sensor
+		collectionApp = &scoped
 	}
-	collectionApp := &scoped
 	sensors, err := collectionApp.sensorsContext(ctx, cycle, requiredFor(runnable), request.xidJournal)
 	if err != nil {
 		return health.NodeVerdict{}, fmt.Errorf("register collect sensors: %w", err)

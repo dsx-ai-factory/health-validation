@@ -5,85 +5,143 @@ package dcgmhealth
 
 import (
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
-// system is one DCGM health system and the signals its check reads.
+// system is one DCGM health system and the signals its checks read.
 type system struct {
 	id        System
 	name      string
 	overlap   string
 	result    string
+	codes     string
 	incidents string
 	category  health.Category
 	history   bool
 }
 
 var systems = []system{
-	{SystemPCIe, "PCIe", "No other check covers PCIe errors.", SignalPCIeResult, SignalPCIeIncidents, health.PCIe, true},
-	{SystemNVLink, "NVLink", "Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.", SignalNVLinkResult, SignalNVLinkIncidents, health.NVLink, false},
-	{SystemMemory, "Memory", "Covers ECC and page retirement, which are otherwise reported only through Xid checks.", SignalMemoryResult, SignalMemoryIncidents, health.GPU, false},
-	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMIncidents, health.GPU, false},
-	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalIncidents, health.GPU, true},
-	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerIncidents, health.GPU, true},
-	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverIncidents, health.GPU, false},
+	{SystemPCIe, "PCIe", "No other check covers PCIe errors.", SignalPCIeResult, SignalPCIeCodes, SignalPCIeIncidents, health.PCIe, true},
+	{SystemNVLink, "NVLink", "Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.", SignalNVLinkResult, SignalNVLinkCodes, SignalNVLinkIncidents, health.NVLink, true},
+	{SystemMemory, "Memory", "Covers ECC and page retirement, which are otherwise reported only through Xid checks.", SignalMemoryResult, SignalMemoryCodes, SignalMemoryIncidents, health.GPU, false},
+	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMCodes, SignalInfoROMIncidents, health.GPU, false},
+	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalCodes, SignalThermalIncidents, health.GPU, true},
+	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerCodes, SignalPowerIncidents, health.GPU, true},
+	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverCodes, SignalDriverIncidents, health.GPU, false},
 }
 
-// IsCheck reports whether id is one of the DCGM health checks.
-func IsCheck(id string) bool {
+func systemOf(id System) system {
 	for _, s := range systems {
-		if id == "dcgm_health_"+string(s.id) {
-			return true
+		if s.id == id {
+			return s
 		}
 	}
-	return false
+	return system{}
 }
 
-// Checks returns one check per DCGM health system. They are experimental, so
-// they run only when the operator enables them.
+var architectures = []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}
+
+// sharedFabricArchitectures are the architectures whose NVLink domain spans
+// nodes, which nvlink_fabric_health covers with domain scope.
+var sharedFabricArchitectures = []string{"GB200", "GB300", "VR"}
+
+const idPrefix = "dcgm_health_"
+
+var checkIDs = sync.OnceValue(func() map[string]bool {
+	ids := map[string]bool{}
+	for _, c := range Checks() {
+		ids[c.ID] = true
+	}
+	return ids
+})
+
+// IsCheck reports whether id is one of the DCGM health checks.
+func IsCheck(id string) bool { return checkIDs()[id] }
+
+// Checks returns one check per DCGM error code, plus one per category for codes
+// the catalog does not list. They are experimental, so they run only when the
+// operator enables them.
 func Checks() []health.CheckDefinition {
-	checks := make([]health.CheckDefinition, 0, len(systems))
-	for _, s := range systems {
-		checks = append(checks, check(s))
+	var checks []health.CheckDefinition
+	for _, c := range codes {
+		s := systemOf(c.system)
+		if c.system != SystemNVLink {
+			checks = append(checks, codeCheck(c, s, architectures))
+			continue
+		}
+		// DCGM reports the route-unhealthy flag that nvlink_fabric_health
+		// handles, so on shared-fabric architectures the NVLink checks follow
+		// its policy: domain scope and a ladder that ends in hold.
+		nodeScoped := codeCheck(c, s, slices.DeleteFunc(slices.Clone(architectures), func(a string) bool { return slices.Contains(sharedFabricArchitectures, a) }))
+		fabric := codeCheck(c, s, sharedFabricArchitectures)
+		fabric.ID += "_shared_fabric"
+		fabric.Name += " (shared fabric)"
+		fabric.ConditionScope = health.DomainScope
+		fabric.RecommendedAction = health.Drain(health.RemediationActionResetGPU, health.RemediationActionRestartOS, health.RemediationActionHold)
+		checks = append(checks, nodeScoped, fabric)
+	}
+	for _, category := range []health.Category{health.GPU, health.NVLink, health.PCIe} {
+		checks = append(checks, catchAllCheck(category))
 	}
 	return checks
 }
 
-func check(s system) health.CheckDefinition {
-	def := health.CheckDefinition{
-		ID:          "dcgm_health_" + string(s.id),
-		Name:        "DCGM Health: " + s.name,
-		Description: fmt.Sprintf("Reports the DCGM passive-health result for the %s system of each GPU. WARN is WARNING and FAIL is CRITICAL. %s", s.name, s.overlap),
-		Category:    s.category,
+// reached is a CEL condition on the codes signal: number's result is at least from.
+func reached(signal string, number, from int64) string {
+	return fmt.Sprintf("%[1]d in %[2]s && %[2]s[%[1]d] >= %[3]d", number, signal, from)
+}
 
-		RequiredSignals: []string{SignalGPUID, SignalPCIAddress, s.result, s.incidents},
+func baseCheck(id, name, description string, category health.Category, scope health.ConditionScope, archs []string) health.CheckDefinition {
+	return health.CheckDefinition{
+		ID:          id,
+		Name:        name,
+		Description: description,
+		Category:    category,
 
 		ExecutionClass:    health.Passive,
 		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra, health.TenantGuest},
 		SchedulingCadence: health.Continuous,
-		Architectures:     []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"},
+		Architectures:     slices.Clone(archs),
 
-		ConditionScope:    health.NodeScope,
+		ConditionScope:    scope,
 		Provenance:        health.NVIDIA,
 		MaturityLevel:     health.Experimental,
 		RecommendedAction: health.GenericDrain(),
+	}
+}
 
-		Rules: []health.Rule{
-			{
-				Expression: fmt.Sprintf("%s >= %d", s.result, ResultFail),
-				Severity:   health.Critical,
-				Message:    fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM reports a %s health failure. ${%s}", SignalGPUID, SignalPCIAddress, s.name, s.incidents),
-			},
-			{
-				Expression:        fmt.Sprintf("%s >= %d && %s < %d", s.result, ResultWarn, s.result, ResultFail),
-				Severity:          health.Warning,
-				Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM reports a %s health warning. ${%s}", SignalGPUID, SignalPCIAddress, s.name, s.incidents),
-				RecommendedAction: health.Monitor,
-			},
+func codeCheck(c code, s system, archs []string) health.CheckDefinition {
+	label := fmt.Sprintf("DCGM_FR_%s (%d)", strings.ToUpper(c.name), c.number)
+	def := baseCheck(
+		idPrefix+c.name,
+		"DCGM Health: "+strings.ReplaceAll(c.name, "_", " "),
+		fmt.Sprintf("Reports DCGM error code %s from the %s health system of each GPU: %s. WARN is WARNING and FAIL is CRITICAL. %s", label, s.name, c.desc, s.overlap),
+		s.category, health.NodeScope, archs,
+	)
+	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, s.codes, s.incidents}
+	if !c.action.IsZero() {
+		def.RecommendedAction = c.action
+	}
+	finding := fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM %%s: %s", SignalGPUID, SignalPCIAddress, c.desc)
+	def.Rules = []health.Rule{
+		{
+			Expression: reached(s.codes, c.number, ResultFail),
+			Severity:   health.Critical,
+			Message:    fmt.Sprintf(finding, "reports a failure") + fmt.Sprintf(" (%s). ${%s}", label, s.incidents),
+		},
+		{
+			Expression:        reached(s.codes, c.number, ResultWarn) + fmt.Sprintf(" && %s[%d] < %d", s.codes, c.number, ResultFail),
+			Severity:          health.Warning,
+			Message:           fmt.Sprintf(finding, "reports a warning") + fmt.Sprintf(" (%s). ${%s}", label, s.incidents),
+			RecommendedAction: health.Monitor,
 		},
 	}
 	if s.history {
+		def.RequiredSignals = append(def.RequiredSignals, s.result)
 		def.Rules = append(def.Rules, health.Rule{
 			Expression:        fmt.Sprintf("%s == %d", s.result, ResultInsufficientHistory),
 			Severity:          health.Info,
@@ -91,13 +149,26 @@ func check(s system) health.CheckDefinition {
 			RecommendedAction: health.Monitor,
 		})
 	}
-	if s.id == SystemNVLink {
-		// DCGM reports the route-unhealthy flag that nvlink_fabric_health
-		// handles, so this check follows its shared-fabric policy: the same
-		// architectures, domain scope, and a ladder that ends in hold.
-		def.Architectures = []string{"GB200", "GB300", "VR"}
-		def.ConditionScope = health.DomainScope
-		def.RecommendedAction = health.Drain(health.RemediationActionResetGPU, health.RemediationActionRestartOS, health.RemediationActionHold)
-	}
+	return def
+}
+
+// catchAllCheck reports the codes of category's systems that no check covers,
+// as gpu_xid_unknown does for Xids: a hostengine newer than this catalog can
+// raise a code with no check of its own, and without this its GPU would read
+// PASS.
+func catchAllCheck(category health.Category) health.CheckDefinition {
+	def := baseCheck(
+		idPrefix+"unknown_"+strings.ToLower(category.String()),
+		fmt.Sprintf("DCGM Health: %s code not described by the catalog", category),
+		fmt.Sprintf("Reports DCGM error codes from the %s health systems that no Health Validation check covers and that the Xid checks do not already report. WARN and FAIL are both WARNING, because the catalog cannot say what the code needs.", category),
+		category, health.NodeScope, architectures,
+	)
+	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalUnknownCodes}
+	def.RecommendedAction = health.Monitor
+	def.Rules = []health.Rule{{
+		Expression: fmt.Sprintf("%[1]s.exists(c, %[1]s[c] >= %d)", SignalUnknownCodes, ResultWarn),
+		Severity:   health.Warning,
+		Message:    fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM reported an error code Health Validation has no check for, so it recommends no action. Code and result: ${%s}", SignalGPUID, SignalPCIAddress, SignalUnknownCodes),
+	}}
 	return def
 }

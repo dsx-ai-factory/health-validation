@@ -47,6 +47,17 @@ func pointsFor(points []*metricspb.NumberDataPoint, checkID string) []*metricspb
 	})
 }
 
+// systemCodes is the error code each system's result is reported under.
+var systemCodes = map[dcgmhealth.System]int64{
+	dcgmhealth.SystemPCIe: 3, dcgmhealth.SystemNVLink: 14, dcgmhealth.SystemMemory: 80, dcgmhealth.SystemInfoROM: 9,
+	dcgmhealth.SystemThermal: 42, dcgmhealth.SystemPower: 12, dcgmhealth.SystemDriver: 126,
+}
+
+// gb200Checks returns the DCGM health checks that apply to GB200.
+func gb200Checks() []health.CheckDefinition {
+	return slices.DeleteFunc(dcgmhealth.Checks(), func(cd health.CheckDefinition) bool { return !slices.Contains(cd.Architectures, "GB200") })
+}
+
 // gpuMeasurements returns the measurement each category needs for one GPU, with
 // the given systems set to the result.
 func gpuMeasurements(uuid, pci string, results map[dcgmhealth.System]int64) []health.Measurement {
@@ -54,7 +65,7 @@ func gpuMeasurements(uuid, pci string, results map[dcgmhealth.System]int64) []he
 	for _, c := range dcgmhealth.Categories() {
 		m := dcgmhealth.New(c, uuid, pci)
 		for system, result := range results {
-			m.Set(system, result, string(system)+" incident")
+			m.Set(system, result, map[int64]int64{systemCodes[system]: result}, string(system)+" incident")
 		}
 		out = append(out, m.Value())
 	}
@@ -92,13 +103,13 @@ func TestDCGMHealthMetricsFoldPerGPUResultsPerCheck(t *testing.T) {
 		category string
 		affected int64
 	}{
-		"dcgm_health_pcie":    {"CRITICAL", "pcie", 1},
-		"dcgm_health_nvlink":  {"WARNING", "nvlink", 1},
-		"dcgm_health_memory":  {"CRITICAL", "gpu", 1},
-		"dcgm_health_inforom": {"PASS", "gpu", 0},
-		"dcgm_health_thermal": {"UNKNOWN", "gpu", 1},
-		"dcgm_health_power":   {"WARNING", "gpu", 1},
-		"dcgm_health_driver":  {"PASS", "gpu", 0},
+		"dcgm_health_pci_replay_rate":           {"CRITICAL", "pcie", 1},
+		"dcgm_health_nvlink_down_shared_fabric": {"WARNING", "nvlink", 1},
+		"dcgm_health_row_remap_failure":         {"CRITICAL", "gpu", 1},
+		"dcgm_health_corrupt_inforom":           {"PASS", "gpu", 0},
+		"dcgm_health_temp_violation":            {"UNKNOWN", "gpu", 1},
+		"dcgm_health_clocks_event_power":        {"WARNING", "gpu", 1},
+		"dcgm_health_gpu_recovery_reboot":       {"PASS", "gpu", 0},
 	}
 	for id, w := range want {
 		points := pointsFor(severity, id)
@@ -116,8 +127,8 @@ func TestDCGMHealthMetricsFoldPerGPUResultsPerCheck(t *testing.T) {
 			t.Errorf("%s affected_entities = %v, want one point of %d", id, count, w.affected)
 		}
 	}
-	if got := len(byCheckID(t, severity)); got != len(want) {
-		t.Errorf("severity series cover %d checks, want %d: no per-GPU series", got, len(want))
+	if got, want := len(byCheckID(t, severity)), len(gb200Checks()); got != want {
+		t.Errorf("severity series cover %d checks, want %d: one per check and no per-GPU series", got, want)
 	}
 }
 
@@ -126,7 +137,7 @@ func TestDCGMHealthMetricsFoldPerGPUResultsPerCheck(t *testing.T) {
 func TestDCGMHealthMetricsReportRecovery(t *testing.T) {
 	metrics := publishCatalog(t, dcgmCatalog(catalog.WithAllExperimentalChecks()), gpuMeasurements("GPU-A", "0000:19:00.0", nil)...)
 	entities := byCheckID(t, metrics["health_validation.check.affected_entities"].GetGauge().GetDataPoints())
-	for _, cd := range dcgmhealth.Checks() {
+	for _, cd := range gb200Checks() {
 		got, ok := entities[cd.ID]
 		if !ok || got != 0 {
 			t.Errorf("%s affected_entities = %d (present=%v), want an explicit 0", cd.ID, got, ok)
@@ -143,7 +154,7 @@ func TestDCGMHealthMetricsReportDisabledChecksAsSkipped(t *testing.T) {
 	metrics := publishCatalog(t, dcgmCatalog(), gpuMeasurements("GPU-A", "0000:19:00.0", nil)...)
 	skipped := metrics["health_validation.check.skipped"].GetGauge().GetDataPoints()
 	severity := byCheckID(t, metrics["health_validation.check.severity"].GetGauge().GetDataPoints())
-	for _, cd := range dcgmhealth.Checks() {
+	for _, cd := range gb200Checks() {
 		got := activeSkipReasons(t, pointsFor(skipped, cd.ID), cd.ID)
 		if !slices.Equal(got, []string{health.CheckDisabled.String()}) {
 			t.Errorf("%s skip reasons at 1 = %v, want [CHECK_DISABLED]", cd.ID, got)
@@ -165,7 +176,7 @@ func TestDCGMHealthMetricsReportSourceFailureAsUnknown(t *testing.T) {
 	}
 	metrics := publishCatalog(t, dcgmCatalog(catalog.WithAllExperimentalChecks()), ms...)
 	severity := metrics["health_validation.check.severity"].GetGauge().GetDataPoints()
-	for _, cd := range dcgmhealth.Checks() {
+	for _, cd := range gb200Checks() {
 		if got := activeSeverity(t, pointsFor(severity, cd.ID), cd.ID); got != "UNKNOWN" {
 			t.Errorf("%s severity = %s, want UNKNOWN", cd.ID, got)
 		}

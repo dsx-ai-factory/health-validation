@@ -107,9 +107,14 @@ func TestBuiltinChecks_ConditionScope(t *testing.T) {
 	nonNode := map[string]health.ConditionScope{
 		"nvlink_fabric_health": health.DomainScope,
 		"nvlink_fabric":        health.DomainScope,
-		"dcgm_health_nvlink":   health.DomainScope,
-		"rdma_linkflap_fatal":  health.ClusterScope,
-		"ib_port_state":        health.ClusterScope,
+		"dcgm_health_nvlink_error_threshold_shared_fabric":         health.DomainScope,
+		"dcgm_health_nvlink_down_shared_fabric":                    health.DomainScope,
+		"dcgm_health_nvlink_crc_error_threshold_shared_fabric":     health.DomainScope,
+		"dcgm_health_nvlink_error_critical_shared_fabric":          health.DomainScope,
+		"dcgm_health_nvlink_effective_ber_threshold_shared_fabric": health.DomainScope,
+		"dcgm_health_nvlink_symbol_ber_threshold_shared_fabric":    health.DomainScope,
+		"rdma_linkflap_fatal":                                      health.ClusterScope,
+		"ib_port_state":                                            health.ClusterScope,
 	}
 
 	seen := make(map[string]bool)

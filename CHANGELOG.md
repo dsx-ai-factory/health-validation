@@ -20,16 +20,27 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
   ([#370](https://github.com/dsx-ai-factory/health-validation/pull/370))
-- Seven experimental checks, `dcgm_health_pcie` (pcie category), `_nvlink` (nvlink), and `_memory`, `_inforom`,
-  `_thermal`, `_power` and `_driver` (gpu), evaluate DCGM's passive-health report for
-  every GPU in `run` and `serve`. Every result, PASS included, names the GPU by
-  UUID and PCI address in `observed_values`. They are off unless the config
-  enables them under `experimental`. A collection failure on one GPU affects only
-  that GPU, which keeps any fault it reported. A failure no GPU owns, such as one
-  system's error or a fault on a non-GPU entity like an IMEX domain, is reported
-  once as a separate UNKNOWN result, and every GPU keeps its own results. Error messages include the DCGM status. `dcgm_health_pcie`, `_thermal` and `_power` report INFO, without a drain, during a watch warm-up grace period of one update interval; use `serve` for repeated evaluations, since a one-shot `run` always starts one. `dcgm_health_driver` needs DCGM 4.5.0 or later. `dcgm_health_nvlink` runs on
-  GB200, GB300 and VR with `nvlink_fabric_health`'s hold policy, and `collect`
-  leaves these checks out, with a note pointing to `run` or `serve`.
+- Experimental checks, one per DCGM error code (`dcgm_health_row_remap_failure`,
+  `dcgm_health_pci_replay_rate`, `dcgm_health_gpu_recovery_reboot` and others),
+  evaluate DCGM's passive-health report for every GPU in `run` and `serve`, in
+  the gpu, nvlink and pcie categories. `dcgm_health_unknown_gpu`, `_nvlink` and
+  `_pcie` report the codes no check covers, with their number, so a hostengine
+  newer than the catalog does not read as PASS. Every result, PASS included,
+  names the GPU by UUID and PCI address in `observed_values`. They are off unless
+  the config enables them under `experimental`. A collection failure on one GPU
+  affects only that GPU, which keeps any fault it reported. A failure no GPU
+  owns, such as one system's error or a fault on a non-GPU entity like an IMEX
+  domain, is reported once as a separate UNKNOWN result, and every GPU keeps its
+  own results; a group DCGM may have truncated reports UNKNOWN for systems with
+  no incident. Error messages include the DCGM status. PCIe, NVLink, thermal and
+  power checks report INFO, without a drain, during a watch warm-up grace period
+  of one minute; use `serve` for repeated evaluations, since a one-shot `run`
+  always starts one. The driver recovery checks need DCGM 4.5.0 or later, and
+  start with `restart_os` for a reboot request and `stop_p2p_traffic` for a P2P
+  drain, as `gpu_xid_154` does. The NVLink checks are node-scoped on A100, H100,
+  H200, B200 and B300, and `_shared_fabric` variants run on GB200, GB300 and VR
+  with `nvlink_fabric_health`'s hold policy. `collect` leaves these checks out,
+  with a note pointing to `run` or `serve`.
   The new `dcgm_health` config block sets `update_interval_seconds` and
   `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for

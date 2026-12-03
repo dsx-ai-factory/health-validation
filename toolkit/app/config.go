@@ -5,7 +5,6 @@ package app
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -122,9 +121,6 @@ type DCGMHealthConfig struct {
 	MaxKeepAgeSeconds     int `yaml:"max_keep_age_seconds"`
 }
 
-// defaultDCGMHealthIntervalSeconds is the interval DCGM uses when none is set.
-const defaultDCGMHealthIntervalSeconds = 30
-
 func (c DCGMHealthConfig) validate(path string) error {
 	if c.UpdateIntervalSeconds < 0 || c.UpdateIntervalSeconds > maxCollectionTimeoutSeconds {
 		return fmt.Errorf("config %s: dcgm_health.update_interval_seconds must be between 0 and %d, got %d",
@@ -135,12 +131,6 @@ func (c DCGMHealthConfig) validate(path string) error {
 			path, maxCollectionTimeoutSeconds, c.MaxKeepAgeSeconds)
 	}
 	return nil
-}
-
-// warmup is how long DCGM needs to sample before an empty health result means
-// anything: one update interval.
-func (c DCGMHealthConfig) warmup() time.Duration {
-	return time.Duration(cmp.Or(c.UpdateIntervalSeconds, defaultDCGMHealthIntervalSeconds)) * time.Second
 }
 
 func (c DCGMHealthConfig) watchOptions() *dcgmsource.HealthWatchOptions {
