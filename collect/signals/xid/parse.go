@@ -116,7 +116,6 @@ func Parse(message string) (Event, error) {
 	if err != nil {
 		return Event{}, parseError(ReasonInvalidCode)
 	}
-	// Set before any early return, so every parsed event keeps its line.
 	event := Event{Message: strings.TrimSpace(message[at[0]:]), PCIAddress: address[1], Code: code}
 	rest = rest[len(codeMatch[0]):]
 
@@ -125,27 +124,26 @@ func Parse(message string) (Event, error) {
 			event.RecoveryAction = &RecoveryAction{FromCode: m[1], FromName: m[2], ToCode: m[3], ToName: m[4]}
 		}
 	}
-	// Read before attribution: an Xid 13 line may carry pid='<unknown>',
-	// which ends parsing. A process name (at most 15 bytes) is shorter than
-	// any match, so it cannot supply the unit.
+	// A process name (at most 15 bytes) is shorter than any match, so it
+	// cannot supply the unit.
 	if code == 13 {
 		if m := graphicsUnitRE.FindStringSubmatch(rest); m != nil {
 			event.GPC, event.TPC, event.SM = unitIndex(m[1]), unitIndex(m[2]), unitIndex(m[3])
 		}
 	}
+	attributed := true
 	if m := pidRE.FindStringSubmatch(rest); m != nil {
-		// A pid that is not a number (pid='<unknown>') ends parsing, so the
-		// name= and NVLink5 fields after it, Fatal included, are not read.
-		if !digitsRE.MatchString(m[1]) {
-			return event, nil
-		}
-		if pid, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			event.PID, event.HasPID = pid, true
+		// An unknown pid suppresses attribution, not the fault details.
+		attributed = digitsRE.MatchString(m[1])
+		if attributed {
+			if pid, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+				event.PID, event.HasPID = pid, true
+			}
 		}
 		rest = rest[len(m[0]):]
 	}
 	if m := nameRE.FindStringSubmatch(rest); m != nil {
-		if name := strings.TrimSpace(m[1]); name != "<unknown>" {
+		if name := strings.TrimSpace(m[1]); attributed && name != "<unknown>" {
 			event.ProcessName = name
 		}
 		rest = rest[len(m[0]):]

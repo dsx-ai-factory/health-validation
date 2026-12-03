@@ -63,9 +63,11 @@ func TestParse(t *testing.T) {
 			want:  Event{PCIAddress: "0000:01:00", Code: 79},
 		},
 		{
-			name:  "NVLink5 with unknown pid stays ordinary",
+			name:  "NVLink5 with unknown pid keeps detail",
 			input: "NVRM: Xid (PCI:0018:01:00): 149, pid='<unknown>', name=<unknown>, NETIR_LINK_EVT Fatal XC0 i0 Link 08 (0x004505c6 0x00000000)",
-			want:  Event{PCIAddress: "0018:01:00", Code: 149},
+			want: Event{PCIAddress: "0018:01:00", Code: 149, NVLink5: &NVLink5{
+				SubComponent: "NETIR_LINK_EVT", Fatal: true, Link: 8, IntrInfo: "0x004505c6", ErrorStatus: "0x00000000",
+			}},
 		},
 		{
 			name:  "pid overflow",
@@ -211,6 +213,22 @@ func TestParse(t *testing.T) {
 			}
 			require.Equal(t, test.want, got)
 		})
+	}
+}
+
+func TestParseNVLink5PIDAttribution(t *testing.T) {
+	for _, pid := range []string{"'<unknown>'", "''", "", "invalid"} {
+		for _, severity := range []string{"Fatal", "Nonfatal"} {
+			t.Run(pid+"/"+severity, func(t *testing.T) {
+				input := "NVRM: Xid (PCI:0018:01:00): 145, pid=" + pid + ", name=python3, RLW_REMAP " + severity + " XC0 i0 Link 02 (0x1 0x2 0x3)"
+				got, err := Parse(input)
+				require.NoError(t, err)
+				require.Equal(t, Event{
+					Message: input, PCIAddress: "0018:01:00", Code: 145,
+					NVLink5: &NVLink5{SubComponent: "RLW_REMAP", Fatal: severity == "Fatal", Link: 2, IntrInfo: "0x1", ErrorStatus: "0x2", DebugData: "0x3"},
+				}, got)
+			})
+		}
 	}
 }
 
