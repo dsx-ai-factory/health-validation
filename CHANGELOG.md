@@ -50,6 +50,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `collect` exit `2` before collecting check signals, and makes `serve` exit
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+- `ib_port_state` declares B200, B300, and VR as well as GB200 and GB300, the
+  same list as `rdma_linkflap_fatal`. On those architectures it is still
+  experimental, so it runs only where the config enables it.
+  ([#400](https://github.com/dsx-ai-factory/health-validation/pull/400))
 
 ## [v0.4.0] - 2026-11-25
 
