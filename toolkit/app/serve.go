@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dsx-ai-factory/health-validation/agentkit/verdictserver"
 	"github.com/dsx-ai-factory/health-validation/catalog"
@@ -220,6 +221,25 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 
 	request.xidJournal = agent.journal
 	if req.XidFrom != nil || req.XidTo != nil {
+		from, err := xidBound("xid_from", req.XidFrom)
+		if err != nil {
+			return request, err
+		}
+		to, err := xidBound("xid_to", req.XidTo)
+		if err != nil {
+			return request, err
+		}
+		// A source checks its inherited bounds; these hold whatever it inherits.
+		epoch := time.Unix(0, 0)
+		if from != nil && from.Before(epoch) {
+			return request, status.Error(codes.InvalidArgument, "invalid xid_from: must not be before the Unix epoch")
+		}
+		if to != nil && !to.After(epoch) {
+			return request, status.Error(codes.InvalidArgument, "invalid xid_to: must be after the Unix epoch")
+		}
+		if from != nil && to != nil && !from.Before(*to) {
+			return request, status.Error(codes.InvalidArgument, "xid_from must be before xid_to")
+		}
 		source := agent.journal
 		claimIndex := -1
 		for i, registered := range agent.app.collectSources {
@@ -233,12 +253,12 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 			source = xidsensor.New(nil)
 		}
 		bounded, ok := source.(interface {
-			WithTimeBounds(*int64, *int64) (collect.Sensor, error)
+			WithTimeBounds(from, to *time.Time) (collect.Sensor, error)
 		})
 		if !ok || isNilCollectInput(source) {
 			return request, status.Error(codes.InvalidArgument, "configured Xid source does not support time bounds")
 		}
-		journal, err := bounded.WithTimeBounds(req.XidFrom, req.XidTo)
+		journal, err := bounded.WithTimeBounds(from, to)
 		if err != nil {
 			return request, status.Errorf(codes.InvalidArgument, "invalid xid_from/xid_to bounds: %v", err)
 		}
@@ -252,6 +272,22 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		}
 	}
 	return request, nil
+}
+
+// xidBound checks precision here as well as in the built-in sensor, so a custom
+// sensor never receives a bound finer than the journal.
+func xidBound(name string, bound *timestamppb.Timestamp) (*time.Time, error) {
+	if bound == nil {
+		return nil, nil
+	}
+	if err := bound.CheckValid(); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid %s: %v", name, err)
+	}
+	at := bound.AsTime()
+	if at.Nanosecond()%int(time.Microsecond) != 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid %s: must have at most microsecond precision", name)
+	}
+	return &at, nil
 }
 
 func (agent *verdictAgent) evaluate(ctx context.Context, req *healthv1.EvaluateRequest) (*healthv1.NodeVerdict, error) {
