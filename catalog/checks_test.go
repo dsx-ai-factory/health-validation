@@ -105,10 +105,13 @@ func TestNew_RegistersBuiltinCheck(t *testing.T) {
 // call, not a fact.
 func TestBuiltinChecks_ConditionScope(t *testing.T) {
 	nonNode := map[string]health.ConditionScope{
-		"nvlink_fabric_health": health.DomainScope,
-		"nvlink_fabric":        health.DomainScope,
-		"rdma_linkflap_fatal":  health.ClusterScope,
-		"ib_port_state":        health.ClusterScope,
+		"nvlink_fabric_health":        health.DomainScope,
+		"nvlink_fabric":               health.DomainScope,
+		"rdma_linkflap_fatal":         health.ClusterScope,
+		"ib_port_state":               health.ClusterScope,
+		"ib_fabric_link_layer":        health.ClusterScope,
+		"ib_fabric_ports":             health.ClusterScope,
+		"ib_fabric_bandwidth_per_gpu": health.ClusterScope,
 	}
 
 	seen := make(map[string]bool)

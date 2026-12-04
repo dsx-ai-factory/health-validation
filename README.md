@@ -231,6 +231,9 @@ The catalog includes these check families:
 | `nvlink_p2p` | nvlink | Peer GPUs reachable over NVLink P2P | `max_unhealthy_p2p_peers` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
 | `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `ib_fabric_link_layer` | infiniband | Whether every east/west compute-fabric port reports the same link layer (WARNING, monitor). Experimental: off unless enabled | None |
+| `ib_fabric_ports` | infiniband | Whether every east/west compute-fabric port, identified by board ID and hca_type, is ACTIVE with its link up, and at least one exists. Experimental: off unless enabled | `excluded_ports` |
+| `ib_fabric_bandwidth_per_gpu` | infiniband | Active east/west bandwidth averaged over the node's GPUs against an optional floor. Experimental: off unless enabled | `min_fabric_gbps_per_gpu` |
 | `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |
 | `gpu_xid_154` | xid | The recovery action Xid 154 last reported per GPU (CRITICAL for a reset, reboot, or P2P drain; WARNING for an action the catalog does not map or an unreadable transition; INFO for none; `occurrences` counts reports per action) | `occurrences` |

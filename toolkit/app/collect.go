@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -208,7 +209,18 @@ func (a *App) builtinCollect(cycle *collect.Cycle) ([]collect.Sensor, []CollectA
 		collectadapters.XID(func() map[string]string {
 			return gpuinventory.UUIDsByPCI(inventory.Cached(cycle))
 		}),
-		collectadapters.InfiniBand(),
+		// The fabric measurement's per-GPU average divides by the GPU count
+		// discovery already took this cycle; like the Xid lookup, it never
+		// reads NVML itself.
+		collectadapters.InfiniBand(func() (int64, error) {
+			if count, ok := gpuinventory.Count(inventory.Cached(cycle)); ok {
+				return count, nil
+			}
+			if cause := inventory.Cause(cycle); cause != nil {
+				return 0, cause
+			}
+			return 0, errors.New("GPU inventory was not taken this cycle")
+		}),
 		collectadapters.NVLink(),
 	}
 	return sources, adapters
