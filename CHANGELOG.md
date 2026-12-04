@@ -3,6 +3,13 @@
 All notable changes to NVIDIA Health Validation are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixes
+
+- The Xid and RDMA link-flap journal reads no longer use `journalctl --grep`,
+  kernel journal lines are filtered in Go instead. Backport of [#154](https://github.com/dsx-ai-factory/health-validation/pull/154). ([#407](https://github.com/dsx-ai-factory/health-validation/pull/407))
+
 ## [catalog/v0.3.2] and [toolkit/v0.3.2] - 2026-11-05
 
 Patch release on the v0.3 line, following v0.3.1.
