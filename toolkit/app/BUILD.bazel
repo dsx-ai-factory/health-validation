@@ -120,6 +120,7 @@ go_test(
         "evaluation_test.go",
         "experimental_test.go",
         "fixture_test.go",
+        "help_test.go",
         "lifecycle_test.go",
         "linkflap_collect_test.go",
         "override_audit_test.go",

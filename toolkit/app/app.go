@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/google/uuid"
@@ -215,6 +216,7 @@ func (a *App) run(args []string, stdout, stderr io.Writer, closeAfter bool) int 
 	fs := flag.NewFlagSet(a.prog, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	verbose := fs.Bool("verbose", false, "enable debug logging")
+	fs.Usage = func() { printTopLevelHelp(fs, a.prog) }
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
@@ -248,19 +250,48 @@ func (a *App) dispatch(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
-	switch args[0] {
-	case "collect":
-		return a.collectCommand(args[1:], stdout, stderr)
-	case "run":
-		return a.runCommand(args[1:], stdout, stderr)
-	case "serve":
-		return a.serveCommand(args[1:], stderr)
-	case "version":
-		return versionCommand(args[1:], stdout, stderr, a.prog)
-	default:
-		fmt.Fprintf(stderr, "%s: unknown command %q\n%s\n", a.prog, args[0], usage(a.prog))
-		return exitError
+	for _, c := range commands {
+		if c.name == args[0] {
+			return c.run(a, args[1:], stdout, stderr)
+		}
 	}
+	fmt.Fprintf(stderr, "%s: unknown command %q\n%s\n", a.prog, args[0], usage(a.prog))
+	return exitError
+}
+
+// command is a top-level subcommand.
+type command struct {
+	name    string
+	summary string
+	run     func(a *App, args []string, stdout, stderr io.Writer) int
+}
+
+// commands lists the top-level subcommands in the order help shows them.
+// dispatch, usage and the top-level help all read it, so they cannot drift.
+var commands = []command{
+	{"run", "evaluate the health checks once and print the node's verdict", (*App).runCommand},
+	{"collect", "collect the signals of the checks listed in a config, without evaluating them", (*App).collectCommand},
+	{"serve", "serve verdicts on request over a local gRPC and HTTP API (experimental)",
+		func(a *App, args []string, _, stderr io.Writer) int { return a.serveCommand(args, stderr) }},
+	{"version", "print version and build information",
+		func(a *App, args []string, stdout, stderr io.Writer) int {
+			return versionCommand(args, stdout, stderr, a.prog)
+		}},
+}
+
+// printTopLevelHelp writes the -help output of the global flag set: the
+// subcommands, the global flags and how to get a subcommand's flags.
+func printTopLevelHelp(fs *flag.FlagSet, prog string) {
+	w := fs.Output()
+	fmt.Fprintf(w, "%s\n\nCommands:\n", usage(prog))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, c := range commands {
+		fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.summary)
+	}
+	tw.Flush()
+	fmt.Fprintln(w, "\nGlobal flags (before the command):")
+	fs.PrintDefaults()
+	fmt.Fprintf(w, "\nRun '%s <command> -help' for the command's flags.\n", prog)
 }
 
 // runCommand parses `run` flags, builds the catalog (applying any config
@@ -443,7 +474,11 @@ func (a *App) resolveNodeID(value string, supplied bool) (string, error) {
 
 // usage returns the one-line usage banner for the given program name.
 func usage(prog string) string {
-	return "usage: " + prog + " <collect|run|serve|version> [flags]"
+	names := make([]string, len(commands))
+	for i, c := range commands {
+		names[i] = c.name
+	}
+	return "usage: " + prog + " [global flags] <" + strings.Join(names, "|") + "> [flags]"
 }
 
 func registerXidTimeFlags(fs *flag.FlagSet) {
