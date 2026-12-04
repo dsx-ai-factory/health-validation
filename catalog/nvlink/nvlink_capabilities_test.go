@@ -52,6 +52,18 @@ func TestNVLinkCapabilities(t *testing.T) {
 			wantSeverity: health.Pass,
 		},
 		{
+			// B200 and other data-center GPUs report SLI unsupported on
+			// healthy, full-speed links.
+			name: "SLI unsupported is not graded",
+			cat:  func() *catalog.Catalog { return fabricCatalog() },
+			measurement: func() nvlink.NVLinkMeasurement {
+				m := healthyCapabilities()
+				m.AllLinksSupportSLI = false
+				return m
+			},
+			wantSeverity: health.Pass,
+		},
+		{
 			name: "P2P unsupported on VR",
 			cat:  func() *catalog.Catalog { return fabricCatalog(catalog.WithArchitecture("VR")) },
 			measurement: func() nvlink.NVLinkMeasurement {
@@ -130,7 +142,6 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 		{"sysmem_access", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAccess = false }, "system memory access"},
 		{"p2p_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2PAtomics = false }, "P2P atomics"},
 		{"sysmem_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAtomics = false }, "system memory atomics"},
-		{"sli", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSLI = false }, "do not support SLI."},
 		{"link", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportLink = false }, "Link capability"},
 	}
 	for _, tc := range cases {
@@ -152,6 +163,44 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 			}
 			if !v.RecommendedAction.Equal(health.GenericDrain()) {
 				t.Errorf("RecommendedAction = %v, want Drain/retest_hardware", v.RecommendedAction)
+			}
+		})
+	}
+}
+
+// Each capability's require_<capability> threshold decides whether it is
+// graded. Turning one off lets that capability be unsupported without
+// failing the check; turning require_sli on grades SLI like the others.
+func TestNVLinkCapabilities_RequireOverrides(t *testing.T) {
+	cases := []struct {
+		name         string
+		clear        func(*nvlink.NVLinkMeasurement)
+		require      bool
+		wantSeverity health.Severity
+	}{
+		{"p2p", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2P = false }, false, health.Pass},
+		{"sysmem_access", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAccess = false }, false, health.Pass},
+		{"p2p_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2PAtomics = false }, false, health.Pass},
+		{"sysmem_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAtomics = false }, false, health.Pass},
+		{"link", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportLink = false }, false, health.Pass},
+		{"sli", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSLI = false }, true, health.Critical},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cat := fabricCatalog(catalog.WithOverrides(catalog.NewOverrideSet(catalog.Override{
+				CheckID:       "nvlink_capabilities",
+				ThresholdName: "require_" + tc.name,
+				Value:         tc.require,
+			})))
+			m := healthyCapabilities()
+			tc.clear(&m)
+
+			v, err := cat.Evaluate("nvlink_capabilities", m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Severity != tc.wantSeverity {
+				t.Errorf("severity = %v, want %v (require_%s=%v, %s unsupported)", v.Severity, tc.wantSeverity, tc.name, tc.require, tc.name)
 			}
 		})
 	}

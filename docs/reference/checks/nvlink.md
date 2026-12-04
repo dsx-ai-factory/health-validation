@@ -71,7 +71,7 @@ Verifies each GPU's NVLink link count and per-link speed match expected values.
 
 `nvlink_capabilities`
 
-Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, SLI, and link validity).
+Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, and link validity). Each capability can be made optional per fleet; SLI support is not required by default.
 
 | Property | Value |
 |---|---|
@@ -84,19 +84,30 @@ Verifies every NVLink on each GPU reports the capabilities required for multi-GP
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`gpu_id`</nobr>, <nobr>`all_links_support_p2p`</nobr>, <nobr>`all_links_support_sysmem_access`</nobr>, <nobr>`all_links_support_p2p_atomics`</nobr>, <nobr>`all_links_support_sysmem_atomics`</nobr>, <nobr>`all_links_support_sli`</nobr>, <nobr>`all_links_support_link`</nobr> |
 
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`require_link`</nobr> | true |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support the Link capability (link validity). Override per fleet. |
+| <nobr>`require_p2p`</nobr> | true |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support P2P. Override per fleet. |
+| <nobr>`require_p2p_atomics`</nobr> | true |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support P2P atomics. Override per fleet. |
+| <nobr>`require_sli`</nobr> | false |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support SLI. Off by default: data-center GPUs such as B200 report SLI unsupported on healthy links. Override per fleet. |
+| <nobr>`require_sysmem_access`</nobr> | true |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support system-memory access. Override per fleet. |
+| <nobr>`require_sysmem_atomics`</nobr> | true |  | <nobr>`DEFAULT`</nobr> | Whether every NVLink must support system-memory atomics. Override per fleet. |
+
 **Rules**
 
-- **CRITICAL** when `all_links_support_p2p == false`
+- **CRITICAL** when `require_p2p && all_links_support_p2p == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support P2P.
-- **CRITICAL** when `all_links_support_sysmem_access == false`
+- **CRITICAL** when `require_sysmem_access && all_links_support_sysmem_access == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support system memory access.
-- **CRITICAL** when `all_links_support_p2p_atomics == false`
+- **CRITICAL** when `require_p2p_atomics && all_links_support_p2p_atomics == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support P2P atomics.
-- **CRITICAL** when `all_links_support_sysmem_atomics == false`
+- **CRITICAL** when `require_sysmem_atomics && all_links_support_sysmem_atomics == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support system memory atomics.
-- **CRITICAL** when `all_links_support_sli == false`
+- **CRITICAL** when `require_sli && all_links_support_sli == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks do not support SLI.
-- **CRITICAL** when `all_links_support_link == false`
+- **CRITICAL** when `require_link && all_links_support_link == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks are not reported as supported (Link capability).
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
