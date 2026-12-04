@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
@@ -146,6 +147,19 @@ var (
 // architectures report the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
+// dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
+// the node. The NVLink ones come in a shared-fabric variant for GB200, GB300 and
+// VR and a node-scoped one for the other architectures.
+func dcgmHealthOffByDefault(sharedFabric bool) map[string]health.SkipReason {
+	out := make(map[string]health.SkipReason)
+	for _, cd := range dcgmhealth.Checks() {
+		if (sharedFabric && slices.Contains(cd.Architectures, "GB200")) || (!sharedFabric && slices.Contains(cd.Architectures, "H100")) {
+			out[cd.ID] = health.CheckDisabled
+		}
+	}
+	return out
+}
+
 // Each fixture node reports exactly its expected non-PASS results, passes
 // every other check it runs, and skips only checks its architecture, cadence,
 // execution context, or config rules out. A collection regression therefore
@@ -180,9 +194,10 @@ func TestRunFixtureVerdicts(t *testing.T) {
 					skipped[s.CheckID] = s.SkipReason
 				}
 			}
-			wantSkips := map[string]health.SkipReason{}
-			if strings.Contains(tc.node.model, "NVIDIA GB") {
-				wantSkips = maps.Clone(experimentalOffByDefault)
+			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
+			wantSkips := dcgmHealthOffByDefault(sharedFabric)
+			if sharedFabric {
+				maps.Copy(wantSkips, experimentalOffByDefault)
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

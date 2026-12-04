@@ -49,10 +49,12 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	"github.com/dsx-ai-factory/health-validation/internal/version"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectbridge"
@@ -92,6 +94,8 @@ func exitCodeForVerdict(nv health.NodeVerdict) int {
 type hostBackend interface {
 	gpuSensors() []collect.Sensor
 	gpuInventory() *gpuinventory.Inventory
+	// setDCGMHealthWatch sets DCGM health sampling for the next DCGM source.
+	setDCGMHealthWatch(*dcgmsource.HealthWatchOptions)
 	// releaseCycle runs after all agent collection calls finish.
 	releaseCycle() error
 	close() error
@@ -114,6 +118,9 @@ type App struct {
 	// stderr-backed slog default honoring --verbose.
 	stderrLogging bool
 	nodeIDSet     bool
+	// noDCGMHealth drops the DCGM health domains from collection. collect
+	// writes per-GPU health under the node target, which replay cannot read back.
+	noDCGMHealth bool
 }
 
 // New returns an App wired to the production host backend (NVML and DCGM on
@@ -536,10 +543,14 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	categories, err := collectionCategories(cat, cfg)
+	categories, skipped, err := collectionCategories(cat, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
+	}
+	if len(skipped) > 0 {
+		fmt.Fprintf(stderr, "%s: collect does not read DCGM health, so it leaves out %s; use run or serve to evaluate them\n",
+			a.prog, strings.Join(skipped, ", "))
 	}
 	// Whole categories, not runnable signals: a batch may be evaluated later
 	// under a different cadence or config. So a disabled experimental check's
@@ -553,7 +564,9 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	allSensors, err := a.sensors(cycle, required, xidJournal)
+	collection := *a
+	collection.noDCGMHealth = true
+	allSensors, err := collection.sensors(cycle, required, xidJournal)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: register collect sensors: %v\n", a.prog, err)
 		return exitError
@@ -580,13 +593,16 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Category]bool, error) {
+// collectionCategories returns the categories to collect. It leaves out the
+// DCGM health checks, which collect cannot save for replay, and returns the
+// enabled ones it left out so the caller can say so.
+func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Category]bool, []string, error) {
 	disabled := make(map[string]bool, len(cfg.DisabledChecks))
 	for _, id := range cfg.DisabledChecks {
 		disabled[strings.TrimSpace(id)] = true
 	}
 	wanted := make(map[health.Category]bool)
-	var notEnabled []string
+	var notEnabled, skipped []string
 	if len(cfg.Checks) == 0 {
 		for _, check := range cat.List(catalog.Filter{}) {
 			if disabled[check.ID] {
@@ -598,6 +614,10 @@ func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Categor
 				notEnabled = append(notEnabled, check.ID)
 				continue
 			}
+			if dcgmhealth.IsCheck(check.ID) {
+				skipped = append(skipped, check.ID)
+				continue
+			}
 			wanted[check.Category] = true
 		}
 	} else {
@@ -607,24 +627,36 @@ func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Categor
 			}
 			check, err := cat.Get(checkID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if cfg.experimentalOff(check) {
 				notEnabled = append(notEnabled, checkID)
+				continue
+			}
+			if dcgmhealth.IsCheck(checkID) {
+				skipped = append(skipped, checkID)
 				continue
 			}
 			wanted[check.Category] = true
 		}
 	}
 	if len(wanted) == 0 {
+		// Name the cause: the selection is not empty, its checks are off or
+		// belong to run and serve.
+		var causes []string
 		if len(notEnabled) > 0 {
-			// Name the cause: the selection is not empty, its checks are off.
-			return nil, fmt.Errorf("config selects no checks to collect (experimental checks not enabled: %s; enable them under experimental in the config)",
-				strings.Join(notEnabled, ", "))
+			causes = append(causes, fmt.Sprintf("experimental checks not enabled: %s; enable them under experimental in the config",
+				strings.Join(notEnabled, ", ")))
 		}
-		return nil, fmt.Errorf("config selects no checks to collect")
+		if len(skipped) > 0 {
+			causes = append(causes, fmt.Sprintf("collect does not read DCGM health: %s; use run or serve", strings.Join(skipped, ", ")))
+		}
+		if len(causes) > 0 {
+			return nil, nil, fmt.Errorf("config selects no checks to collect (%s)", strings.Join(causes, "; "))
+		}
+		return nil, nil, fmt.Errorf("config selects no checks to collect")
 	}
-	return wanted, nil
+	return wanted, skipped, nil
 }
 
 func collectionSensors(sensors []toolkit.Sensor, categories map[health.Category]bool) ([]toolkit.Sensor, error) {

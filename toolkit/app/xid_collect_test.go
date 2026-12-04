@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/xid"
 	"github.com/dsx-ai-factory/health-validation/collect"
@@ -130,7 +132,8 @@ type busHost struct {
 	fakeHost
 }
 
-func (h busHost) gpuInventory() *gpuinventory.Inventory { return h.inventory }
+func (busHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
+func (h busHost) gpuInventory() *gpuinventory.Inventory           { return h.inventory }
 
 // The Xid adapter names GPUs from the inventory discovery read, without a
 // second read; a GPU the inventory does not name keeps its PCI address.

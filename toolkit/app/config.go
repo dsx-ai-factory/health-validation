@@ -19,6 +19,7 @@ import (
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 )
 
@@ -54,6 +55,7 @@ type Config struct {
 	DisabledChecks           []string                  `yaml:"disabled_checks"`
 	Experimental             ExperimentalConfig        `yaml:"experimental"`
 	Metrics                  MetricsConfig             `yaml:"metrics"`
+	DCGMHealth               DCGMHealthConfig          `yaml:"dcgm_health"`
 	CollectionTimeoutSeconds int                       `yaml:"collection_timeout_seconds"`
 }
 
@@ -104,6 +106,38 @@ type MetricsConfig struct {
 	Endpoint           string            `yaml:"endpoint"`
 	TimeoutSeconds     int               `yaml:"timeout_seconds"`
 	Enabled            bool              `yaml:"enabled"`
+}
+
+// DCGMHealthConfig sets how DCGM samples health for the dcgm_health_* checks.
+// Zero keeps DCGM's 30 second interval and 10 minute retention. Set the
+// interval to match how often a consumer polls, since a check sees only what
+// DCGM has sampled.
+//
+//	dcgm_health:
+//	  update_interval_seconds: 10
+//	  max_keep_age_seconds: 600
+type DCGMHealthConfig struct {
+	UpdateIntervalSeconds int `yaml:"update_interval_seconds"`
+	MaxKeepAgeSeconds     int `yaml:"max_keep_age_seconds"`
+}
+
+func (c DCGMHealthConfig) validate(path string) error {
+	if c.UpdateIntervalSeconds < 0 || c.UpdateIntervalSeconds > maxCollectionTimeoutSeconds {
+		return fmt.Errorf("config %s: dcgm_health.update_interval_seconds must be between 0 and %d, got %d",
+			path, maxCollectionTimeoutSeconds, c.UpdateIntervalSeconds)
+	}
+	if c.MaxKeepAgeSeconds < 0 || c.MaxKeepAgeSeconds > maxCollectionTimeoutSeconds {
+		return fmt.Errorf("config %s: dcgm_health.max_keep_age_seconds must be between 0 and %d, got %d",
+			path, maxCollectionTimeoutSeconds, c.MaxKeepAgeSeconds)
+	}
+	return nil
+}
+
+func (c DCGMHealthConfig) watchOptions() *dcgmsource.HealthWatchOptions {
+	return &dcgmsource.HealthWatchOptions{
+		UpdateInterval: time.Duration(c.UpdateIntervalSeconds) * time.Second,
+		MaxKeepAge:     time.Duration(c.MaxKeepAgeSeconds) * time.Second,
+	}
 }
 
 // DefaultMetricsTimeout bounds the OTLP export when the operator sets no
@@ -184,6 +218,9 @@ func LoadConfig(path string) (*Config, error) {
 			path, maxCollectionTimeoutSeconds, cfg.CollectionTimeoutSeconds)
 	}
 	if err := cfg.Metrics.validate(path); err != nil {
+		return nil, err
+	}
+	if err := cfg.DCGMHealth.validate(path); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

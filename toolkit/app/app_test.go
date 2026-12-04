@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -38,17 +40,26 @@ const testNodeID = "node-123"
 
 func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.T) {
 	cat := catalog.New()
-	categories, err := collectionCategories(cat, &Config{})
+	categories, _, err := collectionCategories(cat, &Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(categories) != len(cat.Categories()) {
-		t.Fatalf("categories = %v, want every built-in domain %v", categories, cat.Categories())
+	// A domain whose checks are all experimental is off until the config enables one.
+	want := 0
+	for _, category := range cat.Categories() {
+		if slices.ContainsFunc(cat.List(catalog.Filter{}), func(cd *health.CheckDefinition) bool {
+			return cd.Category == category && cd.MaturityLevel != health.Experimental
+		}) {
+			want++
+		}
+	}
+	if len(categories) != want {
+		t.Fatalf("categories = %v, want every built-in domain with a stable check (%d of %v)", categories, want, cat.Categories())
 	}
 }
 
 func TestCollectionCategories(t *testing.T) {
-	categories, err := collectionCategories(catalog.New(), &Config{
+	categories, _, err := collectionCategories(catalog.New(), &Config{
 		Checks: map[string]map[string]any{
 			"gpu_count":     {},
 			"nvlink_active": {},
@@ -496,6 +507,7 @@ func (h fakeHost) gpuSensors() []collect.Sensor {
 	return []collect.Sensor{gpuSpySensor{called: h.b.called}}
 }
 
+func (fakeHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (h fakeHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) {
 		return inventoryReader{gpus: 4, model: "NVIDIA GB200", driver: h.driver}, nil
@@ -531,7 +543,10 @@ func (r inventoryReader) Read(context.Context) (*observation.GPUInventorySnapsho
 // panicHost ensures invalid input returns before touching the host backend.
 type panicHost struct{}
 
-func (panicHost) gpuSensors() []collect.Sensor          { panic("unexpected GPU sensor access") }
+func (panicHost) gpuSensors() []collect.Sensor { panic("unexpected GPU sensor access") }
+func (panicHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {
+	panic("unexpected DCGM health watch")
+}
 func (panicHost) gpuInventory() *gpuinventory.Inventory { panic("unexpected GPU inventory access") }
 func (panicHost) releaseCycle() error                   { panic("unexpected host cycle release") }
 func (panicHost) close() error                          { panic("unexpected host backend close") }
@@ -986,6 +1001,7 @@ func (h erroringHost) gpuSensors() []collect.Sensor {
 	return []collect.Sensor{gpuSpySensor{called: h.b.called}}
 }
 
+func (erroringHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (erroringHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) { return inventoryReader{}, nil })
 }

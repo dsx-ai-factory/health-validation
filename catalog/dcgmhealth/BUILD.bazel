@@ -1,0 +1,27 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "dcgmhealth",
+    srcs = [
+        "checks.go",
+        "codes.go",
+        "measurement.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth",
+    visibility = ["//visibility:public"],
+    deps = ["//catalog/health"],
+)
+
+go_test(
+    name = "dcgmhealth_test",
+    srcs = [
+        "checks_test.go",
+        "export_test.go",
+    ],
+    embed = [":dcgmhealth"],
+    deps = [
+        "//catalog",
+        "//catalog/health",
+        "//catalog/nvlink",
+    ],
+)

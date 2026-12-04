@@ -4,6 +4,390 @@
 
 NVLink covers NVLink interconnect health: replay counters, link errors, and fabric state.
 
+## DCGM Health: nvlink crc error threshold
+
+`dcgm_health_nvlink_crc_error_threshold`
+
+Reports DCGM error code DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70) from the NVLink health system of each GPU: NVLink CRC errors exceed the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `70 in dcgm_nvlink_codes && dcgm_nvlink_codes[70] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: NVLink CRC errors exceed the threshold (DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `70 in dcgm_nvlink_codes && dcgm_nvlink_codes[70] >= 10 && dcgm_nvlink_codes[70] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: NVLink CRC errors exceed the threshold (DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink crc error threshold (shared fabric)
+
+`dcgm_health_nvlink_crc_error_threshold_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70) from the NVLink health system of each GPU: NVLink CRC errors exceed the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `70 in dcgm_nvlink_codes && dcgm_nvlink_codes[70] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: NVLink CRC errors exceed the threshold (DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `70 in dcgm_nvlink_codes && dcgm_nvlink_codes[70] >= 10 && dcgm_nvlink_codes[70] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: NVLink CRC errors exceed the threshold (DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink down
+
+`dcgm_health_nvlink_down`
+
+Reports DCGM error code DCGM_FR_NVLINK_DOWN (14) from the NVLink health system of each GPU: an NVLink is down. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `14 in dcgm_nvlink_codes && dcgm_nvlink_codes[14] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an NVLink is down (DCGM_FR_NVLINK_DOWN (14)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `14 in dcgm_nvlink_codes && dcgm_nvlink_codes[14] >= 10 && dcgm_nvlink_codes[14] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an NVLink is down (DCGM_FR_NVLINK_DOWN (14)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink down (shared fabric)
+
+`dcgm_health_nvlink_down_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_DOWN (14) from the NVLink health system of each GPU: an NVLink is down. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `14 in dcgm_nvlink_codes && dcgm_nvlink_codes[14] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an NVLink is down (DCGM_FR_NVLINK_DOWN (14)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `14 in dcgm_nvlink_codes && dcgm_nvlink_codes[14] >= 10 && dcgm_nvlink_codes[14] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an NVLink is down (DCGM_FR_NVLINK_DOWN (14)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink effective ber threshold
+
+`dcgm_health_nvlink_effective_ber_threshold`
+
+Reports DCGM error code DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119) from the NVLink health system of each GPU: the NVLink effective bit error rate exceeds the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `119 in dcgm_nvlink_codes && dcgm_nvlink_codes[119] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink effective bit error rate exceeds the threshold (DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `119 in dcgm_nvlink_codes && dcgm_nvlink_codes[119] >= 10 && dcgm_nvlink_codes[119] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink effective bit error rate exceeds the threshold (DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink effective ber threshold (shared fabric)
+
+`dcgm_health_nvlink_effective_ber_threshold_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119) from the NVLink health system of each GPU: the NVLink effective bit error rate exceeds the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `119 in dcgm_nvlink_codes && dcgm_nvlink_codes[119] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink effective bit error rate exceeds the threshold (DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `119 in dcgm_nvlink_codes && dcgm_nvlink_codes[119] >= 10 && dcgm_nvlink_codes[119] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink effective bit error rate exceeds the threshold (DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink error critical
+
+`dcgm_health_nvlink_error_critical`
+
+Reports DCGM error code DCGM_FR_NVLINK_ERROR_CRITICAL (71) from the NVLink health system of each GPU: an NVLink error occurred on a field that should always be 0. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `71 in dcgm_nvlink_codes && dcgm_nvlink_codes[71] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an NVLink error occurred on a field that should always be 0 (DCGM_FR_NVLINK_ERROR_CRITICAL (71)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `71 in dcgm_nvlink_codes && dcgm_nvlink_codes[71] >= 10 && dcgm_nvlink_codes[71] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an NVLink error occurred on a field that should always be 0 (DCGM_FR_NVLINK_ERROR_CRITICAL (71)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink error critical (shared fabric)
+
+`dcgm_health_nvlink_error_critical_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_ERROR_CRITICAL (71) from the NVLink health system of each GPU: an NVLink error occurred on a field that should always be 0. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `71 in dcgm_nvlink_codes && dcgm_nvlink_codes[71] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: an NVLink error occurred on a field that should always be 0 (DCGM_FR_NVLINK_ERROR_CRITICAL (71)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `71 in dcgm_nvlink_codes && dcgm_nvlink_codes[71] >= 10 && dcgm_nvlink_codes[71] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: an NVLink error occurred on a field that should always be 0 (DCGM_FR_NVLINK_ERROR_CRITICAL (71)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink error threshold
+
+`dcgm_health_nvlink_error_threshold`
+
+Reports DCGM error code DCGM_FR_NVLINK_ERROR_THRESHOLD (13) from the NVLink health system of each GPU: the NVLink error rate is unacceptable. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `13 in dcgm_nvlink_codes && dcgm_nvlink_codes[13] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink error rate is unacceptable (DCGM_FR_NVLINK_ERROR_THRESHOLD (13)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `13 in dcgm_nvlink_codes && dcgm_nvlink_codes[13] >= 10 && dcgm_nvlink_codes[13] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink error rate is unacceptable (DCGM_FR_NVLINK_ERROR_THRESHOLD (13)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink error threshold (shared fabric)
+
+`dcgm_health_nvlink_error_threshold_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_ERROR_THRESHOLD (13) from the NVLink health system of each GPU: the NVLink error rate is unacceptable. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `13 in dcgm_nvlink_codes && dcgm_nvlink_codes[13] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink error rate is unacceptable (DCGM_FR_NVLINK_ERROR_THRESHOLD (13)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `13 in dcgm_nvlink_codes && dcgm_nvlink_codes[13] >= 10 && dcgm_nvlink_codes[13] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink error rate is unacceptable (DCGM_FR_NVLINK_ERROR_THRESHOLD (13)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink symbol ber threshold
+
+`dcgm_health_nvlink_symbol_ber_threshold`
+
+Reports DCGM error code DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121) from the NVLink health system of each GPU: the NVLink symbol bit error rate exceeds the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `121 in dcgm_nvlink_codes && dcgm_nvlink_codes[121] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink symbol bit error rate exceeds the threshold (DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `121 in dcgm_nvlink_codes && dcgm_nvlink_codes[121] >= 10 && dcgm_nvlink_codes[121] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink symbol bit error rate exceeds the threshold (DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+
+## DCGM Health: nvlink symbol ber threshold (shared fabric)
+
+`dcgm_health_nvlink_symbol_ber_threshold_shared_fabric`
+
+Reports DCGM error code DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121) from the NVLink health system of each GPU: the NVLink symbol bit error rate exceeds the threshold. WARN is WARNING and FAIL is CRITICAL. Overlaps the nvlink_* checks, which read link state and fabric rather than DCGM's error history.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`DOMAIN`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_nvlink_codes`</nobr>, <nobr>`dcgm_nvlink_incidents`</nobr>, <nobr>`dcgm_nvlink_result`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `121 in dcgm_nvlink_codes && dcgm_nvlink_codes[121] >= 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the NVLink symbol bit error rate exceeds the threshold (DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121)). $\{dcgm_nvlink_incidents\}
+- **WARNING** when `121 in dcgm_nvlink_codes && dcgm_nvlink_codes[121] >= 10 && dcgm_nvlink_codes[121] < 20`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the NVLink symbol bit error rate exceeds the threshold (DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121)). $\{dcgm_nvlink_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_nvlink_result == -1`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
+  - Action: operational state `monitor`
+
+**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+
+## DCGM Health: nvlink code not described by the catalog
+
+`dcgm_health_unknown_nvlink`
+
+Reports DCGM error codes from the nvlink health systems that no Health Validation check covers and that the Xid checks do not already report. WARN and FAIL are both WARNING, because the catalog cannot say what the code needs.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_unknown_codes`</nobr> |
+
+**Rules**
+
+- **WARNING** when `dcgm_unknown_codes.exists(c, dcgm_unknown_codes[c] >= 10)`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reported an error code Health Validation has no check for, so it recommends no action. Code and result: $\{dcgm_unknown_codes\}
+
+**Recommended action:** operational state `monitor`
+
 ## NVLink Active Links
 
 `nvlink_active`

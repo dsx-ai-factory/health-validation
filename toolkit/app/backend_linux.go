@@ -17,6 +17,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	dcgmsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/dcgm"
 	nvmlsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/nvml"
+	"github.com/dsx-ai-factory/health-validation/collect/signals/dcgmhealth"
 	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	nvmlsource "github.com/dsx-ai-factory/health-validation/collect/source/nvml"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
@@ -30,17 +31,19 @@ import (
 // verdict.
 //
 // The GPU domain reads DCGM through a hostengine already running on the node,
+// including its passive-health report when a dcgm_health_* check is enabled,
 // and NVML only for compute processes. The NVLink domain reads fabric
 // registration from DCGM, and links, P2P, and fabric health from NVML. Neither
 // falls back to the other: an unreachable hostengine fails the DCGM-backed
 // checks.
 type nvmlHost struct {
-	inventory *gpuinventory.Inventory
-	dcgm      *recoveringDCGMSensor
 	// inst is the collect NVML instance, once opened; processes reads through it.
 	inst           nvmlsource.Instance
 	nvmlSensor     collect.Sensor
 	nvmlSensorInst nvmlsource.Instance
+	inventory      *gpuinventory.Inventory
+	dcgm           *recoveringDCGMSensor
+	healthWatch    *dcgmsource.HealthWatchOptions
 	gpu            []collect.Sensor
 	mu             sync.Mutex
 }
@@ -59,23 +62,26 @@ func dcgmStandaloneOptions() (dcgmsource.StandaloneOptions, error) {
 }
 
 func newHostBackend() hostBackend {
-	dcgm := &recoveringDCGMSensor{
-		signals: slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals),
+	h := &nvmlHost{}
+	h.dcgm = &recoveringDCGMSensor{
+		signals: slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals, dcgmhealth.All()),
 		open: func() (collect.Sensor, func() error, func() bool, error) {
 			options, err := dcgmStandaloneOptions()
 			if err != nil {
 				return nil, nil, nil, err
 			}
+			h.mu.Lock()
+			options.HealthWatch = h.healthWatch
+			h.mu.Unlock()
 			source := dcgmsource.NewStandaloneSource(options)
-			sensor, err := dcgmsensor.New(source, slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs()...)
+			sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs()...)
 			if err != nil {
 				return nil, nil, nil, err
 			}
 			return sensor, source.Close, source.Closed, nil
 		},
 	}
-	h := &nvmlHost{dcgm: dcgm}
-	h.gpu = []collect.Sensor{dcgm, nvmlGPUSensor{host: h}}
+	h.gpu = []collect.Sensor{h.dcgm, nvmlGPUSensor{host: h}}
 	h.inventory = gpuinventory.New(gpuinventory.OpenNVML(h.instance))
 	return h
 }
@@ -119,6 +125,13 @@ func (h *nvmlHost) sharedNVMLSensor() (collect.Sensor, error) {
 }
 
 func (h *nvmlHost) gpuSensors() []collect.Sensor { return h.gpu }
+
+func (h *nvmlHost) setDCGMHealthWatch(watch *dcgmsource.HealthWatchOptions) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.healthWatch = watch
+}
+
 func (h *nvmlHost) gpuInventory() *gpuinventory.Inventory {
 	h.mu.Lock()
 	defer h.mu.Unlock()

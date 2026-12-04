@@ -20,6 +20,29 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   verdict schema from the running service instead of keeping a copy of
   `verdict.proto`. `docs/agent-mode.md` describes it.
   ([#370](https://github.com/dsx-ai-factory/health-validation/pull/370))
+- Experimental checks, one per DCGM error code (`dcgm_health_row_remap_failure`,
+  `dcgm_health_pci_replay_rate`, `dcgm_health_gpu_recovery_reboot` and others),
+  evaluate DCGM's passive-health report for every GPU in `run` and `serve`, in
+  the gpu, nvlink and pcie categories. `dcgm_health_unknown_gpu`, `_nvlink` and
+  `_pcie` report the codes no check covers, with their number, so a hostengine
+  newer than the catalog does not read as PASS. Every result, PASS included,
+  names the GPU by UUID and PCI address in `observed_values`. They are off unless
+  the config enables them under `experimental`. A collection failure on one GPU
+  affects only that GPU, which keeps any fault it reported. A failure no GPU
+  owns, such as one system's error or a fault on a non-GPU entity like an IMEX
+  domain, is reported once as a separate UNKNOWN result, and every GPU keeps its
+  own results; a group DCGM may have truncated reports UNKNOWN for systems with
+  no incident. Error messages include the DCGM status. PCIe, NVLink, thermal and
+  power checks report INFO, without a drain, during a watch warm-up grace period
+  of one minute; use `serve` for repeated evaluations, since a one-shot `run`
+  always starts one. The driver recovery checks need DCGM 4.5.0 or later, and
+  start with `restart_os` for a reboot request and `stop_p2p_traffic` for a P2P
+  drain, as `gpu_xid_154` does. The NVLink checks are node-scoped on A100, H100,
+  H200, B200 and B300, and `_shared_fabric` variants run on GB200, GB300 and VR
+  with `nvlink_fabric_health`'s hold policy. `collect` leaves these checks out,
+  with a note pointing to `run` or `serve`.
+  The new `dcgm_health` config block sets `update_interval_seconds` and
+  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
   remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
   needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))
@@ -39,6 +62,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   subcode checks instead of being treated as nonfatal events. Process
   attribution remains absent when the PID is unknown.
   ([#406](https://github.com/dsx-ai-factory/health-validation/pull/406))
+- `Catalog.Register` validates CEL rules and message placeholders against
+  each check's required signals and thresholds. Registration rejects invalid
+  CEL, undeclared names, names shared by a signal and a threshold, and rule
+  result types that cannot yield a boolean. Evaluation uses the declared inputs
+  and requires a boolean result. To fix an invalid custom check, declare and
+  supply every signal its rules or messages use. Give thresholds distinct names
+  and update their references in rules, messages, and override configuration.
+  Write each rule as a boolean condition. An invalid check makes `run` and
+  `collect` exit `2` before collecting check signals, and makes `serve` exit
+  `2` before listening. `run` discovers GPU architecture before registration.
+  ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+
+### Fixes
+
 - `Catalog.Register` validates CEL rules and message placeholders against
   each check's required signals and thresholds. Registration rejects invalid
   CEL, undeclared names, names shared by a signal and a threshold, and rule

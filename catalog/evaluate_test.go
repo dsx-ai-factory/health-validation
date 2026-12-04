@@ -216,6 +216,12 @@ func TestEvaluateAll_AbsentCategoryChecksSkipSensorMissing(t *testing.T) {
 					v.CheckID, v.SkipDetail)
 			}
 		case health.DeploymentUnsupported:
+		case health.ArchitectureUnsupported:
+			// A variant for other architectures, such as the node-scoped DCGM
+			// NVLink checks on GB200, which uses the shared-fabric ones.
+			if cd, err := cat.Get(v.CheckID); err != nil || slices.Contains(cd.Architectures, "GB200") {
+				t.Errorf("CheckID %q skipped for architecture but applies to GB200", v.CheckID)
+			}
 		case health.CheckDisabled:
 			// Nothing here is disabled by the operator, so this is the
 			// experimental gate, decided before any sensor question.

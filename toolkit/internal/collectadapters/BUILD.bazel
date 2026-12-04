@@ -6,6 +6,7 @@ go_library(
     name = "collectadapters",
     srcs = [
         "adapters.go",
+        "dcgmhealth.go",
         "infiniband.go",
         "xid.go",
     ],
@@ -13,6 +14,7 @@ go_library(
     visibility = ["//toolkit:__subpackages__"],
     deps = [
         "//catalog/cpu",
+        "//catalog/dcgmhealth",
         "//catalog/gpu",
         "//catalog/health",
         "//catalog/infiniband",
@@ -20,6 +22,7 @@ go_library(
         "//catalog/nvlink",
         "//catalog/xid",
         "//collect/observation",
+        "//collect/signals/dcgmhealth",
         "//collect/signals/xid",
         "//toolkit/observations",
     ],
@@ -29,6 +32,7 @@ go_test(
     name = "collectadapters_test",
     srcs = [
         "adapters_test.go",
+        "dcgmhealth_test.go",
         "infiniband_test.go",
         "xid_test.go",
     ],
@@ -36,6 +40,7 @@ go_test(
     deps = [
         "//catalog",
         "//catalog/cpu",
+        "//catalog/dcgmhealth",
         "//catalog/gpu",
         "//catalog/health",
         "//catalog/infiniband",
@@ -45,11 +50,13 @@ go_test(
         "//collect",
         "//collect/observation",
         "//collect/signals/cpu",
+        "//collect/signals/dcgmhealth",
         "//collect/signals/gpu",
         "//collect/signals/infiniband",
         "//collect/signals/xid",
         "//toolkit/internal/gpuinventory",
         "//toolkit/observations",
+        "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
