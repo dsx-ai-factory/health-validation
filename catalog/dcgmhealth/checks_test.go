@@ -466,6 +466,63 @@ func TestInsufficientHistoryIsInfoWithoutDrain(t *testing.T) {
 	}
 }
 
+// A hostengine that predates the driver system accepts its watch without
+// evaluating it. The adapter's unevaluated result reads as INFO with no drain,
+// naming the release the system needs, and a reported fault still wins.
+func TestUnevaluatedSystemIsInfoWithoutDrain(t *testing.T) {
+	checked := 0
+	for _, c := range dcgmhealth.CodeTable() {
+		if c.System != dcgmhealth.SystemDriver {
+			continue
+		}
+		checked++
+		check := "dcgm_health_" + c.Name
+		unevaluated := gpuMeasurements("GPU-A", "0000:19:00.0", map[dcgmhealth.System]reading{dcgmhealth.SystemDriver: {"The hostengine runs DCGM 4.4.2.", dcgmhealth.ResultUnevaluated, 0}})
+		got := verdictsFor(t, "GB200", check, unevaluated...)
+		if len(got) != 1 || got[0].Severity != health.Info || got[0].RecommendedAction.OperationalState == health.OperationalDrain {
+			t.Fatalf("%s verdicts = %+v, want one INFO that does not drain", check, got)
+		}
+		for _, want := range []string{"GPU-A", "DCGM 4.5.0 or later", "DCGM 4.4.2"} {
+			if !strings.Contains(got[0].Messages[0], want) {
+				t.Errorf("%s message %q missing %q", check, got[0].Messages[0], want)
+			}
+		}
+		faulted := gpuMeasurements("GPU-A", "0000:19:00.0", map[dcgmhealth.System]reading{dcgmhealth.SystemDriver: {"requested", dcgmhealth.ResultFail, c.Number}})
+		if got := verdictsFor(t, "GB200", check, faulted...); len(got) != 1 || got[0].Severity != health.Critical {
+			t.Errorf("%s with a FAIL = %+v, want CRITICAL", check, got)
+		}
+	}
+	if checked != 5 {
+		t.Errorf("driver checks = %d, want 5", checked)
+	}
+}
+
+// Only a hostengine known to predate a system's first evaluating release
+// leaves it unevaluated: a version that cannot be read is not taken as too old.
+func TestUnevaluated(t *testing.T) {
+	for _, tc := range []struct {
+		system  dcgmhealth.System
+		version string
+		want    bool
+	}{
+		{dcgmhealth.SystemDriver, "4.4.2", true},
+		{dcgmhealth.SystemDriver, "3.3.9", true},
+		{dcgmhealth.SystemDriver, "4.4.2-1", true},
+		{dcgmhealth.SystemDriver, "4.5.0", false},
+		{dcgmhealth.SystemDriver, "4.10.0", false},
+		{dcgmhealth.SystemDriver, "5.0.0", false},
+		{dcgmhealth.SystemDriver, "", false},
+		{dcgmhealth.SystemDriver, "4.4", false},
+		{dcgmhealth.SystemDriver, "unknown", false},
+		{dcgmhealth.SystemMemory, "3.0.0", false},
+		{"unknown", "3.0.0", false},
+	} {
+		if got := dcgmhealth.Unevaluated(tc.system, tc.version); got != tc.want {
+			t.Errorf("Unevaluated(%s, %q) = %v, want %v", tc.system, tc.version, got, tc.want)
+		}
+	}
+}
+
 func TestIsCheck(t *testing.T) {
 	for _, cd := range dcgmhealth.Checks() {
 		if !dcgmhealth.IsCheck(cd.ID) {

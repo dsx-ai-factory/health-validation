@@ -277,6 +277,10 @@ message DcgmHealthReport {
   map<uint64, CollectionError> system_errors = 11;
   // Each native check keeps its entities, result, and history together.
   repeated DcgmHealthGroupResult group_results = 15;
+  // DCGM release of the connected hostengine, such as "4.5.0", from its build
+  // information. Empty when it could not be read. A hostengine older than 4.5.0
+  // accepts the driver system's watch without evaluating it.
+  string hostengine_version = 16;
 }
 
 // DcgmHealthGroupResult describes the native check for one requested entity kind.

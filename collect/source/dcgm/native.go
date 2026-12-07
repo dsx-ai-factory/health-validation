@@ -23,6 +23,9 @@ type nativeAPI interface {
 	// WatchHealth constructs a configured watch; Read creates its native group
 	// lazily and retains ownership when failed setup needs later cleanup.
 	WatchHealth(uint64, *uint) (healthWatch, error)
+	// HostengineBuildInfo returns the connected hostengine's build information,
+	// key:value pairs such as "version:4.5.0;arch:x86_64".
+	HostengineBuildInfo() (string, error)
 }
 
 // healthWatch manages an optional native health group separately from the shared client.

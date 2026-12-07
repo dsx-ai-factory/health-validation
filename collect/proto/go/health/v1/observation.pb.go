@@ -2246,9 +2246,13 @@ type DcgmHealthReport struct {
 	// These systems are excluded from systems_without_targets.
 	SystemErrors map[uint64]*CollectionError `protobuf:"bytes,11,rep,name=system_errors,json=systemErrors,proto3" json:"system_errors,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Each native check keeps its entities, result, and history together.
-	GroupResults  []*DcgmHealthGroupResult `protobuf:"bytes,15,rep,name=group_results,json=groupResults,proto3" json:"group_results,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GroupResults []*DcgmHealthGroupResult `protobuf:"bytes,15,rep,name=group_results,json=groupResults,proto3" json:"group_results,omitempty"`
+	// DCGM release of the connected hostengine, such as "4.5.0", from its build
+	// information. Empty when it could not be read. A hostengine older than 4.5.0
+	// accepts the driver system's watch without evaluating it.
+	HostengineVersion string `protobuf:"bytes,16,opt,name=hostengine_version,json=hostengineVersion,proto3" json:"hostengine_version,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *DcgmHealthReport) Reset() {
@@ -2314,6 +2318,13 @@ func (x *DcgmHealthReport) GetGroupResults() []*DcgmHealthGroupResult {
 		return x.GroupResults
 	}
 	return nil
+}
+
+func (x *DcgmHealthReport) GetHostengineVersion() string {
+	if x != nil {
+		return x.HostengineVersion
+	}
+	return ""
 }
 
 // DcgmHealthGroupResult describes the native check for one requested entity kind.
@@ -2946,14 +2957,15 @@ const file_health_v1_observation_proto_rawDesc = "" +
 	"\n" +
 	"uint_value\x18\x05 \x01(\x04H\x00R\tuintValue\x12K\n" +
 	"\x12dcgm_health_report\x18\x06 \x01(\v2\x1b.health.v1.DcgmHealthReportH\x00R\x10dcgmHealthReportB\x06\n" +
-	"\x04kind\"\xf2\x04\n" +
+	"\x04kind\"\xa1\x05\n" +
 	"\x10DcgmHealthReport\x12+\n" +
 	"\x11requested_systems\x18\x02 \x01(\x04R\x10requestedSystems\x12#\n" +
 	"\rcollection_id\x18\b \x01(\tR\fcollectionId\x126\n" +
 	"\x17systems_without_targets\x18\n" +
 	" \x01(\x04R\x15systemsWithoutTargets\x12R\n" +
 	"\rsystem_errors\x18\v \x03(\v2-.health.v1.DcgmHealthReport.SystemErrorsEntryR\fsystemErrors\x12E\n" +
-	"\rgroup_results\x18\x0f \x03(\v2 .health.v1.DcgmHealthGroupResultR\fgroupResults\x1a[\n" +
+	"\rgroup_results\x18\x0f \x03(\v2 .health.v1.DcgmHealthGroupResultR\fgroupResults\x12-\n" +
+	"\x12hostengine_version\x18\x10 \x01(\tR\x11hostengineVersion\x1a[\n" +
 	"\x11SystemErrorsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\x04R\x03key\x120\n" +
 	"\x05value\x18\x02 \x01(\v2\x1a.health.v1.CollectionErrorR\x05value:\x028\x01\",\n" +
