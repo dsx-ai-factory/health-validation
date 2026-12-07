@@ -57,6 +57,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
+- `nvlink_capabilities` no longer judges SLI. NVSwitch systems such as HGX
+  B200 have no SLI bridge, and driver 620 reports the SLI capability as
+  unsupported on healthy links, so the check was CRITICAL on healthy nodes.
+  `all_links_support_sli` is no longer a required signal; the P2P, atomics,
+  system-memory and link rules are unchanged.
+  ([#409](https://github.com/dsx-ai-factory/health-validation/pull/409))
 - Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
   details. Fatal events now count toward CRITICAL verdicts and applicable
   subcode checks instead of being treated as nonfatal events. Process
