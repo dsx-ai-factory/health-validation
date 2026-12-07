@@ -163,7 +163,7 @@ func TestMeasureEmitsEventsAndMarker(t *testing.T) {
 	}
 	require.Equal(t, "NVRM: Xid (PCI:0000:85:00): 13, Graphics SM Global Exception on (GPC 10, TPC 5, SM 0): Multiple Warp Errors",
 		got[xidsignals.Message.ID()+"|c6"].GetValue().GetStringValue())
-	require.Len(t, got, 2*5+6+3+4+6+3+1+5)
+	require.Len(t, got, 2*5+7+3+4+6+3+1+5)
 }
 
 func TestMeasureNVLink5WithUnknownPID(t *testing.T) {
@@ -179,6 +179,21 @@ func TestMeasureNVLink5WithUnknownPID(t *testing.T) {
 	require.Equal(t, "0x00000001", got[xidsignals.NVLink5DebugData.ID()+"|c1"].GetValue().GetStringValue())
 	require.NotContains(t, got, xidsignals.PID.ID()+"|c1")
 	require.NotContains(t, got, xidsignals.ProcessName.ID()+"|c1")
+}
+
+func TestMeasureLinkFatal(t *testing.T) {
+	message := "NVRM: Xid (PCI:0000:01:00): 149, NETIR_LINK_DOWN Link-Fatal XC0 i0 Link 2"
+	got := keyed(t, measure(t, t.Context(), lines(entryLine("c1", entryTime, message))))
+	require.True(t, got[xidsignals.NVLink5LinkFatal.ID()+"|c1"].GetValue().GetBoolValue())
+	require.False(t, got[xidsignals.NVLink5Fatal.ID()+"|c1"].GetValue().GetBoolValue())
+}
+
+func TestMeasureOverflowingFatalLinkReportsFailure(t *testing.T) {
+	message := "NVRM: Xid (PCI:0000:01:00): 149, NETIR_LINK_EVT Fatal XC0 i0 Link 18446744073709551615"
+	got := keyed(t, measure(t, t.Context(), lines(entryLine("c1", entryTime, message))))
+	failure := got[xidsignals.Code.ID()+"|c1"].GetCollectionError()
+	require.Equal(t, observation.CollectionErrorCategoryParseError, failure.GetCategory())
+	require.Equal(t, xidsignals.ReasonInvalidLink, failure.GetSourceError())
 }
 
 func TestMeasureCleanScan(t *testing.T) {

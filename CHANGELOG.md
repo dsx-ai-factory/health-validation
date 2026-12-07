@@ -24,6 +24,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Continuous consumers can open a blocking kernel cursor with `kmsg.OpenFollower`.
+  The Xid parser distinguishes link-fatal reports and recognizes multiword MSE
+  units. InfiniBand counters retain their full unsigned range, and BPF JIT
+  accounting streams the vmalloc file. ([#412](https://github.com/dsx-ai-factory/health-validation/pull/412))
+
 - `HV_DCGM_ADDRESS` sets the DCGM hostengine address for the CLI: an ordered, comma-separated list of `host:port` or `unix:<path>` entries. Each new connection uses the first that answers. `dcgm.StandaloneOptions` gains `Endpoints`, with `dcgm.ParseEndpoints`, and `scan-one-off-evaluate --dcgm-address` accepts the same list. ([#381](https://github.com/dsx-ai-factory/health-validation/pull/381), [#344](https://github.com/dsx-ai-factory/health-validation/issues/344), [#351](https://github.com/dsx-ai-factory/health-validation/issues/351))
 
 ### Features
@@ -31,6 +36,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `--xid-from` and `--xid-to` accept up to six decimal places, such as
   `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
   ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- The built-in `xid.journal` sensor emits `xid.event.nvlink5.link_fatal` for
+  NVLink5 events. Existing complete Xid `WithCollect` claims still supply the
+  entire scan. Claim the new signal to report link-fatal severity from a
+  replacement sensor. ([#412](https://github.com/dsx-ai-factory/health-validation/pull/412))
+
 - `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
   CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
   WARNING until one link reaches `ecc_occurrences` or `repeat_occurrences`.

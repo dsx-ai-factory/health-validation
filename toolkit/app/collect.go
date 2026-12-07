@@ -62,7 +62,8 @@ type CollectAdapter interface {
 // release adding built-in sources never changes which sensor supplies a
 // signal. Each claimed signal must be declared by the sensor, requested by an
 // adapter, and claimed by only one sensor. The Xid signals, and the RDMA
-// link-flap signals, are each claimed all together or not at all. A built-in
+// link-flap signals, are each claimed all together or not at all. An Xid
+// claim may omit NVLink5LinkFatal for compatibility with older sensors. A built-in
 // source left with no requested signals never runs, and built-in adapters read
 // claimed signals from this sensor.
 // To accept per-request Xid bounds in serve, the sensor claiming Xid signals
@@ -489,6 +490,19 @@ func (a *App) registerSources(runner *collectbridge.Runner, adapters []declaredA
 			return nil, err
 		}
 	}
+	// A sensor claiming the original Xid family owns the whole journal scan.
+	// Leave its optional link severity absent, as in batches from older releases.
+	_, hasXid := claimedBy[xidsignals.ScanWindow.ID()]
+	_, hasLinkFatal := claimedBy[xidsignals.NVLink5LinkFatal.ID()]
+	if hasXid && !hasLinkFatal {
+		isLinkFatal := func(id string) bool { return id == xidsignals.NVLink5LinkFatal.ID() }
+		requested = slices.DeleteFunc(requested, isLinkFatal)
+		for i := range bindings {
+			if bindings[i].Name == health.Xid.String() {
+				bindings[i].Signals = slices.DeleteFunc(bindings[i].Signals, isLinkFatal)
+			}
+		}
+	}
 	unclaimed := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { _, ok := claimedBy[id]; return ok })
 	for _, source := range builtinSources {
 		owns := false
@@ -527,6 +541,11 @@ var wholeClaimFamilies = []struct {
 // Claims are deduped first so a repeated ID cannot stand in for a missing one.
 func checkWholeClaims(source collectSource) error {
 	claims := slices.Compact(slices.Sorted(slices.Values(source.claims)))
+	// Treat the optional severity as covered for validation only. The sensor
+	// will still receive exactly the signals it explicitly claimed.
+	if slices.Contains(claims, xidsignals.ScanWindow.ID()) && !slices.Contains(claims, xidsignals.NVLink5LinkFatal.ID()) {
+		claims = append(claims, xidsignals.NVLink5LinkFatal.ID())
+	}
 	for _, family := range wholeClaimFamilies {
 		n := 0
 		for _, id := range claims {
