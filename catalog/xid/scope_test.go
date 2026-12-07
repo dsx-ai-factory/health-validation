@@ -102,6 +102,7 @@ func TestScopeGroupKeepsSequenceRange(t *testing.T) {
 		{"three lines", []xid.XidEvent{line(1), recovery, line(3), line(4)}, 3, 1, 4},
 		{"delivered out of order", []xid.XidEvent{line(5), recovery, line(1)}, 2, 1, 5},
 		{"no positions", []xid.XidEvent{line(0), line(0)}, 2, 0, 0},
+		{"first line has no position", []xid.XidEvent{line(0), line(4), line(2)}, 3, 2, 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,6 +115,18 @@ func TestScopeGroupKeepsSequenceRange(t *testing.T) {
 			if e.Count != tt.wantCount || e.Sequence != tt.wantFirst || e.LastSequence != tt.wantEnd {
 				t.Errorf("count, sequence, last_sequence = %d, %d, %d, want %d, %d, %d",
 					e.Count, e.Sequence, e.LastSequence, tt.wantCount, tt.wantFirst, tt.wantEnd)
+			}
+			// last_sequence is on the wire only for a range of positions.
+			b, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(b, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := wire["last_sequence"]; ok != (tt.wantEnd != 0) {
+				t.Errorf("event JSON = %s, want last_sequence present: %t", b, tt.wantEnd != 0)
 			}
 		})
 	}
