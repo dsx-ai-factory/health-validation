@@ -57,6 +57,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
+- A grouped Xid event in `observed_values.events` keeps where its lines end:
+  `last_sequence` is the latest line's `sequence`, and `sequence` the
+  earliest. Before, a group kept only its first line's `sequence`, so a
+  consumer could not tell that a repeated line came after another event in the
+  same window.
 - Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
   details. Fatal events now count toward CRITICAL verdicts and applicable
   subcode checks instead of being treated as nonfatal events. Process
