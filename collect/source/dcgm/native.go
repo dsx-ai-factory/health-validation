@@ -19,6 +19,9 @@ type nativeAPI interface {
 	// WatchMetrics returns one-pass cleanup on success. On failure it attempts
 	// rollback, joins setup and cleanup errors, and returns no cleanup function.
 	WatchMetrics([]metricWatchGroup) (func() error, error)
+	// RefreshMetrics samples every watched field once so new watches have a
+	// cached value. It does nothing for live reads.
+	RefreshMetrics() error
 	ReadGPUMetrics(uint, []string) (map[string]FieldValue, error)
 	// WatchHealth constructs a configured watch; Read creates its native group
 	// lazily and retains ownership when failed setup needs later cleanup.

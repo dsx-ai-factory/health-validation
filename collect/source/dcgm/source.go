@@ -72,8 +72,7 @@ type StandaloneOptions struct {
 	// LiveMetrics reads metric fields from the driver on each read instead of
 	// the hostengine's cache. A cached sample can be as old as the watch
 	// interval of whichever client already watches the field, since a new
-	// watch does not trigger a sample. DCGM fails the whole read if any
-	// requested field does not support live reads.
+	// watch does not trigger a sample for an already-watched field.
 	LiveMetrics bool
 }
 
@@ -112,7 +111,7 @@ type Source struct {
 	initializationFailure      error
 	initializationFailureCycle *collect.Cycle
 	processMode                *sessionMode
-	metricWatchSignals         []string
+	metricFamilies             map[string][]string
 	healthSystems              uint64
 	watchRegistrationFrozen    atomic.Bool
 	closed                     atomic.Bool
@@ -121,14 +120,15 @@ type Source struct {
 
 // clientSession owns the client reference and watches for one successful Init.
 type clientSession struct {
-	metricWatchError        error
+	metricWatches           map[string]metricWatch
 	connectionFailure       error
+	refreshFailure          error
 	gpuHealthWatches        map[uint]healthWatch
 	pendingGPUHealthCleanup map[uint]healthWatch
 	switchHealthWatch       healthWatch
 	clientCleanup           func() error
-	metricWatchCleanup      func() error
 	connectionFailureCycle  *collect.Cycle
+	refreshFailureCycle     *collect.Cycle
 }
 
 // NewStandaloneSource creates a source connected to an external DCGM
@@ -199,23 +199,19 @@ func (source *Source) AddMetricsToWatch(signalIDs []string) error {
 		return fmt.Errorf("at least one DCGM metric signal is required")
 	}
 
-	seen := make(map[string]struct{}, len(source.metricWatchSignals)+len(signalIDs))
-	for _, signalID := range source.metricWatchSignals {
-		seen[signalID] = struct{}{}
-	}
-	registered := make([]string, 0, len(signalIDs))
 	for _, signalID := range signalIDs {
 		if strings.TrimSpace(signalID) == "" {
 			return fmt.Errorf("DCGM metric signal is required")
 		}
-		if _, duplicate := seen[signalID]; duplicate {
-			continue
-		}
-		seen[signalID] = struct{}{}
-		registered = append(registered, signalID)
 	}
-	if len(registered) > 0 {
-		source.metricWatchSignals = append(source.metricWatchSignals, registered...)
+	if source.metricFamilies == nil {
+		source.metricFamilies = make(map[string][]string)
+	}
+	for _, signalID := range signalIDs {
+		family := metricWatchFamily(signalID)
+		if !slices.Contains(source.metricFamilies[family], signalID) {
+			source.metricFamilies[family] = append(source.metricFamilies[family], signalID)
+		}
 	}
 	return nil
 }
@@ -282,39 +278,73 @@ func (source *Source) ensureInitialized(cycle *collect.Cycle) error {
 	return nil
 }
 
-// ensureMetricWatch creates the metric watch for the current session. Setup
-// failure disables metrics; confirmed connection loss permits session recovery.
-func (source *Source) ensureMetricWatch(session *clientSession) error {
+type metricWatch struct {
+	err     error
+	cleanup func() error
+	// pending marks a watch whose first refresh has not succeeded, so a cached
+	// read may find no sample yet.
+	pending bool
+}
+
+// Each measurement family has an independent watch, created on first read and
+// released with the session.
+func (source *Source) ensureMetricWatch(session *clientSession, family string) error {
 	if source.closed.Load() {
 		return errClosed
 	}
-	if session.metricWatchCleanup != nil {
-		return nil
+	if watch, ok := session.metricWatches[family]; ok {
+		return watch.err
 	}
-	if session.metricWatchError != nil {
-		return session.metricWatchError
+	if session.metricWatches == nil {
+		session.metricWatches = make(map[string]metricWatch)
 	}
-	groups, err := source.native.MetricWatchGroups(source.metricWatchSignals)
+	groups, err := source.native.MetricWatchGroups(source.metricFamilies[family])
 	if err != nil {
-		// No native watch was attempted; inventory and health remain usable.
-		session.metricWatchError = err
+		session.metricWatches[family] = metricWatch{err: err}
 		return err
 	}
-	metricWatchCleanup, err := source.native.WatchMetrics(groups)
-	if err == nil && metricWatchCleanup == nil {
+	cleanup, err := source.native.WatchMetrics(groups)
+	if err == nil && cleanup == nil {
 		err = fmt.Errorf("DCGM metric watch returned no cleanup function")
 	}
-	if err != nil {
-		// Native setup already attempted rollback. A combined source retains
-		// its client for health; metric-only sources keep their close behavior.
-		session.metricWatchError = err
-		if source.healthSystems != 0 || errors.Is(err, errConnectionNotValid) {
-			return err
-		}
+	session.metricWatches[family] = metricWatch{cleanup: cleanup, err: err, pending: err == nil}
+	// A metric-only source closes once no registered family can be watched.
+	// Until then, other families and health watches still use the client.
+	if err != nil && source.healthSystems == 0 && !errors.Is(err, errConnectionNotValid) && source.metricWatchesFailed(session) {
 		return errors.Join(err, source.closeLocked())
 	}
-	session.metricWatchCleanup = metricWatchCleanup
+	return err
+}
+
+// refreshMetricWatches runs one hostengine update pass for every pending watch
+// in the session. A failure leaves them pending and is reused for the rest of
+// the cycle, so each GPU read does not wait on another refresh; the next
+// cycle retries.
+func (source *Source) refreshMetricWatches(session *clientSession, cycle *collect.Cycle) error {
+	if session.refreshFailure != nil && session.refreshFailureCycle == cycle {
+		return session.refreshFailure
+	}
+	if err := source.native.RefreshMetrics(); err != nil {
+		session.refreshFailure, session.refreshFailureCycle = err, cycle
+		return err
+	}
+	session.refreshFailure, session.refreshFailureCycle = nil, nil
+	for family, watch := range session.metricWatches {
+		if watch.pending {
+			watch.pending = false
+			session.metricWatches[family] = watch
+		}
+	}
 	return nil
+}
+
+func (source *Source) metricWatchesFailed(session *clientSession) bool {
+	for family := range source.metricFamilies {
+		if watch, ok := session.metricWatches[family]; !ok || watch.err == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Closed reports whether the source has stopped accepting native work.
@@ -357,8 +387,10 @@ func (source *Source) releaseSession() (result error) {
 		return nil
 	}
 	var failures []error
-	if metricWatchCleanup := session.metricWatchCleanup; metricWatchCleanup != nil {
-		failures = append(failures, metricWatchCleanup())
+	for _, watch := range session.metricWatches {
+		if watch.cleanup != nil {
+			failures = append(failures, watch.cleanup())
+		}
 	}
 	for _, health := range session.gpuHealthWatches {
 		failures = append(failures, health.Close())

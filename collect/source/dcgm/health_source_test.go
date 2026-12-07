@@ -269,7 +269,7 @@ func TestHealthAndMetricRegistrationShareStartedBoundary(t *testing.T) {
 					t.Fatal(failure)
 				}
 			}
-			if source.session != nil && source.session.metricWatchCleanup != nil && stage != "metric" {
+			if source.session != nil && len(source.session.metricWatches) != 0 && stage != "metric" {
 				t.Fatal("non-metric read eagerly created metric watch")
 			}
 			if err := source.AddMetricsToWatch([]string{signalTemperature}); err == nil {
@@ -586,8 +586,7 @@ func TestMetricSetupFailureIsTerminalAndKeepsHealth(t *testing.T) {
 			t.Fatalf("metric error lost native rollback details: %v", failure)
 		}
 	}
-	if source.closed.Load() || native.watchCalls.Load() != 1 || native.cleanupCalls.Load() != 0 ||
-		source.session == nil || !errors.Is(source.session.metricWatchError, setupError) || !errors.Is(source.session.metricWatchError, rollbackError) {
+	if source.closed.Load() || native.watchCalls.Load() != 1 || native.cleanupCalls.Load() != 0 {
 		t.Fatal("combined source retried metric setup or released client")
 	}
 	if failure := source.Collect(context.Background(), newTestCycle(t, "health-after-metric-failure"), CollectionRequest{Health: true}).HealthError; failure != nil {

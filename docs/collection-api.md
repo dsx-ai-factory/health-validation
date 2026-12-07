@@ -52,6 +52,20 @@ process and finish registration before the first metric or health read.
 Inventory leaves registration open. Selected health collection reads the union
 of systems registered on that source.
 
+Metric signals are watched in measurement families (power, throttle, thermal,
+memory, PCIe, NVLink, fabric, and so on), each with its own DCGM field group
+created on first use. If the hostengine rejects a watch, only that family's
+signals report the setup error. The source reads the requested fields from all
+successful watches in one call per GPU. It keeps successful values alongside
+per-field errors. If the call fails as a whole, every field in that read reports
+the error. A connection loss affects every watch on that session, and a
+metric-only source closes once every registered family has failed its watch.
+
+The stock Linux CLI offers every metric in `dcgm.MetricSignals()` that its NVML
+sensor does not already supply. A `GPUAdapter` can request
+`gpu.pcie.replay.count` or `gpu.nvlink.effective_error.count`, for example,
+without registering another DCGM source.
+
 ### Selecting outputs and identifying GPUs
 
 `CollectionRequest` selects metric IDs, the registered health systems, and GPU
