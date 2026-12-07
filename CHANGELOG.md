@@ -74,6 +74,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   recommends restarting the application on Blackwell and Rubin GPUs, as
   NVIDIA's Xid catalog now says; it was informational.
   ([#399](https://github.com/dsx-ai-factory/health-validation/pull/399))
+- The stock CLI's DCGM sensor offers every metric in `dcgm.MetricSignals()`
+  that NVML does not supply, such as PCIe replays, NVLink error counters and
+  violation durations, so a `GPUAdapter` can request them without registering
+  a sensor. ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
 
 ### Fixes
 
@@ -83,6 +87,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   consumer could not tell that a repeated line came after another event in the
   same window.
   ([#411](https://github.com/dsx-ai-factory/health-validation/pull/411))
+- DCGM metrics are watched per measurement family, so a field the hostengine
+  rejects fails only that family's signals instead of every DCGM signal.
+  ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
 - Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
   details. Fatal events now count toward CRITICAL verdicts and applicable
   subcode checks instead of being treated as nonfatal events. Process
