@@ -62,7 +62,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   with a `monitor` action and the hostengine's version instead of PASS. A
   driver fault DCGM did report still wins. The DCGM health report carries the
   version in the new `DcgmHealthReport.hostengine_version` field, read once per
-  session; when it cannot be read, the checks behave as before.
+  session; when it cannot be read or parsed, the checks behave as before,
+  PASS included.
   ([#415](https://github.com/dsx-ai-factory/health-validation/pull/415), [#414](https://github.com/dsx-ai-factory/health-validation/issues/414))
 - Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
   details. Fatal events now count toward CRITICAL verdicts and applicable
