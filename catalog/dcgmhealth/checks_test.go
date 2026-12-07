@@ -523,6 +523,33 @@ func TestUnevaluated(t *testing.T) {
 	}
 }
 
+// The description names the release its INFO rule names, and says the INFO
+// needs the hostengine's version, since one that cannot be read keeps PASS.
+func TestUnevaluatedSystemDescriptionMatchesItsRule(t *testing.T) {
+	checked := 0
+	for _, cd := range dcgmhealth.Checks() {
+		for _, r := range cd.Rules {
+			if !strings.HasSuffix(r.Expression, fmt.Sprintf(" == %d", dcgmhealth.ResultUnevaluated)) {
+				continue
+			}
+			checked++
+			_, rest, _ := strings.Cut(r.Message, "needs DCGM ")
+			release, _, ok := strings.Cut(rest, " or later")
+			if !ok || release == "" {
+				t.Fatalf("%s INFO message %q names no release", cd.ID, r.Message)
+			}
+			for _, want := range []string{"Needs DCGM " + release + " or later", "when the hostengine's version is known"} {
+				if !strings.Contains(cd.Description, want) {
+					t.Errorf("%s description %q missing %q", cd.ID, cd.Description, want)
+				}
+			}
+		}
+	}
+	if checked != 5 {
+		t.Errorf("checks with an unevaluated rule = %d, want 5", checked)
+	}
+}
+
 func TestIsCheck(t *testing.T) {
 	for _, cd := range dcgmhealth.Checks() {
 		if !dcgmhealth.IsCheck(cd.ID) {

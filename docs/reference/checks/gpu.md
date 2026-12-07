@@ -122,7 +122,7 @@ Reports DCGM error code DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83) from the Memor
 
 `dcgm_health_gpu_recovery_drain_p2p`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver health system of each GPU: the driver requests that peer-to-peer traffic be drained. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver health system of each GPU: the driver requests that peer-to-peer traffic be drained. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -152,7 +152,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver hea
 
 `dcgm_health_gpu_recovery_drain_reset`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver health system of each GPU: the driver requests a drain and reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver health system of each GPU: the driver requests a drain and reset. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -182,7 +182,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver h
 
 `dcgm_health_gpu_recovery_imex_domain`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver health system of each GPU: the driver requests IMEX domain recovery. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver health system of each GPU: the driver requests IMEX domain recovery. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -212,7 +212,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver h
 
 `dcgm_health_gpu_recovery_reboot`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health system of each GPU: the driver requests a reboot. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health system of each GPU: the driver requests a reboot. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -242,7 +242,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health
 
 `dcgm_health_gpu_recovery_reset`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health system of each GPU: the driver requests a GPU reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health system of each GPU: the driver requests a GPU reset. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|

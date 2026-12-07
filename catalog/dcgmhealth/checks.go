@@ -33,7 +33,7 @@ var systems = []system{
 	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMCodes, SignalInfoROMIncidents, health.GPU, false},
 	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalCodes, SignalThermalIncidents, health.GPU, true},
 	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerCodes, SignalPowerIncidents, health.GPU, true},
-	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverCodes, SignalDriverIncidents, health.GPU, false},
+	{SystemDriver, "Driver", "Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverCodes, SignalDriverIncidents, health.GPU, false},
 }
 
 func systemOf(id System) system {
@@ -193,6 +193,7 @@ func codeCheck(c code, s system, archs []string) health.CheckDefinition {
 		})
 	}
 	if first, ok := firstEvaluated[s.id]; ok {
+		def.Description += fmt.Sprintf(" Needs DCGM %s or later: an earlier hostengine accepts the %s watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.", first, strings.ToLower(s.name))
 		if !slices.Contains(def.RequiredSignals, s.result) {
 			def.RequiredSignals = append(def.RequiredSignals, s.result)
 		}
