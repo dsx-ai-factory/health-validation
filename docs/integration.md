@@ -158,7 +158,14 @@ and `nvlink_fabric`, read DCGM: the node must run the DCGM hostengine (`nv-hoste
 `localhost` unless `HV_DCGM_ADDRESS` names another address) and provide the DCGM 4 client library (`libdcgm.so.4`, from the
 DCGM package). If the hostengine is unreachable or the library is missing,
 those checks report a collection failure, never a PASS; the binary does not
-fall back to NVML for them. Place it on each node (config-management, image bake, or a
+fall back to NVML for them. To install DCGM 4 and start the `nvidia-dcgm`
+service that runs `nv-hostengine`, follow NVIDIA's
+[DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html)
+(supported platforms,
+[installation](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#installation),
+and
+[post-install](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#post-install)
+steps). For a hostengine run by the GPU Operator, see [DCGM modes](#dcgm-modes). Place the binary on each node (config-management, image bake, or a
 shared mount) alongside any override config (below).
 
 ### Local verdict service
