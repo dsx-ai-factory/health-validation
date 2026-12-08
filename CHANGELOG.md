@@ -74,10 +74,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   recommends restarting the application on Blackwell and Rubin GPUs, as
   NVIDIA's Xid catalog now says; it was informational.
   ([#399](https://github.com/dsx-ai-factory/health-validation/pull/399))
-- The stock CLI's DCGM sensor offers every metric in `dcgm.MetricSignals()`
-  that NVML does not supply, such as PCIe replays, NVLink error counters and
-  violation durations, so a `GPUAdapter` can request them without registering
-  a sensor. ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
+- The stock CLI's DCGM sensor now produces these signals, so a `GPUAdapter`
+  can request them without registering a sensor. A caller that replaces the
+  DCGM sensor with `WithCollect` claims should claim the ones it needs:
+  `gpu.power.violation.duration`, `gpu.thermal.violation.duration`,
+  `gpu.board_limit.violation.duration`, `gpu.reliability.violation.duration`,
+  `gpu.inforom.configuration.valid`, `gpu.pcie.replay.count`,
+  `gpu.c2c.link.error.replay.count`, `gpu.nvlink.throughput.total`,
+  `gpu.nvlink.error.dl_crc.count`, `gpu.nvlink.error.dl_recovery.count`,
+  `gpu.nvlink.error.dl_replay.count`, `gpu.nvlink.recovery.successful.count`,
+  `gpu.nvlink.recovery.failed.count`, `gpu.nvlink.rx.error.general.count`,
+  `gpu.nvlink.rx.error.count`, `gpu.nvlink.rx.error.malformed_packet.count`,
+  `gpu.nvlink.rx.error.remote.count`, `gpu.nvlink.rx.error.symbol.count`,
+  `gpu.nvlink.rx.error.buffer_overrun.count`,
+  `gpu.nvlink.local_integrity.error.count`, `gpu.nvlink.effective_error.count`,
+  `gpu.nvlink.effective_ber`, `gpu.nvlink.symbol_ber` and
+  `gpu.nvlink.tx.discard.count`.
+  ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
 
 ### Fixes
 
