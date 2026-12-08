@@ -6,7 +6,6 @@ package app
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -25,34 +24,36 @@ func (f dcgmSensorFunc) Measure(ctx context.Context, opts ...collect.OpOption) (
 }
 
 // standaloneOpen adapts a test's source factory to the session-aware open.
-func standaloneOpen(open func() (collect.Sensor, func() error, func() bool, error)) func(context.Context, *collect.Cycle, bool) (dcgmSession, error) {
-	return func(context.Context, *collect.Cycle, bool) (dcgmSession, error) {
+func standaloneOpen(open func() (collect.Sensor, func() error, func() bool, error)) func(context.Context, *collect.Cycle) (dcgmSession, error) {
+	return func(context.Context, *collect.Cycle) (dcgmSession, error) {
 		sensor, closeSession, closed, err := open()
 		return dcgmSession{dcgmOpened: dcgmOpened{sensor: sensor, close: closeSession, closed: closed}, mode: dcgmModeStandalone}, err
 	}
 }
 
-func TestDCGMReopenKeepsEmbeddedChoice(t *testing.T) {
-	var stickyArgs []bool
-	sensor := &recoveringDCGMSensor{open: func(_ context.Context, _ *collect.Cycle, sticky bool) (dcgmSession, error) {
-		stickyArgs = append(stickyArgs, sticky)
-		closed := false
+func TestDCGMSessionInfoReadableWhileBusy(t *testing.T) {
+	sensor := &recoveringDCGMSensor{open: func(context.Context, *collect.Cycle) (dcgmSession, error) {
 		return dcgmSession{dcgmOpened: dcgmOpened{
 			sensor: dcgmSensorFunc(func(context.Context, ...collect.OpOption) (*observation.ObservationBatch, error) {
-				closed = true
 				return &observation.ObservationBatch{}, nil
 			}),
-			close:  func() error { return nil },
-			closed: func() bool { return closed },
-		}, mode: dcgmModeEmbedded}, nil
+			close: func() error { return nil },
+		}, mode: dcgmModeEmbedded, refusal: "reason"}, nil
 	}}
-	for range 2 {
-		if _, err := sensor.Measure(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := sensor.Measure(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if len(stickyArgs) != 2 || stickyArgs[0] || !stickyArgs[1] {
-		t.Fatalf("open sticky arguments = %v, want [false true]", stickyArgs)
+	sensor.mu.Lock() // a timed-out native call still holds the sensor
+	mode, refusal := sensor.sessionInfo()
+	sensor.mu.Unlock()
+	if mode != dcgmModeEmbedded || refusal != "reason" {
+		t.Fatalf("sessionInfo() = %q, %q while busy; want embedded, reason", mode, refusal)
+	}
+	if err := sensor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _ := sensor.sessionInfo(); mode != "" {
+		t.Fatalf("sessionInfo() mode after Close = %q, want none", mode)
 	}
 }
 
@@ -60,10 +61,8 @@ func TestDCGMCloseEmbeddedLeavesStandaloneOpen(t *testing.T) {
 	for _, mode := range []string{dcgmModeStandalone, dcgmModeEmbedded} {
 		t.Run(mode, func(t *testing.T) {
 			closes, opens := 0, 0
-			var stickyArgs []bool
-			sensor := &recoveringDCGMSensor{open: func(_ context.Context, _ *collect.Cycle, sticky bool) (dcgmSession, error) {
+			sensor := &recoveringDCGMSensor{open: func(context.Context, *collect.Cycle) (dcgmSession, error) {
 				opens++
-				stickyArgs = append(stickyArgs, sticky)
 				return dcgmSession{dcgmOpened: dcgmOpened{
 					sensor: dcgmSensorFunc(func(context.Context, ...collect.OpOption) (*observation.ObservationBatch, error) {
 						return &observation.ObservationBatch{}, nil
@@ -80,12 +79,12 @@ func TestDCGMCloseEmbeddedLeavesStandaloneOpen(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			wantCloses, wantOpens, wantSticky := 0, 1, []bool{false}
+			wantCloses, wantOpens := 0, 1
 			if mode == dcgmModeEmbedded {
-				wantCloses, wantOpens, wantSticky = 2, 2, []bool{false, true}
+				wantCloses, wantOpens = 2, 2
 			}
-			if closes != wantCloses || opens != wantOpens || !slices.Equal(stickyArgs, wantSticky) {
-				t.Fatalf("closes=%d opens=%d sticky=%v; want %d, %d, %v", closes, opens, stickyArgs, wantCloses, wantOpens, wantSticky)
+			if closes != wantCloses || opens != wantOpens {
+				t.Fatalf("closes=%d opens=%d; want %d, %d", closes, opens, wantCloses, wantOpens)
 			}
 		})
 	}

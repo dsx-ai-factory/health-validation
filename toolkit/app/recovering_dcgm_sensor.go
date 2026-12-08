@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
@@ -17,13 +18,13 @@ import (
 )
 
 type recoveringDCGMSensor struct {
-	open    func(ctx context.Context, cycle *collect.Cycle, sticky bool) (dcgmSession, error)
+	open    func(ctx context.Context, cycle *collect.Cycle) (dcgmSession, error)
 	session dcgmSession
+	// info holds the session's mode and refusal outside mu, so they stay
+	// readable while a timed-out native call still holds the sensor.
+	info    atomic.Pointer[[2]string]
 	signals collect.Signals
 	mu      sync.Mutex
-	// embedded stays set once a session ran embedded DCGM, because DCGM keeps
-	// the first mode for the life of the process.
-	embedded bool
 }
 
 func (*recoveringDCGMSensor) ID() string                 { return sensorids.DCGM }
@@ -46,12 +47,12 @@ func (s *recoveringDCGMSensor) Measure(ctx context.Context, opts ...collect.OpOp
 		}
 	}
 	if s.session.sensor == nil {
-		session, err := s.open(ctx, collect.NewOp(opts...).Cycle(), s.embedded)
+		session, err := s.open(ctx, collect.NewOp(opts...).Cycle())
 		if err != nil {
 			return nil, err
 		}
 		s.session = session
-		s.embedded = s.embedded || session.mode == dcgmModeEmbedded
+		s.info.Store(&[2]string{session.mode, session.refusal})
 	}
 	return s.session.sensor.Measure(ctx, opts...)
 }
@@ -64,14 +65,12 @@ func (s *recoveringDCGMSensor) Close() error {
 	return s.closeLocked()
 }
 
-// sessionInfo reports the open session's mode and refusal. A sensor busy with
-// a native call reports nothing.
+// sessionInfo reports the open session's mode and refusal.
 func (s *recoveringDCGMSensor) sessionInfo() (mode, refusal string) {
-	if !s.mu.TryLock() {
-		return "", ""
+	if info := s.info.Load(); info != nil {
+		return info[0], info[1]
 	}
-	defer s.mu.Unlock()
-	return s.session.mode, s.session.refusal
+	return "", ""
 }
 
 // closeEmbedded ends an embedded session, so a process that keeps the App does
@@ -98,5 +97,6 @@ func (s *recoveringDCGMSensor) closeLocked() error {
 		return err
 	}
 	s.session = dcgmSession{}
+	s.info.Store(nil)
 	return err
 }

@@ -20,7 +20,11 @@ const lockName = "@health-validation-dcgm-embedded"
 // Lock claims the node-wide right to run embedded DCGM, so two one-shot runs
 // cannot each start an engine. It fails at once when another process holds it.
 func Lock() (release func() error, err error) {
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: lockName, Net: "unix"})
+	return lockNamed(lockName)
+}
+
+func lockNamed(name string) (release func() error, err error) {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: name, Net: "unix"})
 	if errors.Is(err, syscall.EADDRINUSE) {
 		return nil, errors.New("another health-validation run holds embedded DCGM")
 	}

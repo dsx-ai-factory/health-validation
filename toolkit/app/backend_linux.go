@@ -69,7 +69,7 @@ func newHostBackend() hostBackend {
 	h := &nvmlHost{}
 	h.dcgm = &recoveringDCGMSensor{
 		signals: slices.Concat(dcgmMetricSignals, dcgmhealth.All()),
-		open: func(ctx context.Context, cycle *collect.Cycle, sticky bool) (dcgmSession, error) {
+		open: func(ctx context.Context, cycle *collect.Cycle) (dcgmSession, error) {
 			h.mu.Lock()
 			watch, allowEmbedded := h.healthWatch, h.allowEmbedded
 			h.mu.Unlock()
@@ -89,10 +89,11 @@ func newHostBackend() hostBackend {
 				checkOtherEngines: func() error { return dcgmembed.CheckOtherEngines(root) },
 				hostengineEnabled: func() error { return dcgmembed.HostengineEnabled(root) },
 				lock:              dcgmembed.Lock,
+				started:           &embeddedDCGMStarted,
 				allowEmbedded:     allowEmbedded,
 				addressSet:        strings.TrimSpace(os.Getenv(envDCGMAddress)) != "",
 				debugToStdout:     os.Getenv("__DCGM_DBG_FILE") == "-",
-			}, sticky)
+			})
 		},
 	}
 	h.gpu = []collect.Sensor{h.dcgm, nvmlGPUSensor{host: h}}
