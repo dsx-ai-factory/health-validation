@@ -31,6 +31,7 @@ go_library(
         "//collect/sensors/infiniband",
         "//collect/sensors/linkflap",
         "//collect/sensors/xid",
+        "//collect/signals/dcgmhealth",
         "//collect/signals/gpu",
         "//collect/signals/infiniband",
         "//collect/signals/xid",
@@ -52,57 +53,11 @@ go_library(
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ] + select({
-        "@rules_go//go/platform:aix": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:android": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:darwin": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:dragonfly": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:freebsd": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:illumos": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:ios": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:js": [
-            "//collect/signals/dcgmhealth",
-        ],
         "@rules_go//go/platform:linux": [
             "//collect/sensors/dcgm",
             "//collect/sensors/nvml",
-            "//collect/signals/dcgmhealth",
             "//collect/source/nvml",
             "//toolkit/internal/dcgmembed",
-        ],
-        "@rules_go//go/platform:netbsd": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:openbsd": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:osx": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:plan9": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:qnx": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:solaris": [
-            "//collect/signals/dcgmhealth",
-        ],
-        "@rules_go//go/platform:windows": [
-            "//collect/signals/dcgmhealth",
         ],
         "//conditions:default": [],
     }),
@@ -158,6 +113,7 @@ go_test(
         "//collect/sensors/linkflap",
         "//collect/sensors/xid",
         "//collect/signals/cpu",
+        "//collect/signals/dcgmhealth",
         "//collect/signals/gpu",
         "//collect/signals/infiniband",
         "//collect/signals/xid",
@@ -180,7 +136,6 @@ go_test(
     ] + select({
         "@rules_go//go/platform:linux": [
             "//collect/sensors/dcgm",
-            "//collect/signals/dcgmhealth",
             "//collect/source/nvml",
             "//collect/source/nvml/device",
             "@com_github_nvidia_go_nvml//pkg/nvml",

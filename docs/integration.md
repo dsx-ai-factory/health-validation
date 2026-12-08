@@ -840,8 +840,10 @@ these hold, and otherwise report the failed connect as before:
 - `HV_DCGM_ADDRESS` is not set. A configured hostengine that does not answer is
   a failure.
 - No `nvidia-dcgm.service`, `dcgm.service`, or `cuda-dcgm.service` unit is
-  enabled. Such a node expects its own hostengine, which may be stopped or
-  still starting. A unit directory that cannot be read also refuses.
+  enabled on the host, in `/etc`, `/run`, `/usr/lib`, or `/lib` under
+  `systemd/system`, read through `/proc/1/root`. Such a node expects its own
+  hostengine, which may be stopped or still starting. A unit directory that
+  cannot be read also refuses.
 - The engine check above passes. It runs again after the start, in case a
   hostengine came up at the same time.
 - No other `health-validation` run holds embedded DCGM. Runs share a lock, the
@@ -852,9 +854,13 @@ these hold, and otherwise report the failed connect as before:
 - `__DCGM_DBG_FILE` is not `-`.
 
 Every check that reads DCGM then carries the message `collected through
-embedded DCGM: no DCGM hostengine answered`, or `embedded DCGM not started:
-REASON` when the fallback was refused, and published metrics carry the
-resource attribute `health_validation.dcgm_mode`. `collect` output has no
+embedded DCGM: no DCGM hostengine answered`. When the fallback did not give a
+working engine, it carries one that says so instead: `embedded DCGM not
+started: REASON`, `embedded DCGM failed to start: REASON`, `embedded DCGM
+started, then stopped: REASON`, or `embedded DCGM is still in its first native
+call: REASON`. Published metrics carry the resource attribute
+`health_validation.dcgm_mode`: `embedded`, or `standalone` when the run opened
+a hostengine session, whether or not the hostengine answered. `collect` output has no
 verdict, so it only logs the choice on stderr. The connect retry, the checks,
 and the embedded start all run inside one collection call, so keep
 `collection_timeout_seconds` at 30 or more. `serve` keeps its DCGM source for

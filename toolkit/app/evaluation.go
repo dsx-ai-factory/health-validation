@@ -94,7 +94,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		return health.NodeVerdict{}, err
 	}
 	mode, refusal := a.dcgmSessionInfo()
-	annotateDCGMMode(&verdict, cat, mode, refusal)
+	annotateDCGMMode(&verdict, cat, mode, refusal, a.collectSources)
 	verdict.NodeID = request.NodeID
 	return verdict, nil
 }

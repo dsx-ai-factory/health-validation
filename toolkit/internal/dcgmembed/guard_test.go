@@ -118,22 +118,28 @@ func TestCheckOtherEngines(t *testing.T) {
 }
 
 func TestHostengineEnabled(t *testing.T) {
-	wanted := func(unit string) fstest.MapFS {
-		return fstest.MapFS{"etc/systemd/system/multi-user.target.wants/" + unit: {Mode: fs.ModeSymlink, Data: []byte("/usr/lib/systemd/system/" + unit)}}
+	enabledIn := func(dir, unit string) fstest.MapFS {
+		return fstest.MapFS{"proc/1/root/" + dir + "/multi-user.target.wants/" + unit: {Mode: fs.ModeSymlink, Data: []byte("/usr/lib/systemd/system/" + unit)}}
 	}
+	wanted := func(unit string) fstest.MapFS { return enabledIn("etc/systemd/system", unit) }
 	tests := []struct {
 		fsys    fs.FS
 		name    string
 		wantErr string
 	}{
 		{name: "no units", fsys: fstest.MapFS{"etc/hostname": {Data: []byte("node\n")}}},
-		{name: "unit installed but not enabled", fsys: fstest.MapFS{"usr/lib/systemd/system/nvidia-dcgm.service": {Data: []byte("[Unit]\n")}}},
+		{name: "enabled only in this process's own root", fsys: fstest.MapFS{"etc/systemd/system/multi-user.target.wants/nvidia-dcgm.service": {Mode: fs.ModeSymlink, Data: []byte("/usr/lib/systemd/system/nvidia-dcgm.service")}}},
+		{name: "unit installed but not enabled", fsys: fstest.MapFS{"proc/1/root/usr/lib/systemd/system/nvidia-dcgm.service": {Data: []byte("[Unit]\n")}}},
 		{name: "nvidia-dcgm enabled", fsys: wanted("nvidia-dcgm.service"), wantErr: "nvidia-dcgm.service is enabled"},
 		{name: "dcgm enabled", fsys: wanted("dcgm.service"), wantErr: "dcgm.service is enabled"},
 		{name: "cuda-dcgm enabled", fsys: wanted("cuda-dcgm.service"), wantErr: "cuda-dcgm.service is enabled"},
+		{name: "enabled at runtime", fsys: enabledIn("run/systemd/system", "nvidia-dcgm.service"), wantErr: "nvidia-dcgm.service is enabled"},
+		{name: "enabled by the vendor", fsys: enabledIn("usr/lib/systemd/system", "nvidia-dcgm.service"), wantErr: "nvidia-dcgm.service is enabled"},
+		{name: "enabled by the vendor in lib", fsys: enabledIn("lib/systemd/system", "dcgm.service"), wantErr: "dcgm.service is enabled"},
 		{name: "unrelated unit enabled", fsys: wanted("sshd.service")},
-		{name: "systemd directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "etc/systemd/system", fsys: wanted("nvidia-dcgm.service")}, wantErr: "read etc/systemd/system"},
-		{name: "wants directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "etc/systemd/system/multi-user.target.wants", fsys: wanted("sshd.service")}, wantErr: "read etc/systemd/system/multi-user.target.wants"},
+		{name: "systemd directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "proc/1/root/etc/systemd/system", fsys: wanted("nvidia-dcgm.service")}, wantErr: "read proc/1/root/etc/systemd/system"},
+		{name: "wants directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "proc/1/root/etc/systemd/system/multi-user.target.wants", fsys: wanted("sshd.service")}, wantErr: "read proc/1/root/etc/systemd/system/multi-user.target.wants"},
+		{name: "runtime directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "proc/1/root/run/systemd/system", fsys: wanted("sshd.service")}, wantErr: "read proc/1/root/run/systemd/system"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

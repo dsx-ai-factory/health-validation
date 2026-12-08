@@ -9,6 +9,9 @@ import (
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	"github.com/dsx-ai-factory/health-validation/collect"
+	dcgmhealthsignals "github.com/dsx-ai-factory/health-validation/collect/signals/dcgmhealth"
+	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
 )
 
 func TestAnnotateDCGMModeTagsDCGMFedChecks(t *testing.T) {
@@ -27,12 +30,12 @@ func TestAnnotateDCGMModeTagsDCGMFedChecks(t *testing.T) {
 		name, mode, refusal, want string
 	}{
 		{name: "embedded", mode: dcgmModeEmbedded, want: "collected through embedded DCGM: no DCGM hostengine answered"},
-		{name: "refused", mode: dcgmModeStandalone, refusal: "dcgm-exporter is running (pid 13)", want: "embedded DCGM not started: dcgm-exporter is running (pid 13)"},
+		{name: "refused", mode: dcgmModeStandalone, refusal: "embedded DCGM not started: dcgm-exporter is running (pid 13)", want: "embedded DCGM not started: dcgm-exporter is running (pid 13)"},
 		{name: "standalone"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			verdict := verdictFor()
-			annotateDCGMMode(&verdict, cat, test.mode, test.refusal)
+			annotateDCGMMode(&verdict, cat, test.mode, test.refusal, nil)
 			for _, result := range verdict.CheckResults {
 				want := []string{"existing"}
 				if test.want != "" && slices.Contains(dcgmFed, result.CheckID) {
@@ -46,5 +49,26 @@ func TestAnnotateDCGMModeTagsDCGMFedChecks(t *testing.T) {
 				t.Errorf("skipped check messages = %q, want none", verdict.SkippedChecks[0].Messages)
 			}
 		})
+	}
+}
+
+func TestAnnotateDCGMModeSkipsClaimedSignals(t *testing.T) {
+	cat := catalog.New()
+	var verdict health.NodeVerdict
+	for _, id := range []string{"gpu_power_limit", "gpu_sensor_throttle", "nvlink_fabric", "dcgm_health_row_remap_failure"} {
+		verdict.CheckResults = append(verdict.CheckResults, health.CheckVerdict{CheckID: id})
+	}
+	claims := slices.Concat(dcgmhealthsignals.All(), dcgmNVLinkSignals, collect.Signals{
+		gpusignals.PowerLimitRequested, gpusignals.PowerLimitEnforced,
+	}).IDs()
+	annotateDCGMMode(&verdict, cat, dcgmModeEmbedded, "", []collectSource{{claims: claims}})
+	for _, result := range verdict.CheckResults {
+		want := 0
+		if result.CheckID == "gpu_sensor_throttle" {
+			want = 1
+		}
+		if len(result.Messages) != want {
+			t.Errorf("%s messages = %q, want %d", result.CheckID, result.Messages, want)
+		}
 	}
 }
