@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//build/visibility:toolkit_consumers"])
+
+go_library(
+    name = "dcgmembed",
+    srcs = [
+        "guard.go",
+        "lock_linux.go",
+        "lock_other.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/health-validation/toolkit/internal/dcgmembed",
+    visibility = ["//toolkit:__subpackages__"],
+    deps = ["//collect/source/process"],
+)
+
+go_test(
+    name = "dcgmembed_test",
+    srcs = [
+        "guard_test.go",
+        "lock_linux_test.go",
+    ],
+    embed = [":dcgmembed"],
+)

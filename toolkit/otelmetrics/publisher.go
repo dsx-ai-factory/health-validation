@@ -74,6 +74,7 @@ type Options struct {
 	NodeID             string // becomes service.instance.id
 	ServiceVersion     string
 	CatalogVersion     string
+	DCGMMode           string        // standalone or embedded; empty when the run read no DCGM
 	Timeout            time.Duration // whole export budget; see defaultTimeout
 }
 
@@ -173,7 +174,7 @@ func normalizeEndpoint(endpoint string) (string, error) {
 // (NewWithAttributes is last-wins): fleet context is welcome, spoofing the
 // identity a collector routes on is not.
 func buildResource(opts Options) *resource.Resource {
-	attrs := make([]attribute.KeyValue, 0, len(opts.ResourceAttributes)+5)
+	attrs := make([]attribute.KeyValue, 0, len(opts.ResourceAttributes)+6)
 	for k, v := range opts.ResourceAttributes {
 		attrs = append(attrs, attribute.String(k, v))
 	}
@@ -189,6 +190,9 @@ func buildResource(opts Options) *resource.Resource {
 	}
 	if opts.CatalogVersion != "" {
 		attrs = append(attrs, attribute.String("health_validation.catalog_version", opts.CatalogVersion))
+	}
+	if opts.DCGMMode != "" {
+		attrs = append(attrs, attribute.String("health_validation.dcgm_mode", opts.DCGMMode))
 	}
 	return resource.NewWithAttributes(schemaURL, attrs...)
 }

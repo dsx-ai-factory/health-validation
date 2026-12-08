@@ -6,6 +6,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestDCGMStandaloneOptionsUnsetUsesDefaultAddress(t *testing.T) {
 func TestHostBackendRejectsInvalidDCGMAddress(t *testing.T) {
 	t.Setenv(envDCGMAddress, "a:1,,b:1")
 	host := newHostBackend().(*nvmlHost)
-	if _, _, _, err := host.dcgm.open(); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
+	if _, err := host.dcgm.open(context.Background(), nil, false); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
 		t.Fatalf("open() error = %v, want one naming %s", err, envDCGMAddress)
 	}
 }
