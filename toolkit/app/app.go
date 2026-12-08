@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,10 +50,12 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	"github.com/dsx-ai-factory/health-validation/internal/version"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectbridge"
@@ -92,6 +95,8 @@ func exitCodeForVerdict(nv health.NodeVerdict) int {
 type hostBackend interface {
 	gpuSensors() []collect.Sensor
 	gpuInventory() *gpuinventory.Inventory
+	// setDCGMHealthWatch sets DCGM health sampling for the next DCGM source.
+	setDCGMHealthWatch(*dcgmsource.HealthWatchOptions)
 	// releaseCycle runs after all agent collection calls finish.
 	releaseCycle() error
 	close() error
@@ -114,6 +119,9 @@ type App struct {
 	// stderr-backed slog default honoring --verbose.
 	stderrLogging bool
 	nodeIDSet     bool
+	// noDCGMHealth drops the DCGM health domains from collection. collect
+	// writes per-GPU health under the node target, which replay cannot read back.
+	noDCGMHealth bool
 }
 
 // New returns an App wired to the production host backend (NVML and DCGM on
@@ -439,13 +447,54 @@ func usage(prog string) string {
 }
 
 func registerXidTimeFlags(fs *flag.FlagSet) {
-	fs.Var(new(xidFromFlag), "xid-from", "read Xid entries strictly after Unix seconds; repeat PCI_ADDRESS=SECONDS for per-GPU bounds")
-	fs.Int64("xid-to", 0, "read Xid journal entries at or before this Unix timestamp in seconds (positive; optional)")
+	fs.Var(new(xidFromFlag), "xid-from", "read Xid entries strictly after this Unix time in seconds, with up to 6 decimal places; repeat PCI_ADDRESS=SECONDS for per-GPU bounds")
+	fs.Var(new(xidToFlag), "xid-to", "read Xid journal entries at or before this Unix time in seconds, with up to 6 decimal places (positive; optional)")
+}
+
+// parseUnixSeconds reads Unix seconds with up to six decimal places, the
+// journal's microsecond precision. A finer fraction is an error, not rounded.
+func parseUnixSeconds(value string) (time.Time, error) {
+	whole, fraction, hasFraction := strings.Cut(value, ".")
+	seconds, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	const limit = math.MaxInt64/int64(time.Second/time.Microsecond) - 1
+	if seconds > limit || seconds < -limit {
+		return time.Time{}, fmt.Errorf("%q is out of range", value)
+	}
+	micros := seconds * int64(time.Second/time.Microsecond)
+	if hasFraction {
+		if fraction == "" || len(fraction) > 6 || strings.Trim(fraction, "0123456789") != "" {
+			return time.Time{}, fmt.Errorf("%q must have at most six decimal places (microseconds)", value)
+		}
+		part, _ := strconv.ParseInt(fraction+strings.Repeat("0", 6-len(fraction)), 10, 64)
+		if strings.HasPrefix(whole, "-") {
+			part = -part
+		}
+		micros += part
+	}
+	return time.UnixMicro(micros), nil
+}
+
+type xidToFlag struct {
+	to *time.Time
+}
+
+func (f *xidToFlag) String() string { return "" }
+
+func (f *xidToFlag) Set(value string) error {
+	to, err := parseUnixSeconds(value)
+	if err != nil {
+		return fmt.Errorf("--xid-to requires Unix seconds: %w", err)
+	}
+	f.to = &to
+	return nil
 }
 
 type xidFromFlag struct {
-	from    *int64
-	gpuFrom map[string]int64
+	from    *time.Time
+	gpuFrom map[string]time.Time
 }
 
 func (f *xidFromFlag) String() string { return "" }
@@ -455,7 +504,7 @@ func (f *xidFromFlag) Set(value string) error {
 	if !perGPU {
 		raw = value
 	}
-	timestamp, err := strconv.ParseInt(raw, 10, 64)
+	timestamp, err := parseUnixSeconds(raw)
 	if err != nil {
 		return fmt.Errorf("--xid-from requires Unix seconds or PCI_ADDRESS=SECONDS: %w", err)
 	}
@@ -470,7 +519,7 @@ func (f *xidFromFlag) Set(value string) error {
 		return fmt.Errorf("--xid-from requires a GPU PCI address before '='")
 	}
 	if f.gpuFrom == nil {
-		f.gpuFrom = make(map[string]int64)
+		f.gpuFrom = make(map[string]time.Time)
 	}
 	if _, exists := f.gpuFrom[address]; exists {
 		return fmt.Errorf("--xid-from: duplicate GPU PCI address %q", address)
@@ -481,14 +530,8 @@ func (f *xidFromFlag) Set(value string) error {
 
 func xidJournalFromFlags(fs *flag.FlagSet) (collect.Sensor, error) {
 	from := fs.Lookup("xid-from").Value.(*xidFromFlag)
-	var to *int64
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "xid-to" {
-			value := f.Value.(flag.Getter).Get().(int64)
-			to = &value
-		}
-	})
-	sensor, err := xidsensor.NewWithTimeRanges(nil, from.from, to, from.gpuFrom)
+	to := fs.Lookup("xid-to").Value.(*xidToFlag)
+	sensor, err := xidsensor.NewWithTimeRanges(nil, from.from, to.to, from.gpuFrom)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --xid-from/--xid-to bounds: %w", err)
 	}
@@ -536,10 +579,14 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	categories, err := collectionCategories(cat, cfg)
+	categories, skipped, err := collectionCategories(cat, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
+	}
+	if len(skipped) > 0 {
+		fmt.Fprintf(stderr, "%s: collect does not read DCGM health, so it leaves out %s; use run or serve to evaluate them\n",
+			a.prog, strings.Join(skipped, ", "))
 	}
 	// Whole categories, not runnable signals: a batch may be evaluated later
 	// under a different cadence or config. So a disabled experimental check's
@@ -553,7 +600,9 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	allSensors, err := a.sensors(cycle, required, xidJournal)
+	collection := *a
+	collection.noDCGMHealth = true
+	allSensors, err := collection.sensors(cycle, required, xidJournal)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: register collect sensors: %v\n", a.prog, err)
 		return exitError
@@ -580,13 +629,16 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Category]bool, error) {
+// collectionCategories returns the categories to collect. It leaves out the
+// DCGM health checks, which collect cannot save for replay, and returns the
+// enabled ones it left out so the caller can say so.
+func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Category]bool, []string, error) {
 	disabled := make(map[string]bool, len(cfg.DisabledChecks))
 	for _, id := range cfg.DisabledChecks {
 		disabled[strings.TrimSpace(id)] = true
 	}
 	wanted := make(map[health.Category]bool)
-	var notEnabled []string
+	var notEnabled, skipped []string
 	if len(cfg.Checks) == 0 {
 		for _, check := range cat.List(catalog.Filter{}) {
 			if disabled[check.ID] {
@@ -598,6 +650,10 @@ func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Categor
 				notEnabled = append(notEnabled, check.ID)
 				continue
 			}
+			if dcgmhealth.IsCheck(check.ID) {
+				skipped = append(skipped, check.ID)
+				continue
+			}
 			wanted[check.Category] = true
 		}
 	} else {
@@ -607,24 +663,36 @@ func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Categor
 			}
 			check, err := cat.Get(checkID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if cfg.experimentalOff(check) {
 				notEnabled = append(notEnabled, checkID)
+				continue
+			}
+			if dcgmhealth.IsCheck(checkID) {
+				skipped = append(skipped, checkID)
 				continue
 			}
 			wanted[check.Category] = true
 		}
 	}
 	if len(wanted) == 0 {
+		// Name the cause: the selection is not empty, its checks are off or
+		// belong to run and serve.
+		var causes []string
 		if len(notEnabled) > 0 {
-			// Name the cause: the selection is not empty, its checks are off.
-			return nil, fmt.Errorf("config selects no checks to collect (experimental checks not enabled: %s; enable them under experimental in the config)",
-				strings.Join(notEnabled, ", "))
+			causes = append(causes, fmt.Sprintf("experimental checks not enabled: %s; enable them under experimental in the config",
+				strings.Join(notEnabled, ", ")))
 		}
-		return nil, fmt.Errorf("config selects no checks to collect")
+		if len(skipped) > 0 {
+			causes = append(causes, fmt.Sprintf("collect does not read DCGM health: %s; use run or serve", strings.Join(skipped, ", ")))
+		}
+		if len(causes) > 0 {
+			return nil, nil, fmt.Errorf("config selects no checks to collect (%s)", strings.Join(causes, "; "))
+		}
+		return nil, nil, fmt.Errorf("config selects no checks to collect")
 	}
-	return wanted, nil
+	return wanted, skipped, nil
 }
 
 func collectionSensors(sensors []toolkit.Sensor, categories map[health.Category]bool) ([]toolkit.Sensor, error) {

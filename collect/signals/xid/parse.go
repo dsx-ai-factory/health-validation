@@ -13,6 +13,7 @@ import (
 const (
 	ReasonUnrecognizedFormat = "unrecognized_format"
 	ReasonInvalidCode        = "invalid_code"
+	ReasonInvalidLink        = "invalid_link"
 	ReasonMissingPCIAddress  = "missing_pci_address"
 )
 
@@ -20,6 +21,7 @@ var reasonDetails = map[string]string{
 	ReasonUnrecognizedFormat: "the line has no parenthesized device group",
 	ReasonMissingPCIAddress:  "the device group holds no PCI address",
 	ReasonInvalidCode:        "the Xid code is missing or does not fit int64",
+	ReasonInvalidLink:        "the NVLink index does not fit int64",
 }
 
 // ParseError reports an Xid line that matched the prefilter but did not
@@ -60,6 +62,8 @@ type NVLink5 struct {
 	DebugData    string
 	Link         int64
 	Fatal        bool
+	// LinkFatal identifies a link-scoped fault independently of GPU-fatal reports.
+	LinkFatal bool
 }
 
 // RecoveryAction is an Xid 154 recovery-action transition as printed.
@@ -83,7 +87,7 @@ var (
 	pidRE          = regexp.MustCompile(`^,\s*pid=([^,]*)`)
 	nameRE         = regexp.MustCompile(`^,\s*name=([^,]*)`)
 	digitsRE       = regexp.MustCompile(`^\d+$`)
-	nvlink5RE      = regexp.MustCompile(`^,\s*(\S+)\s+(Fatal|Nonfatal)\s+XC\d+\s+i\d+\s+Link\s+(-?\d+)(?:\s+\(([^)]*)\))?`)
+	nvlink5RE      = regexp.MustCompile(`^,\s*(MSE\s+(?i:degraded)|\S+)\s+(Fatal|Nonfatal|Link-Fatal)\s+XC\d+\s+i\d+\s+Link\s+(-?\d+)(?:\s+\(([^)]*)\))?`)
 	recoveryRE     = regexp.MustCompile(`GPU recovery action changed from (0x[0-9a-fA-F]+) \(([^)]*)\) to (0x[0-9a-fA-F]+) \(([^)]*)\)`)
 	graphicsUnitRE = regexp.MustCompile(`\(GPC\s+(\d+),\s*TPC\s+(\d+),\s*SM\s+(\d+)\)`)
 )
@@ -116,7 +120,6 @@ func Parse(message string) (Event, error) {
 	if err != nil {
 		return Event{}, parseError(ReasonInvalidCode)
 	}
-	// Set before any early return, so every parsed event keeps its line.
 	event := Event{Message: strings.TrimSpace(message[at[0]:]), PCIAddress: address[1], Code: code}
 	rest = rest[len(codeMatch[0]):]
 
@@ -125,35 +128,37 @@ func Parse(message string) (Event, error) {
 			event.RecoveryAction = &RecoveryAction{FromCode: m[1], FromName: m[2], ToCode: m[3], ToName: m[4]}
 		}
 	}
-	// Read before attribution: an Xid 13 line may carry pid='<unknown>',
-	// which ends parsing. A process name (at most 15 bytes) is shorter than
-	// any match, so it cannot supply the unit.
+	// A process name (at most 15 bytes) is shorter than any match, so it
+	// cannot supply the unit.
 	if code == 13 {
 		if m := graphicsUnitRE.FindStringSubmatch(rest); m != nil {
 			event.GPC, event.TPC, event.SM = unitIndex(m[1]), unitIndex(m[2]), unitIndex(m[3])
 		}
 	}
+	attributed := true
 	if m := pidRE.FindStringSubmatch(rest); m != nil {
-		// A pid that is not a number (pid='<unknown>') ends parsing, so the
-		// name= and NVLink5 fields after it, Fatal included, are not read.
-		if !digitsRE.MatchString(m[1]) {
-			return event, nil
-		}
-		if pid, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			event.PID, event.HasPID = pid, true
+		// An unknown pid suppresses attribution, not the fault details.
+		attributed = digitsRE.MatchString(m[1])
+		if attributed {
+			if pid, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+				event.PID, event.HasPID = pid, true
+			}
 		}
 		rest = rest[len(m[0]):]
 	}
 	if m := nameRE.FindStringSubmatch(rest); m != nil {
-		if name := strings.TrimSpace(m[1]); name != "<unknown>" {
+		if name := strings.TrimSpace(m[1]); attributed && name != "<unknown>" {
 			event.ProcessName = name
 		}
 		rest = rest[len(m[0]):]
 	}
 	if code >= 144 && code <= 150 {
 		if m := nvlink5RE.FindStringSubmatch(rest); m != nil {
-			link, _ := strconv.ParseInt(m[3], 10, 64)
-			detail := &NVLink5{SubComponent: m[1], Fatal: m[2] == "Fatal", Link: link}
+			link, err := strconv.ParseInt(m[3], 10, 64)
+			if err != nil {
+				return Event{}, parseError(ReasonInvalidLink)
+			}
+			detail := &NVLink5{SubComponent: m[1], Fatal: m[2] == "Fatal", LinkFatal: m[2] == "Link-Fatal", Link: link}
 			tail := strings.Fields(m[4])
 			if len(tail) > 0 {
 				detail.IntrInfo = tail[0]

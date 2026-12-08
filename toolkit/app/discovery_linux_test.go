@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	gonvml "github.com/NVIDIA/go-nvml/pkg/nvml"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
@@ -99,7 +101,8 @@ type inventoryHost struct {
 	fakeHost
 }
 
-func (h inventoryHost) gpuInventory() *gpuinventory.Inventory { return h.inventory }
+func (inventoryHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
+func (h inventoryHost) gpuInventory() *gpuinventory.Inventory           { return h.inventory }
 
 // runDiscovery runs the CLI over inst with a one-second collection timeout
 // and reports the verdict and whether the CPU sensor ran.

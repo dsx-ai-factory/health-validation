@@ -9,6 +9,7 @@ import (
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/cpu"
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/gpu"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
@@ -25,6 +26,9 @@ import (
 func TestBuiltinMeasurementsSignalUniqueness(t *testing.T) {
 	if err := catalog.CheckSignalUniqueness(
 		cpu.CPUMeasurement{},
+		dcgmhealth.GPUMeasurement{},
+		dcgmhealth.NVLinkMeasurement{},
+		dcgmhealth.PCIeMeasurement{},
 		gpu.GPUMeasurement{},
 		infiniband.LinkFlapMeasurement{},
 		infiniband.PortMeasurement{},
@@ -45,6 +49,9 @@ func TestBuiltinChecksAreCovered(t *testing.T) {
 	cat := catalog.New()
 	if err := cat.CheckCoverage(
 		cpu.CPUMeasurement{},
+		dcgmhealth.GPUMeasurement{},
+		dcgmhealth.NVLinkMeasurement{},
+		dcgmhealth.PCIeMeasurement{},
 		gpu.GPUMeasurement{},
 		infiniband.LinkFlapMeasurement{},
 		infiniband.PortMeasurement{},
@@ -155,6 +162,9 @@ func (collidingCPUMeasurement) Errors() []health.ErroredMeasurement { return nil
 func TestBuiltinMeasurementsDerivedSignals(t *testing.T) {
 	if err := catalog.CheckDerivedSignals(
 		cpu.CPUMeasurement{},
+		dcgmhealth.GPUMeasurement{},
+		dcgmhealth.NVLinkMeasurement{},
+		dcgmhealth.PCIeMeasurement{},
 		gpu.GPUMeasurement{},
 		infiniband.LinkFlapMeasurement{},
 		infiniband.PortMeasurement{},

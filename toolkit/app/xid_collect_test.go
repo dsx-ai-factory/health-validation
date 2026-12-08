@@ -8,15 +8,19 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/xid"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
+	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectadapters"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -130,7 +134,8 @@ type busHost struct {
 	fakeHost
 }
 
-func (h busHost) gpuInventory() *gpuinventory.Inventory { return h.inventory }
+func (busHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
+func (h busHost) gpuInventory() *gpuinventory.Inventory           { return h.inventory }
 
 // The Xid adapter names GPUs from the inventory discovery read, without a
 // second read; a GPU the inventory does not name keeps its PCI address.
@@ -193,10 +198,29 @@ func TestRunCommandXidCleanScanPasses(t *testing.T) {
 	}
 }
 
+func TestWithCollectLegacyXidClaim(t *testing.T) {
+	var callerReads, builtinReads int
+	claims := slices.DeleteFunc(xidsignals.All().IDs(), func(id string) bool { return id == xidsignals.NVLink5LinkFatal.ID() })
+	a := New().WithCollect(xidAppSensor{calls: &callerReads, obs: []*observation.Observation{xidAppMarker()}}, claims...)
+	sensors, err := a.collectSensors(time.Second, []collect.Sensor{xidAppSensor{calls: &builtinReads}}, []CollectAdapter{collectadapters.XID(nil)}, nil)
+	if err != nil || len(sensors) != 1 || callerReads != 1 || builtinReads != 0 {
+		t.Fatalf("sensors=%d caller reads=%d built-in reads=%d error=%v", len(sensors), callerReads, builtinReads, err)
+	}
+	measurements, err := sensors[0].Measure(t.Context())
+	if err != nil || len(measurements) != 1 {
+		t.Fatalf("measurements=%v error=%v", measurements, err)
+	}
+	m := measurements[0].(xid.XidMeasurement)
+	if len(m.Errors()) != 0 || m.Since != xidsignals.WindowBoot || m.EventCount != 0 {
+		t.Fatalf("expected a clean boot scan from the legacy sensor, got %+v", m)
+	}
+}
+
 // TestWithCollectRejectsPartialXidClaim keeps one Xid event's fields from
 // coming from producers that read the journal at different times.
 func TestWithCollectRejectsPartialXidClaim(t *testing.T) {
 	for name, claims := range map[string][]string{
+		"link fatal only":       {xidsignals.NVLink5LinkFatal.ID()},
 		"fatal only":            {xidsignals.NVLink5Fatal.ID()},
 		"code and address":      {xidsignals.Code.ID(), xidsignals.PCIAddress.ID()},
 		"events without marker": xidsignals.EventSignals().IDs(),

@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"github.com/dsx-ai-factory/health-validation/catalog/cpu"
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/gpu"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
@@ -36,5 +37,6 @@ func builtinChecks() []health.CheckDefinition {
 	}
 	// See xid.Checks for the Xid check set.
 	checks = append(checks, xid.Checks()...)
+	checks = append(checks, dcgmhealth.Checks()...)
 	return checks
 }

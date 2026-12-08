@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
@@ -91,6 +92,13 @@ func fixtureCases() []fixtureCase {
 		{name: "Xid 145 nonfatal", node: xid(xid145Line), exit: exitOK, want: []fixtureResult{
 			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
 		}},
+		{name: "Xid 149 fatal with unknown pid", node: xid("NVRM: Xid (PCI:0018:01:00): 149, pid='<unknown>', name=<unknown>, NETIR_LINK_EVT Fatal XC0 i0 Link 08 (0x004505c6 0x00000000)"), exit: exitUnhealthy, want: []fixtureResult{
+			{check: "gpu_xid_149", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
+			{check: "gpu_xid_149_4", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
+		}},
+		{name: "Xid 145 nonfatal with unknown pid", node: xid("NVRM: Xid (PCI:0000:5f:00): 145, pid='<unknown>', name=<unknown>, RLW_REMAP Nonfatal XC0 i0 Link 02"), exit: exitOK, want: []fixtureResult{
+			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
+		}},
 		{name: "Xid 154", node: xid(xid154Line), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_xid_154", severity: health.Critical, action: resetGPU, entities: []string{"0000:01:00"}},
 		}},
@@ -139,6 +147,19 @@ var (
 // architectures report the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
+// dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
+// the node. The NVLink ones come in a shared-fabric variant for GB200, GB300 and
+// VR and a node-scoped one for the other architectures.
+func dcgmHealthOffByDefault(sharedFabric bool) map[string]health.SkipReason {
+	out := make(map[string]health.SkipReason)
+	for _, cd := range dcgmhealth.Checks() {
+		if (sharedFabric && slices.Contains(cd.Architectures, "GB200")) || (!sharedFabric && slices.Contains(cd.Architectures, "H100")) {
+			out[cd.ID] = health.CheckDisabled
+		}
+	}
+	return out
+}
+
 // Each fixture node reports exactly its expected non-PASS results, passes
 // every other check it runs, and skips only checks its architecture, cadence,
 // execution context, or config rules out. A collection regression therefore
@@ -173,9 +194,10 @@ func TestRunFixtureVerdicts(t *testing.T) {
 					skipped[s.CheckID] = s.SkipReason
 				}
 			}
-			wantSkips := map[string]health.SkipReason{}
-			if strings.Contains(tc.node.model, "NVIDIA GB") {
-				wantSkips = maps.Clone(experimentalOffByDefault)
+			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
+			wantSkips := dcgmHealthOffByDefault(sharedFabric)
+			if sharedFabric {
+				maps.Copy(wantSkips, experimentalOffByDefault)
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

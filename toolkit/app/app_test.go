@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -38,17 +40,26 @@ const testNodeID = "node-123"
 
 func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.T) {
 	cat := catalog.New()
-	categories, err := collectionCategories(cat, &Config{})
+	categories, _, err := collectionCategories(cat, &Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(categories) != len(cat.Categories()) {
-		t.Fatalf("categories = %v, want every built-in domain %v", categories, cat.Categories())
+	// A domain whose checks are all experimental is off until the config enables one.
+	want := 0
+	for _, category := range cat.Categories() {
+		if slices.ContainsFunc(cat.List(catalog.Filter{}), func(cd *health.CheckDefinition) bool {
+			return cd.Category == category && cd.MaturityLevel != health.Experimental
+		}) {
+			want++
+		}
+	}
+	if len(categories) != want {
+		t.Fatalf("categories = %v, want every built-in domain with a stable check (%d of %v)", categories, want, cat.Categories())
 	}
 }
 
 func TestCollectionCategories(t *testing.T) {
-	categories, err := collectionCategories(catalog.New(), &Config{
+	categories, _, err := collectionCategories(catalog.New(), &Config{
 		Checks: map[string]map[string]any{
 			"gpu_count":     {},
 			"nvlink_active": {},
@@ -496,6 +507,7 @@ func (h fakeHost) gpuSensors() []collect.Sensor {
 	return []collect.Sensor{gpuSpySensor{called: h.b.called}}
 }
 
+func (fakeHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (h fakeHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) {
 		return inventoryReader{gpus: 4, model: "NVIDIA GB200", driver: h.driver}, nil
@@ -531,7 +543,10 @@ func (r inventoryReader) Read(context.Context) (*observation.GPUInventorySnapsho
 // panicHost ensures invalid input returns before touching the host backend.
 type panicHost struct{}
 
-func (panicHost) gpuSensors() []collect.Sensor          { panic("unexpected GPU sensor access") }
+func (panicHost) gpuSensors() []collect.Sensor { panic("unexpected GPU sensor access") }
+func (panicHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {
+	panic("unexpected DCGM health watch")
+}
 func (panicHost) gpuInventory() *gpuinventory.Inventory { panic("unexpected GPU inventory access") }
 func (panicHost) releaseCycle() error                   { panic("unexpected host cycle release") }
 func (panicHost) close() error                          { panic("unexpected host backend close") }
@@ -986,6 +1001,7 @@ func (h erroringHost) gpuSensors() []collect.Sensor {
 	return []collect.Sensor{gpuSpySensor{called: h.b.called}}
 }
 
+func (erroringHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
 func (erroringHost) gpuInventory() *gpuinventory.Inventory {
 	return gpuinventory.New(func() (gpuinventory.Reader, error) { return inventoryReader{}, nil })
 }
@@ -1128,19 +1144,27 @@ func TestXidTimeFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tt := range []struct {
-				flags  []string
-				want79 bool
-				want48 bool
+				flags []string
+				// journal overrides the expected journalctl bounds, which widen
+				// fractional flags outward to whole seconds.
+				journal []string
+				want79  bool
+				want48  bool
 			}{
-				{nil, true, true},
-				{[]string{"--xid-from", "0"}, true, true},
+				{nil, nil, true, true},
+				{[]string{"--xid-from", "0"}, nil, true, true},
 				// --xid-to is inclusive: an entry on the end second is kept, a later one is not.
-				{[]string{"--xid-to", "1792600000"}, true, true},
-				{[]string{"--xid-to", "1792599999"}, false, true},
-				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, false, false},
-				{[]string{"--xid-from", "0008:06:00=1792600000"}, false, true},
-				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, false, false},
-				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, false, true},
+				{[]string{"--xid-to", "1792600000"}, nil, true, true},
+				{[]string{"--xid-to", "1792599999"}, nil, false, true},
+				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, nil, false, false},
+				{[]string{"--xid-from", "0008:06:00=1792600000"}, nil, false, true},
+				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, nil, false, false},
+				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, nil, false, true},
+				// Fractional bounds cut inside a second, at the journal's microsecond.
+				{[]string{"--xid-from", "1792599999.5"}, []string{"--since=@1792599999"}, true, false},
+				{[]string{"--xid-to", "1792599999.000001"}, []string{"--until=@1792600000"}, false, true},
+				{[]string{"--xid-from", "1792599999.999999", "--xid-to", "1792600000"}, []string{"--since=@1792599999", "--until=@1792600000"}, true, false},
+				{[]string{"--xid-from", "0008:06:00=1792599999.999999", "--xid-from", "0009:06:00=1792599998.5"}, nil, true, true},
 			} {
 				a := testApp()
 				var stdout, stderr bytes.Buffer
@@ -1190,7 +1214,9 @@ func TestXidTimeFlags(t *testing.T) {
 				}
 				want := []string{"--dmesg", "--boot", "--no-pager", "--quiet", "--output=json", "--output-fields=MESSAGE", "--all"}
 				perGPU := slices.ContainsFunc(tt.flags, func(value string) bool { return strings.Contains(value, "=") })
-				if !perGPU {
+				if tt.journal != nil {
+					want = append(want, tt.journal...)
+				} else if !perGPU {
 					for i, value := range tt.flags {
 						switch value {
 						case "--xid-from":
@@ -1212,8 +1238,15 @@ func TestInvalidXidTimeFlags(t *testing.T) {
 	for _, command := range []string{"run", "collect"} {
 		for _, flags := range [][]string{
 			{"--xid-from", "invalid"},
-			{"--xid-to", "1.5"},
+			{"--xid-to", "1.1234567"},
+			{"--xid-to", "1."},
+			{"--xid-to", ".5"},
+			{"--xid-to", "1.5x"},
+			{"--xid-to", "1e3"},
+			{"--xid-from", "-0.5"},
+			{"--xid-from", "0008:06:00=1.1234567"},
 			{"--xid-from", "9223372036854775808"},
+			{"--xid-from", "9223372036855"},
 			{"--xid-from", "-1"},
 			{"--xid-to", "0"},
 			{"--xid-to", "-1"},

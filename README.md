@@ -231,6 +231,7 @@ The catalog includes these check families:
 | `nvlink_p2p` | nvlink | Peer GPUs reachable over NVLink P2P | `max_unhealthy_p2p_peers` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
 | `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `dcgm_health_<code>` | gpu, nvlink, pcie | One check per DCGM error code (`DCGM_FR_*`) its passive-health watch raises, such as `dcgm_health_row_remap_failure`, plus `dcgm_health_unknown_<category>` for codes the catalog does not list (WARNING for WARN, CRITICAL for FAIL; every result names the GPU by UUID and PCI address). Experimental: off unless enabled | None |
 | `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |
 | `gpu_xid_154` | xid | The recovery action Xid 154 last reported per GPU (CRITICAL for a reset, reboot, or P2P drain; WARNING for an action the catalog does not map or an unreadable transition; INFO for none; `occurrences` counts reports per action) | `occurrences` |
@@ -264,7 +265,7 @@ Warning-class Xids are individual `gpu_xid_<code>` checks.
 - go 1.27.3
 - Linux sysfs exposing `/sys/devices/system/cpu/{possible,online}` and `/sys/devices/system/node/online` (required for CPU collection)
 - NVIDIA driver with NVML (libnvidia-ml), for GPU inventory, compute processes, and NVLink (not required if you supply measurements directly)
-- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error.
+- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`.
 
 OS: Linux (x86_64, aarch64). CPU collection reads sysfs directly without sudo or an external executable. The toolkit GPU sensor is Linux-only; the catalog package compiles and runs on any platform.
 
@@ -363,7 +364,9 @@ example, to evaluate Xids within the same interval on all GPUs:
 
 The interval excludes its start and includes its end. A caller that polls
 back-to-back windows, passing the previous `--xid-to` as the next
-`--xid-from`, sees an Xid logged exactly on the shared second once. Advance
+`--xid-from`, sees an Xid logged exactly on the shared edge once. Times take up
+to six decimal places (microseconds, the journal's precision), for example
+`--xid-to 1792603600.4`, so a window can end inside a second. Advance
 any GPU-specific `--xid-from` the same way, or drop it so that the node-wide
 start applies; otherwise that GPU's entries since its start are reported again.
 
@@ -551,6 +554,62 @@ registered check is an error, like `disabled_checks`. Naming a check that has
 since become stable is not, so a config keeps working when a check graduates. A
 check listed under `disabled_checks` stays off however it is enabled. Read
 `skipped_checks` to see which experimental checks did not run.
+
+### DCGM health sampling
+
+The `dcgm_health_<code>` checks read DCGM's passive-health watch, which only
+reports what DCGM has already sampled. Each DCGM error code has its own check,
+so one can be enabled or ignored without the rest of its health system, and
+`dcgm_health_unknown_gpu`, `_nvlink` and `_pcie` report any code from those
+systems that no check covers, with its number, so a hostengine newer than the
+catalog does not read as PASS. Codes that only repeat an Xid (81, 101, 120 and
+131) are left to the Xid checks. Set the sampling interval to match how
+often you poll, and enable the checks under `experimental`:
+
+```yaml
+# operator.yaml
+experimental:
+  checks:
+    - dcgm_health_pci_replay_rate
+    - dcgm_health_row_remap_failure
+dcgm_health:
+  update_interval_seconds: 10   # default 30
+  max_keep_age_seconds: 600     # default 600
+```
+
+Only an enabled check makes `run` and `serve` read the DCGM health report;
+`collect` leaves them out and says so on stderr, because a saved batch cannot
+yet keep per-GPU health for replay. A failure on one GPU reports UNKNOWN for just that GPU, with the DCGM status in
+the message, though a GPU that also reported a fault keeps it. A failure no GPU
+owns, such as one health system's error or a fault on a non-GPU entity like an
+IMEX domain, is reported once as its own UNKNOWN result for each check in the
+category, and every GPU keeps its own results. A group DCGM may have cut off at
+its incident limit (`possibly_truncated`) reports UNKNOWN for the systems with
+no incident, because a missing incident is not a PASS there. Several
+of these checks overlap existing ones (`gpu_sensor_throttle` and `gpu_xid_154`
+among them), so a single fault can appear under more than one check ID.
+
+PCIe, NVLink, thermal and power results depend on sample history: DCGM's rate
+checks compare the first sample of the last minute with the latest. A new watch
+therefore has a warm-up grace period of one minute, whatever the update
+interval, measured from when the watch's group was created. During it, an empty
+result for those systems reports INFO with a monitor action, not PASS and not a
+drain, and any WARN or FAIL DCGM did report still wins. A one-shot `run`
+creates a fresh group each time, so it usually reports INFO for those four
+systems even when the hostengine has enough history. Use `serve` for repeated evaluations: only its first request
+falls in the grace period.
+
+The driver recovery checks (`dcgm_health_gpu_recovery_*`) need DCGM 4.5.0 or
+later. Earlier releases accept the driver watch without evaluating it, so on
+them the checks report PASS without having looked. The collector does not yet check the hostengine version.
+
+The NVLink checks come in two variants. On A100, H100, H200, B200 and B300 they
+are node-scoped with the generic drain ladder. On GB200, GB300 and VR, the
+`_shared_fabric` variants share `nvlink_fabric_health`'s shared-fabric policy
+(domain scope, ending in `hold`), because DCGM reports the same route-unhealthy
+flag. The driver recovery checks for a reboot (126) and for draining P2P traffic
+(127) start with `restart_os` and `stop_p2p_traffic`, as `gpu_xid_154` does, so
+the driver's request is acted on even when its Xid is outside the journal window.
 
 ### Publishing metrics
 

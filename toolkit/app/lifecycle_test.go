@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
@@ -64,8 +66,9 @@ type sharedInventoryHost struct {
 	gpu []collect.Sensor
 }
 
-func (h sharedInventoryHost) gpuSensors() []collect.Sensor          { return h.gpu }
-func (h sharedInventoryHost) gpuInventory() *gpuinventory.Inventory { return h.inventory }
+func (h sharedInventoryHost) gpuSensors() []collect.Sensor                    { return h.gpu }
+func (sharedInventoryHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {}
+func (h sharedInventoryHost) gpuInventory() *gpuinventory.Inventory           { return h.inventory }
 
 // A stalled DCGM or NVML read fails only the checks that library feeds, and
 // the node GPU count reuses discovery's snapshot instead of reading NVML again.

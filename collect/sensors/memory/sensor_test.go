@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/iotest"
 	"time"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
@@ -287,4 +289,42 @@ func (f blockingFile) Close() error {
 	err := f.File.Close()
 	close(f.finished)
 	return err
+}
+
+func TestBPFReportsInterruptedRead(t *testing.T) {
+	input := iotest.TimeoutReader(strings.NewReader("addr 32 bpf_jit_alloc_exec"))
+	got, err := bpfJITBytes(t.Context(), input)
+	if got != 0 || !errors.Is(err, iotest.ErrTimeout) {
+		t.Fatalf("got (%d, %v), want no sample and the source error", got, err)
+	}
+}
+
+func TestBPFLongRows(t *testing.T) {
+	input := "addr 4 " + strings.Repeat("a", 8192) + " bpf_jit_alloc_exec" + "\naddr 7 bpf_jit_alloc_exec"
+	got, err := bpfJITBytes(t.Context(), strings.NewReader(input))
+	if err != nil || got != 11 {
+		t.Fatalf("long row: %d, %v", got, err)
+	}
+}
+
+func TestBPFUnterminatedBufferSizedRow(t *testing.T) {
+	const prefix = "addr 9 bpf_jit_alloc_exec "
+	line := prefix + strings.Repeat("x", 4096-len(prefix))
+	got, err := bpfJITBytes(t.Context(), strings.NewReader(line))
+	if err != nil || got != 9 {
+		t.Fatalf("buffer-sized row: %d, %v", got, err)
+	}
+}
+
+func BenchmarkBPFJITBytes(b *testing.B) {
+	input := strings.Repeat("addr 4096 other_symbol\n", 100000) + "addr 8192 bpf_jit_alloc_exec"
+	b.ReportAllocs()
+	b.SetBytes(int64(len(input)))
+	b.ResetTimer()
+	for b.Loop() {
+		got, err := bpfJITBytes(b.Context(), strings.NewReader(input))
+		if err != nil || got != 8192 {
+			b.Fatalf("got %d, %v", got, err)
+		}
+	}
 }

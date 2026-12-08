@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/node"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 )
 
@@ -875,5 +876,86 @@ func TestRedactEndpoint(t *testing.T) {
 				t.Errorf("redactEndpoint(%q) = %q, which still carries a credential", tt.endpoint, got)
 			}
 		})
+	}
+}
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDCGMHealthConfigDefaultsToDCGMSettings(t *testing.T) {
+	cfg := mustLoadConfig(t, writeConfig(t, "collection_timeout_seconds: 30\n"))
+	got := cfg.DCGMHealth.watchOptions()
+	if got.UpdateInterval != 0 || got.MaxKeepAge != 0 {
+		t.Errorf("watch options = %+v, want zeros so DCGM keeps its 30 second and 10 minute defaults", got)
+	}
+}
+
+func TestDCGMHealthConfigSetsSampling(t *testing.T) {
+	cfg := mustLoadConfig(t, writeConfig(t, "dcgm_health:\n  update_interval_seconds: 10\n  max_keep_age_seconds: 120\n"))
+	got := cfg.DCGMHealth.watchOptions()
+	if got.UpdateInterval != 10*time.Second || got.MaxKeepAge != 2*time.Minute {
+		t.Errorf("watch options = %+v, want 10s and 2m", got)
+	}
+}
+
+func TestDCGMHealthConfigRejectsOutOfRangeValues(t *testing.T) {
+	for name, body := range map[string]string{
+		"negative interval":  "dcgm_health:\n  update_interval_seconds: -1\n",
+		"huge interval":      "dcgm_health:\n  update_interval_seconds: 10000000000\n",
+		"negative retention": "dcgm_health:\n  max_keep_age_seconds: -1\n",
+		"huge retention":     "dcgm_health:\n  max_keep_age_seconds: 10000000000\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadConfig(writeConfig(t, body))
+			if err == nil || !strings.Contains(err.Error(), "dcgm_health.") {
+				t.Errorf("error = %v, want one naming the dcgm_health field", err)
+			}
+		})
+	}
+}
+
+func TestDCGMHealthConfigRejectsUnknownKey(t *testing.T) {
+	if _, err := LoadConfig(writeConfig(t, "dcgm_health:\n  interval: 5\n")); err == nil {
+		t.Error("expected an error for an unknown dcgm_health key")
+	}
+}
+
+// recordingHost keeps the watch options a run hands the host.
+type recordingHost struct {
+	watch **dcgmsource.HealthWatchOptions
+	fakeHost
+}
+
+func (h recordingHost) setDCGMHealthWatch(w *dcgmsource.HealthWatchOptions) { *h.watch = w }
+
+func TestEvaluateOncePassesDCGMHealthSamplingToHost(t *testing.T) {
+	var got *dcgmsource.HealthWatchOptions
+	a := New()
+	a.host = recordingHost{watch: &got, fakeHost: fakeHost{b: spyBackend{called: new(bool)}}}
+	cfg := &Config{DCGMHealth: DCGMHealthConfig{UpdateIntervalSeconds: 5, MaxKeepAgeSeconds: 60}}
+	_, _ = a.evaluateOnce(context.Background(), cfg, evaluationRequest{})
+	if got == nil || got.UpdateInterval != 5*time.Second || got.MaxKeepAge != time.Minute {
+		t.Errorf("host watch = %+v, want 5s and 1m from the config", got)
+	}
+}
+
+// collect writes per-GPU health under the node target, where replay cannot
+// read it back, so it must not start the health watch.
+func TestCollectCommandLeavesDCGMHealthUnwatched(t *testing.T) {
+	var got *dcgmsource.HealthWatchOptions
+	a := New()
+	a.host = recordingHost{watch: &got, fakeHost: fakeHost{b: spyBackend{called: new(bool)}}}
+	var stdout, stderr bytes.Buffer
+	if code := a.collectCommand([]string{"--node-id", "node-1"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("collect exit = %d; stderr = %q", code, stderr.String())
+	}
+	if got != nil {
+		t.Errorf("host watch = %+v, want none", got)
 	}
 }

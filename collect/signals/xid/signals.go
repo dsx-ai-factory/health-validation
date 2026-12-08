@@ -28,6 +28,7 @@ var (
 	SM                  = collect.NewSignal("xid.event.sm", "1")
 	NVLink5SubComponent = collect.NewSignal("xid.event.nvlink5.sub_component", "")
 	NVLink5Fatal        = collect.NewSignal("xid.event.nvlink5.fatal", "")
+	NVLink5LinkFatal    = collect.NewSignal("xid.event.nvlink5.link_fatal", "")
 	NVLink5Link         = collect.NewSignal("xid.event.nvlink5.link", "1")
 	NVLink5IntrInfo     = collect.NewSignal("xid.event.nvlink5.intr_info", "")
 	NVLink5ErrorStatus  = collect.NewSignal("xid.event.nvlink5.error_status", "")
@@ -53,7 +54,7 @@ func All() collect.Signals {
 func EventSignals() collect.Signals {
 	return collect.Signals{
 		Code, Message, PCIAddress, Sequence, PID, ProcessName, GPC, TPC, SM,
-		NVLink5SubComponent, NVLink5Fatal, NVLink5Link, NVLink5IntrInfo, NVLink5ErrorStatus, NVLink5DebugData,
+		NVLink5SubComponent, NVLink5Fatal, NVLink5LinkFatal, NVLink5Link, NVLink5IntrInfo, NVLink5ErrorStatus, NVLink5DebugData,
 		RecoveryActionFromCode, RecoveryActionFromName, RecoveryActionToCode, RecoveryActionToName,
 	}
 }

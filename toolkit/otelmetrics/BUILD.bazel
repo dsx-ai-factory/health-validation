@@ -19,10 +19,14 @@ go_library(
 
 go_test(
     name = "otelmetrics_test",
-    srcs = ["publisher_test.go"],
+    srcs = [
+        "dcgmhealth_test.go",
+        "publisher_test.go",
+    ],
     deps = [
         ":otelmetrics",
         "//catalog",
+        "//catalog/dcgmhealth",
         "//catalog/gpu",
         "//catalog/health",
         "@io_opentelemetry_go_proto_otlp//collector/metrics/v1:metrics",

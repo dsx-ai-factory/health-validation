@@ -102,11 +102,17 @@ func TestParseBoundaries(t *testing.T) {
 		_, err := parse(ibsignals.Rate, raw)
 		assert.Error(t, err)
 	}
-	for _, raw := range []string{"-1", "18446744073709551615", "2305843009213693952", "invalid"} {
+	for _, raw := range []string{"-1", "18446744073709551615", "4611686018427387904", "invalid"} {
 		_, err := parse(ibsignals.PortRcvData, raw)
 		assert.Error(t, err)
 	}
-	_, err := parse(ibsignals.State, "4:ACTIVE:extra")
+	wide, err := parse(ibsignals.LinkDowned, "18446744073709551615")
+	require.NoError(t, err)
+	require.Equal(t, ^uint64(0), wide.GetUintValue())
+	wide, err = parse(ibsignals.PortRcvData, "2305843009213693952")
+	require.NoError(t, err)
+	require.Equal(t, uint64(1)<<63, wide.GetUintValue())
+	_, err = parse(ibsignals.State, "4:ACTIVE:extra")
 	assert.Error(t, err)
 	require.Len(t, paths, len(ibsignals.All()))
 	for _, signal := range ibsignals.All() {
