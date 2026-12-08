@@ -5,7 +5,9 @@ package dcgmhealth
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -31,7 +33,7 @@ var systems = []system{
 	{SystemInfoROM, "InfoROM", "No other check covers InfoROM corruption.", SignalInfoROMResult, SignalInfoROMCodes, SignalInfoROMIncidents, health.GPU, false},
 	{SystemThermal, "Thermal", "Overlaps gpu_sensor_throttle, which reports slowdown already in effect.", SignalThermalResult, SignalThermalCodes, SignalThermalIncidents, health.GPU, true},
 	{SystemPower, "Power", "Overlaps gpu_power_limit and gpu_average_power_draw, which compare readings to limits.", SignalPowerResult, SignalPowerCodes, SignalPowerIncidents, health.GPU, true},
-	{SystemDriver, "Driver", "Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverCodes, SignalDriverIncidents, health.GPU, false},
+	{SystemDriver, "Driver", "Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.", SignalDriverResult, SignalDriverCodes, SignalDriverIncidents, health.GPU, false},
 }
 
 func systemOf(id System) system {
@@ -41,6 +43,47 @@ func systemOf(id System) system {
 		}
 	}
 	return system{}
+}
+
+// version is a DCGM release: major, minor and patch.
+type version [3]int
+
+func (v version) String() string { return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) }
+
+// firstEvaluated lists the systems that DCGM accepted a watch for before it
+// evaluated them, with the first release that does.
+var firstEvaluated = map[System]version{SystemDriver: {4, 5, 0}}
+
+var versionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+
+// parseVersion reads the release that begins s, such as "4.5.0" or "4.5.0-1".
+func parseVersion(s string) (version, bool) {
+	var v version
+	match := versionPattern.FindStringSubmatch(s)
+	if match == nil {
+		return v, false
+	}
+	for i := range v {
+		n, err := strconv.Atoi(match[i+1])
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+// Unevaluated reports whether a hostengine running the given DCGM release
+// accepts a watch on system without evaluating it, so that having no incident
+// there says nothing about its health. A release that cannot be read, such as
+// the empty one of a report that predates the field, is not taken as too old.
+func Unevaluated(id System, hostengineVersion string) bool {
+	first, ok := firstEvaluated[id]
+	if !ok {
+		return false
+	}
+	v, ok := parseVersion(hostengineVersion)
+	return ok && slices.Compare(v[:], first[:]) < 0
 }
 
 var architectures = []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}
@@ -146,6 +189,18 @@ func codeCheck(c code, s system, archs []string) health.CheckDefinition {
 			Expression:        fmt.Sprintf("%s == %d", s.result, ResultInsufficientHistory),
 			Severity:          health.Info,
 			Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): DCGM is in its watch warm-up grace period, so the %s system has too little history to evaluate yet.", SignalGPUID, SignalPCIAddress, s.name),
+			RecommendedAction: health.Monitor,
+		})
+	}
+	if first, ok := firstEvaluated[s.id]; ok {
+		def.Description += fmt.Sprintf(" Needs DCGM %s or later: an earlier hostengine accepts the %s watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.", first, strings.ToLower(s.name))
+		if !slices.Contains(def.RequiredSignals, s.result) {
+			def.RequiredSignals = append(def.RequiredSignals, s.result)
+		}
+		def.Rules = append(def.Rules, health.Rule{
+			Expression:        fmt.Sprintf("%s == %d", s.result, ResultUnevaluated),
+			Severity:          health.Info,
+			Message:           fmt.Sprintf("GPU ${%s} (PCI ${%s}): the %s system needs DCGM %s or later, so DCGM accepted its watch without evaluating it. ${%s}", SignalGPUID, SignalPCIAddress, s.name, first, s.incidents),
 			RecommendedAction: health.Monitor,
 		})
 	}

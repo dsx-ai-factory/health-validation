@@ -46,8 +46,9 @@ var healthSystems = []struct {
 // passive-health report, for the health systems whose checks live in category
 // (GPU, NVLink or PCIe). The first minute of a group's watch is a grace period:
 // a system that needs sample history (see [dcgmhealth.NeedsHistory]) with no
-// fault reads as insufficient history, not as a PASS. A failure on one GPU
-// affects only that GPU's systems.
+// fault reads as insufficient history, not as a PASS. So does a system the
+// report's hostengine is too old to evaluate (see [dcgmhealth.Unevaluated]),
+// as unevaluated. A failure on one GPU affects only that GPU's systems.
 // A failure no GPU owns, such as one system's error or a fault on a non-GPU
 // entity, is one separate source failure of the category and leaves every GPU's
 // results alone. The error text carries the DCGM status.
@@ -404,11 +405,16 @@ func (g *gpuHealth) finish(category health.Category, report *observation.DCGMHea
 		default:
 			// With no fault to report, a system that needs history it has not
 			// had yet is not a PASS.
-			result := g.worst[s.bit]
+			result, notes := g.worst[s.bit], g.messages[s.bit]
 			if result == dcgmhealth.ResultPass && g.warming&s.bit != 0 {
 				result = dcgmhealth.ResultInsufficientHistory
 			}
-			m.Set(s.system, result, g.codes[s.bit], strings.Join(g.messages[s.bit], "\n"))
+			// Nor is one the hostengine accepts a watch for without evaluating it.
+			if version := report.GetHostengineVersion(); result == dcgmhealth.ResultPass && dcgmhealth.Unevaluated(s.system, version) {
+				result = dcgmhealth.ResultUnevaluated
+				notes = append(slices.Clone(notes), "The hostengine runs DCGM "+version+".")
+			}
+			m.Set(s.system, result, g.codes[s.bit], strings.Join(notes, "\n"))
 		}
 	}
 	return m.Value()

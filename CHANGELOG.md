@@ -37,12 +37,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   of one minute; use `serve` for repeated evaluations, since a one-shot `run`
   always starts one. The driver recovery checks need DCGM 4.5.0 or later, and
   start with `restart_os` for a reboot request and `stop_p2p_traffic` for a P2P
-  drain, as `gpu_xid_154` does. The NVLink checks are node-scoped on A100, H100,
+  drain, as `gpu_xid_154` does. On an earlier hostengine, which accepts the
+  driver watch without evaluating it, they report INFO with a `monitor` action
+  and the hostengine's version instead of PASS, unless DCGM reported a driver
+  fault. The report carries the version, read once per session, in
+  `DcgmHealthReport.hostengine_version`; when it cannot be read or parsed, a
+  GPU with no driver incident is a PASS. Either way, a driver system DCGM
+  failed to read or did not report stays UNKNOWN.
+  The NVLink checks are node-scoped on A100, H100,
   H200, B200 and B300, and `_shared_fabric` variants run on GB200, GB300 and VR
   with `nvlink_fabric_health`'s hold policy. `collect` leaves these checks out,
   with a note pointing to `run` or `serve`.
   The new `dcgm_health` config block sets `update_interval_seconds` and
-  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373))
+  `max_keep_age_seconds` for DCGM's health sampling. ([#350](https://github.com/dsx-ai-factory/health-validation/issues/350), [#373](https://github.com/dsx-ai-factory/health-validation/pull/373), [#414](https://github.com/dsx-ai-factory/health-validation/issues/414), [#415](https://github.com/dsx-ai-factory/health-validation/pull/415))
 - Checks for the Rubin-only Xids, on VR only: 177 (memory bank marked for
   remapping) and 180 (RIST error) reset the GPU, and 182 (PCIe reset failure)
   needs service. ([#329](https://github.com/dsx-ai-factory/health-validation/pull/329))

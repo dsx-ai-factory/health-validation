@@ -599,7 +599,11 @@ falls in the grace period.
 
 The driver recovery checks (`dcgm_health_gpu_recovery_*`) need DCGM 4.5.0 or
 later. Earlier releases accept the driver watch without evaluating it, so on
-them the checks report PASS without having looked. The collector does not yet check the hostengine version.
+them the checks report INFO with a monitor action, naming the hostengine's
+version, not PASS. The collector reads that version from the hostengine once per
+session; when it cannot read or parse it, the checks read a report with no
+driver incident as a PASS. Either way, a driver system DCGM failed to read or
+did not report stays UNKNOWN.
 
 The NVLink checks come in two variants. On A100, H100, H200, B200 and B300 they
 are node-scoped with the generic drain ladder. On GB200, GB300 and VR, the

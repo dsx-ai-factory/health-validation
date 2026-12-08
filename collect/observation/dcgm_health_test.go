@@ -57,6 +57,7 @@ func TestDCGMHealthReportRoundTrip(t *testing.T) {
 			},
 		},
 		CollectionId:          "shared-collection",
+		HostengineVersion:     "4.5.0",
 		SystemsWithoutTargets: 1 << 62,
 		SystemErrors: map[uint64]*CollectionError{
 			1:       {Source: "dcgm", Operation: "health discovery", Category: CollectionErrorCategoryUnavailable, Detail: "PCIe discovery failed"},
@@ -75,6 +76,9 @@ func TestDCGMHealthReportRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(string(jsonData), `"collectionId"`) || strings.Contains(string(jsonData), `"checkId"`) {
 		t.Fatalf("JSON has an incorrect report collection ID field: %s", jsonData)
+	}
+	if !strings.Contains(string(jsonData), `"hostengineVersion"`) {
+		t.Fatalf("JSON has no hostengine version: %s", jsonData)
 	}
 	binaryData, err := proto.Marshal(batch)
 	if err != nil {

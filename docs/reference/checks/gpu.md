@@ -122,7 +122,7 @@ Reports DCGM error code DCGM_FR_DBE_PENDING_PAGE_RETIREMENTS (83) from the Memor
 
 `dcgm_health_gpu_recovery_drain_p2p`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver health system of each GPU: the driver requests that peer-to-peer traffic be drained. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver health system of each GPU: the driver requests that peer-to-peer traffic be drained. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -133,7 +133,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver hea
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr>, <nobr>`dcgm_driver_result`</nobr> |
 
 **Rules**
 
@@ -142,6 +142,9 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver hea
 - **WARNING** when `127 in dcgm_driver_codes && dcgm_driver_codes[127] >= 10 && dcgm_driver_codes[127] < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests that peer-to-peer traffic be drained (DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
+- **INFO** when `dcgm_driver_result == -2`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): the Driver system needs DCGM 4.5.0 or later, so DCGM accepted its watch without evaluating it. $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `stop_p2p_traffic` → `reset_gpu` → `service_required`
 
@@ -149,7 +152,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_P2P (127) from the Driver hea
 
 `dcgm_health_gpu_recovery_drain_reset`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver health system of each GPU: the driver requests a drain and reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver health system of each GPU: the driver requests a drain and reset. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -160,7 +163,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver h
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr>, <nobr>`dcgm_driver_result`</nobr> |
 
 **Rules**
 
@@ -169,6 +172,9 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver h
 - **WARNING** when `128 in dcgm_driver_codes && dcgm_driver_codes[128] >= 10 && dcgm_driver_codes[128] < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a drain and reset (DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
+- **INFO** when `dcgm_driver_result == -2`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): the Driver system needs DCGM 4.5.0 or later, so DCGM accepted its watch without evaluating it. $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`
 
@@ -176,7 +182,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_DRAIN_RESET (128) from the Driver h
 
 `dcgm_health_gpu_recovery_imex_domain`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver health system of each GPU: the driver requests IMEX domain recovery. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver health system of each GPU: the driver requests IMEX domain recovery. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -187,7 +193,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver h
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr>, <nobr>`dcgm_driver_result`</nobr> |
 
 **Rules**
 
@@ -196,6 +202,9 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver h
 - **WARNING** when `142 in dcgm_driver_codes && dcgm_driver_codes[142] >= 10 && dcgm_driver_codes[142] < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests IMEX domain recovery (DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
+- **INFO** when `dcgm_driver_result == -2`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): the Driver system needs DCGM 4.5.0 or later, so DCGM accepted its watch without evaluating it. $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
 
@@ -203,7 +212,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN (142) from the Driver h
 
 `dcgm_health_gpu_recovery_reboot`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health system of each GPU: the driver requests a reboot. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health system of each GPU: the driver requests a reboot. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -214,7 +223,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr>, <nobr>`dcgm_driver_result`</nobr> |
 
 **Rules**
 
@@ -223,6 +232,9 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health
 - **WARNING** when `126 in dcgm_driver_codes && dcgm_driver_codes[126] >= 10 && dcgm_driver_codes[126] < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a reboot (DCGM_FR_GPU_RECOVERY_REBOOT (126)). $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
+- **INFO** when `dcgm_driver_result == -2`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): the Driver system needs DCGM 4.5.0 or later, so DCGM accepted its watch without evaluating it. $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `restart_os` → `service_required`
 
@@ -230,7 +242,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_REBOOT (126) from the Driver health
 
 `dcgm_health_gpu_recovery_reset`
 
-Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health system of each GPU: the driver requests a GPU reset. WARN is WARNING and FAIL is CRITICAL. Needs DCGM 4.5.0 or later: earlier releases accept the driver watch without evaluating it, so a PASS there is not a result. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log.
+Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health system of each GPU: the driver requests a GPU reset. WARN is WARNING and FAIL is CRITICAL. Overlaps gpu_xid_154, which reads the same recovery-action request from the kernel log. Needs DCGM 4.5.0 or later: an earlier hostengine accepts the driver watch without evaluating it, so there the check reports INFO instead of PASS when the hostengine's version is known.
 
 | Property | Value |
 |---|---|
@@ -241,7 +253,7 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health 
 | Maturity | <nobr>`experimental`</nobr> (off unless enabled in the config) |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`A100`</nobr>, <nobr>`H100`</nobr>, <nobr>`H200`</nobr>, <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr> |
+| Required signals | <nobr>`dcgm_gpu_id`</nobr>, <nobr>`dcgm_pci_address`</nobr>, <nobr>`dcgm_driver_codes`</nobr>, <nobr>`dcgm_driver_incidents`</nobr>, <nobr>`dcgm_driver_result`</nobr> |
 
 **Rules**
 
@@ -249,6 +261,9 @@ Reports DCGM error code DCGM_FR_GPU_RECOVERY_RESET (125) from the Driver health 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a failure: the driver requests a GPU reset (DCGM_FR_GPU_RECOVERY_RESET (125)). $\{dcgm_driver_incidents\}
 - **WARNING** when `125 in dcgm_driver_codes && dcgm_driver_codes[125] >= 10 && dcgm_driver_codes[125] < 20`
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reports a warning: the driver requests a GPU reset (DCGM_FR_GPU_RECOVERY_RESET (125)). $\{dcgm_driver_incidents\}
+  - Action: operational state `monitor`
+- **INFO** when `dcgm_driver_result == -2`
+  - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): the Driver system needs DCGM 4.5.0 or later, so DCGM accepted its watch without evaluating it. $\{dcgm_driver_incidents\}
   - Action: operational state `monitor`
 
 **Recommended action:** operational state `drain`, then `reset_gpu` → `service_required`

@@ -129,6 +129,10 @@ type clientSession struct {
 	clientCleanup           func() error
 	metricWatchCleanup      func() error
 	connectionFailureCycle  *collect.Cycle
+	// The hostengine's DCGM version, read once: a restarted hostengine gets a
+	// new session.
+	hostengineVersion     string
+	hostengineVersionRead bool
 }
 
 // NewStandaloneSource creates a source connected to an external DCGM
