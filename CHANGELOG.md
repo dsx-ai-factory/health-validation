@@ -87,9 +87,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
-- `nvlink_bandwidth_count_speed` expects 50000 MB/s per NVLink on B200, the
-  speed healthy HGX B200 nodes report, instead of the GB200 value of 53125, so
-  it no longer marks healthy B200 nodes CRITICAL.
+- `nvlink_bandwidth_count_speed` treats `expected_speed_mbytes_per_sec` as a
+  minimum per-link speed, and B200's default is 50000. Healthy B200 nodes
+  report 50000 or 53125 MB/s depending on the system, and both now pass. A
+  configured value is now a minimum too.
   ([#405](https://github.com/dsx-ai-factory/health-validation/pull/405))
 - A grouped Xid event in `observed_values.events` keeps where its lines end:
   `last_sequence` is the latest line's `sequence`, and `sequence` the
