@@ -179,12 +179,25 @@ func (library *nativeLibrary) WatchMetrics(groups []metricWatchGroup) (func() er
 	watchID := metricWatchSequence.Add(1)
 	name := metricWatchName(library.options.GroupNamePrefix, os.Getpid(), watchID)
 
+	// The source refreshes once after creating every watch a read needs:
+	// each refresh waits for a hostengine update pass over all clients' watches.
 	return startMetricWatches(name, groups, metricWatchOperations{
 		create:  godcgm.FieldGroupCreate,
-		watchEx: godcgm.WatchFieldsWithGroupEx,
+		watchEx: godcgm.WatchFieldsWithGroupExNoRefresh,
 		unwatch: godcgm.UnwatchFields,
 		destroy: godcgm.FieldGroupDestroy,
 	})
+}
+
+func (library *nativeLibrary) RefreshMetrics() error {
+	// Live reads go to the driver and do not use the cache.
+	if library.options.LiveMetrics {
+		return nil
+	}
+	if err := godcgm.UpdateAllFields(); err != nil {
+		return dcgmErrorFromError(err)
+	}
+	return nil
 }
 
 type metricWatchOperations struct {

@@ -8,79 +8,16 @@ import (
 	"slices"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
-	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
+	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 )
 
 // supportedSignals is the subset of canonical GPU signals implemented by the
-// DCGM sensor. Native DCGM field IDs remain private to the source.
-var supportedSignals = collect.Signals{
-	gpusignals.PowerDraw,
-	gpusignals.PowerLimitRequested,
-	gpusignals.PowerLimitEnforced,
-	gpusignals.TemperatureCelsius,
-	gpusignals.PowerViolationDuration,
-	gpusignals.ReliabilityViolationDuration,
-	gpusignals.BoardLimitViolationDuration,
-	gpusignals.PerformanceState,
-	gpusignals.TemperatureHBMCelsius,
-	gpusignals.TemperatureThresholdSlowdownCelsius,
-	gpusignals.ThermalViolationDuration,
-	gpusignals.TemperatureSlowdownMarginCelsius,
-	gpusignals.SMClock,
-	gpusignals.MemoryClock,
-	gpusignals.ClockEventReasons,
-	gpusignals.HardwareSlowdownActive,
-	gpusignals.HardwareThermalSlowdownActive,
-	gpusignals.HardwarePowerBrakeSlowdownActive,
-	gpusignals.ComputeUtilization,
-	gpusignals.MemoryCopyUtilization,
-	gpusignals.FramebufferFree,
-	gpusignals.FramebufferUsed,
-	gpusignals.FramebufferTotal,
-	gpusignals.FramebufferUsedRatio,
-	gpusignals.UncorrectableRemappedRows,
-	gpusignals.CorrectableRemappedRows,
-	gpusignals.RowRemapFailure,
-	gpusignals.RowRemapPending,
-	gpusignals.ECCSingleBitVolatileTotal,
-	gpusignals.ECCDoubleBitVolatileTotal,
-	gpusignals.ECCSingleBitAggregateTotal,
-	gpusignals.ECCDoubleBitAggregateTotal,
-	gpusignals.ECCSingleBitVolatileDevice,
-	gpusignals.ECCDoubleBitVolatileDevice,
-	gpusignals.ECCSingleBitAggregateDevice,
-	gpusignals.ECCDoubleBitAggregateDevice,
-	gpusignals.RemapRowsAvailableHigh,
-	gpusignals.RemapRowsAvailableLow,
-	gpusignals.RemapRowsAvailableMax,
-	gpusignals.RemapRowsAvailableNone,
-	gpusignals.RemapRowsAvailablePartial,
-	gpusignals.PCIeReplayCount,
-	gpusignals.NVLinkThroughputTotal,
-	gpusignals.NVLinkDLCrcErrorCount,
-	gpusignals.NVLinkDLRecoveryErrorCount,
-	gpusignals.NVLinkDLReplayErrorCount,
-	gpusignals.NVLinkRecoverySuccessfulCount,
-	gpusignals.NVLinkRecoveryFailedCount,
-	gpusignals.FabricManagerStatus,
-	gpusignals.NVLinkFabricBandwidthDegraded,
-	gpusignals.NVLinkFabricRouteRecoveryActive,
-	gpusignals.NVLinkFabricRouteUnhealthy,
-	gpusignals.NVLinkFabricAccessTimeoutRecovery,
-	gpusignals.C2CLinkReplayErrorCount,
-	gpusignals.NVLinkRXGeneralErrorCount,
-	gpusignals.NVLinkRXErrorCount,
-	gpusignals.NVLinkRXMalformedPacketErrorCount,
-	gpusignals.NVLinkRXRemoteErrorCount,
-	gpusignals.NVLinkRXSymbolErrorCount,
-	gpusignals.NVLinkRXBufferOverrunErrorCount,
-	gpusignals.NVLinkLocalIntegrityErrorCount,
-	gpusignals.NVLinkEffectiveErrorCount,
-	gpusignals.NVLinkEffectiveBER,
-	gpusignals.NVLinkSymbolBER,
-	gpusignals.NVLinkTXDiscardCount,
-	gpusignals.InforomConfigurationValid,
-}
+// DCGM sensor. The source owns the list and the native DCGM field IDs.
+var supportedSignals = dcgmsource.MetricSignals()
+
+// MetricSignals returns the metrics supported by the DCGM sensor. The caller
+// owns the returned slice.
+func MetricSignals() collect.Signals { return dcgmsource.MetricSignals() }
 
 // resolveMetricSignals returns canonical metrics in request order without duplicates.
 // Empty requests select every supported metric; health report IDs are rejected.

@@ -5,7 +5,9 @@ package dcgm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -25,8 +27,8 @@ type FieldValue struct {
 // ReadGPUMetrics reads the requested fields for one GPU in a single DCGM call.
 // It returns field-level failures alongside successful fields so the sensor
 // can emit every available observation from the GPU.
-// A native watch-setup failure disables metrics and closes a metric-only source, except
-// for confirmed connection loss, which permits recovery in a later cycle.
+// Each measurement family has its own watch, so a rejected watch affects only
+// that family's signals.
 // Use Collect to keep the GPU's identity and metrics on the same session.
 func (source *Source) ReadGPUMetrics(
 	ctx context.Context,
@@ -44,10 +46,15 @@ func (reader *collectionReader) readGPUMetrics(ctx context.Context, gpuIndex uin
 	// individually instead of preventing collection of registered signals.
 	source.watchRegistrationFrozen.Store(true)
 	values := make(map[string]FieldValue, len(signalIDs))
-	watched := make([]string, 0, len(signalIDs))
+	byFamily := make(map[string][]string)
+	var families []string
 	for _, signalID := range signalIDs {
-		if slices.Contains(source.metricWatchSignals, signalID) {
-			watched = append(watched, signalID)
+		family := metricWatchFamily(signalID)
+		if slices.Contains(source.metricFamilies[family], signalID) {
+			if _, seen := byFamily[family]; !seen {
+				families = append(families, family)
+			}
+			byFamily[family] = append(byFamily[family], signalID)
 			continue
 		}
 		failure := observation.CollectionError{
@@ -57,42 +64,93 @@ func (reader *collectionReader) readGPUMetrics(ctx context.Context, gpuIndex uin
 		}
 		values[signalID] = FieldValue{CollectionError: &failure}
 	}
-	if len(watched) == 0 {
+	if len(families) == 0 {
 		return values
 	}
 
 	collected, err := runNative(ctx, reader, func(callContext context.Context, session *clientSession) (map[string]FieldValue, error) {
-		if err := source.ensureMetricWatch(session); err != nil {
-			return nil, err
+		fields := make(map[string]FieldValue, len(signalIDs))
+		fail := func(family string, err error) {
+			failure := collectionError(err)
+			for _, signalID := range byFamily[family] {
+				fields[signalID] = FieldValue{CollectionError: &failure}
+			}
 		}
-		if source.closed.Load() {
-			return nil, errClosed
+		stopped := func() error {
+			if source.closed.Load() {
+				return errClosed
+			}
+			return callContext.Err()
 		}
-		if err := callContext.Err(); err != nil {
-			return nil, err
+		watchedFamilies := make([]string, 0, len(families))
+		for _, family := range families {
+			if err := stopped(); err != nil {
+				return fields, err
+			}
+			if err := source.ensureMetricWatch(session, family); err != nil {
+				if source.closed.Load() || errors.Is(err, errConnectionNotValid) {
+					return fields, err
+				}
+				fail(family, err)
+				continue
+			}
+			watchedFamilies = append(watchedFamilies, family)
+		}
+		if len(watchedFamilies) == 0 {
+			return fields, nil
+		}
+		if err := stopped(); err != nil {
+			return fields, err
+		}
+		if slices.ContainsFunc(watchedFamilies, func(family string) bool { return session.metricWatches[family].pending }) {
+			if err := source.refreshMetricWatches(session, reader.cycle); err != nil {
+				if errors.Is(err, errConnectionNotValid) {
+					return fields, err
+				}
+				// Pending families stay eligible for a later refresh; ready
+				// families already hold samples and are still read.
+				watchedFamilies = slices.DeleteFunc(watchedFamilies, func(family string) bool {
+					if session.metricWatches[family].pending {
+						fail(family, err)
+						return true
+					}
+					return false
+				})
+				if len(watchedFamilies) == 0 {
+					return fields, nil
+				}
+			}
+			if err := stopped(); err != nil {
+				return fields, err
+			}
+		}
+		watched := make([]string, 0, len(signalIDs))
+		for _, family := range watchedFamilies {
+			watched = append(watched, byFamily[family]...)
 		}
 
-		fields, readErr := source.native.ReadGPUMetrics(gpuIndex, watched)
-		for _, field := range fields {
+		read, readErr := source.native.ReadGPUMetrics(gpuIndex, watched)
+		for signalID, field := range read {
 			session.recordFieldFailure(reader.cycle, field.CollectionError)
+			fields[signalID] = field
 		}
 		return fields, readErr
 	})
 	if err != nil {
-		// One failure message is shared by every watched signal: the content
+		// One failure message is shared by every affected signal: the content
 		// is identical and observations treat it as read-only.
 		failure := collectionError(err)
-		for _, signalID := range watched {
-			if field, exists := collected[signalID]; exists {
-				values[signalID] = field
-			} else {
-				values[signalID] = FieldValue{CollectionError: &failure}
+		for _, family := range families {
+			for _, signalID := range byFamily[family] {
+				if field, exists := collected[signalID]; exists {
+					values[signalID] = field
+				} else {
+					values[signalID] = FieldValue{CollectionError: &failure}
+				}
 			}
 		}
 		return values
 	}
-	for signalID, value := range collected {
-		values[signalID] = value
-	}
+	maps.Copy(values, collected)
 	return values
 }

@@ -108,8 +108,9 @@ func (a *App) WithCollectAdapters(adapters ...CollectAdapter) *App {
 // what M needs. Register it with [App.WithCollectAdapters]. A signal the
 // built-in GPU sensors read, such as ECC or the performance state, needs no
 // sensor; any other needs a sensor registered with [App.WithCollect].
-// DCGM supplies power, performance state and hardware slowdown with no NVML
-// fallback; NVML supplies the rest. It
+// DCGM supplies power, performance state, hardware slowdown and the metrics
+// only DCGM reads, such as PCIe replays, with no NVML fallback; NVML supplies
+// the rest. It
 // builds an M only for the GPUs its signals report, so a GPU no source reports
 // has no result. A signal the built-in GPU adapter also reads, such as the
 // performance state, may be read too, but into a field of M's own name: a
@@ -162,9 +163,7 @@ var (
 const linkFlapLookback = time.Hour
 
 // The NVLink domain reads fabric registration from DCGM and everything else
-// from NVML. Fabric health stays on NVML: older DCGM releases reject a field
-// group holding the health-mask field (174), and the GPU checks share that
-// group.
+// from NVML. Older DCGM releases lack the fabric health-mask field (174).
 var (
 	dcgmNVLinkSignals = collect.Signals{gpusignals.FabricManagerStatus}
 	nvmlNVLinkSignals = slices.Concat(collect.Signals{

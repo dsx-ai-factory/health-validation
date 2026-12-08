@@ -297,8 +297,9 @@ Where the signal comes from depends on what reads it:
   clocks, utilization, performance state, …): nothing more. The built-in GPU
   sensors supply it from the sessions health-validation already holds, and only
   when a check that will run needs it. Power draw and limits, performance state,
-  and the hardware slowdown signals come from DCGM, with no NVML fallback when
-  DCGM cannot read them; the rest come from NVML.
+  the hardware slowdown signals, and the metrics only DCGM reads (PCIe replays,
+  NVLink error counters, violation durations, …) come from DCGM, with no NVML
+  fallback when DCGM cannot read them; the rest come from NVML.
 - **Any other signal:** register a collect sensor that produces it, claiming
   the signal IDs it supplies:
   `a.WithCollect(mysensor.New(), mysignals.All().IDs()...)`.

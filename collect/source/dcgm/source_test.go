@@ -152,6 +152,8 @@ func (native *fakeNative) WatchMetrics([]metricWatchGroup) (func() error, error)
 	}), nil
 }
 
+func (*fakeNative) RefreshMetrics() error { return nil }
+
 func (native *fakeNative) ReadGPUMetrics(_ uint, signalIDs []string) (map[string]FieldValue, error) {
 	native.readCalls.Add(1)
 	if native.readStarted != nil {
@@ -218,8 +220,30 @@ func TestAddMetricsToWatchDeduplicatesSignals(t *testing.T) {
 		signalPowerDraw,
 		signalTemperature,
 	}
-	if !slices.Equal(source.metricWatchSignals, want) {
-		t.Fatalf("watched signals = %v, want %v", source.metricWatchSignals, want)
+	for _, id := range want {
+		if !slices.Equal(source.metricFamilies[metricWatchFamily(id)], []string{id}) {
+			t.Fatalf("watch families = %v", source.metricFamilies)
+		}
+	}
+}
+
+// Callers filter the list in place, so each call must return its own copy.
+func TestMetricSignalsReturnsACopy(t *testing.T) {
+	want := MetricSignals()
+	_ = slices.DeleteFunc(MetricSignals(), func(collect.Signal) bool { return true })
+	if got := MetricSignals(); !slices.Equal(got, want) || len(got) == 0 {
+		t.Fatalf("MetricSignals() after a caller filtered its copy = %v, want %v", got, want)
+	}
+}
+
+func TestUnknownSignalCannotJoinAFamilyByName(t *testing.T) {
+	source := newSource(&fakeNative{}, &sync.Mutex{})
+	family := metricWatchFamily(signalPowerDraw)
+	if err := source.AddMetricsToWatch([]string{signalPowerDraw, family}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(source.metricFamilies[family], []string{signalPowerDraw}) {
+		t.Fatalf("family %q = %v, want only %s", family, source.metricFamilies[family], signalPowerDraw)
 	}
 }
 

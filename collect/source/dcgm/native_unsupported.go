@@ -30,6 +30,8 @@ func (unsupportedNative) WatchMetrics([]metricWatchGroup) (func() error, error) 
 	return nil, unsupportedError()
 }
 
+func (unsupportedNative) RefreshMetrics() error { return unsupportedError() }
+
 func (unsupportedNative) ReadGPUMetrics(uint, []string) (map[string]FieldValue, error) {
 	return nil, unsupportedError()
 }
