@@ -42,7 +42,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and the hostengine's version instead of PASS, unless DCGM reported a driver
   fault. The report carries the version, read once per session, in
   `DcgmHealthReport.hostengine_version`; when it cannot be read or parsed, a
-  GPU with no driver incident is a PASS.
+  GPU with no driver incident is a PASS. Either way, a driver system DCGM
+  failed to read or did not report stays UNKNOWN.
   The NVLink checks are node-scoped on A100, H100,
   H200, B200 and B300, and `_shared_fabric` variants run on GB200, GB300 and VR
   with `nvlink_fabric_health`'s hold policy. `collect` leaves these checks out,
