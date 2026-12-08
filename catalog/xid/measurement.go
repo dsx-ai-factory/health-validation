@@ -74,20 +74,18 @@ func MeasurementSignals() []string { return slices.Clone(measurementSignals) }
 // only for the NVLink5/NVSwitch fault family (Xid 144-150), which
 // carries a sub-component and severity instead of pid/name. GPC, TPC,
 // and SM are the graphics unit an Xid 13 exception names, all nil when
-// the line does not name one.
+// the line does not name one. Sequence is the line's position in its
+// source scan, counting from 1, so events can be put in log order; zero
+// means the source did not say.
 //
-// Count is set only in verdict output, where identical events are
-// grouped (see [XidMeasurement.ScopeObservedValues]); a measurement
-// holds one event per line and leaves it zero.
-// XidEvent is a single parsed "NVRM: Xid …" log line. Pid and
-// ProcessName are populated only when the driver attributed the fault
-// to a process; some Xid lines carry neither. NVLink5 is populated only
-// for the NVLink5/NVSwitch fault family (Xid 144-150), which carries a
-// sub-component and severity instead of pid/name. GPC, TPC, and SM are
-// the graphics unit an Xid 13 exception names, all nil when the line
-// does not name one. Sequence is the line's position in its source scan,
-// counting from 1, so events can be put in log order; zero means the
-// source did not say.
+// Count and LastSequence are set only in verdict output, where identical
+// events are grouped (see [XidMeasurement.ScopeObservedValues]); a
+// measurement holds one event per line and leaves them zero. Every field
+// but Sequence is parsed from the line, so a group loses no detail
+// except its lines' positions: it keeps the earliest in Sequence and the
+// latest in LastSequence, so a consumer can tell whether its lines came
+// before, after, or on both sides of another event. LastSequence is set
+// only when the group's lines have more than one position.
 type XidEvent struct {
 	NVLink5        *NVLink5Detail  `json:"nvlink5,omitempty"`
 	RecoveryAction *RecoveryAction `json:"recovery_action,omitempty"`
@@ -101,6 +99,7 @@ type XidEvent struct {
 	Pid            int64           `json:"pid"`
 	Count          int64           `json:"count,omitempty"`
 	Sequence       int64           `json:"sequence,omitempty"`
+	LastSequence   int64           `json:"last_sequence,omitempty"`
 }
 
 // RecoveryAction is the transition an Xid 154 line reports: the driver
