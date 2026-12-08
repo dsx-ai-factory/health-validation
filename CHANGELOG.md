@@ -21,6 +21,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `--xid-to` accepts only decimal Unix seconds, like `--xid-from`. It no longer
   accepts hexadecimal, octal, binary, or underscore-separated values, and reads
   a leading zero as decimal. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- `health.DerivedSignaler`, `health.Host`, `catalog.WithDriverVersion`,
+  `catalog.CheckDerivedSignals` and `catalog.CheckDerivedSignalKeysStable` are
+  removed. Signals derived from other measurements now come from accumulators
+  (see Features). A measurement that implemented `DerivedSignaler` moves its
+  derivation into an accumulator. The driver version is collected as the
+  `node.driver.version` signal instead of being passed to the catalog. A
+  catalog built with `NewEmpty` that registers the Xid checks must also
+  register `xid.Accumulator`, or evaluation fails naming the check that needs
+  it. ([#302](https://github.com/dsx-ai-factory/health-validation/pull/302))
 
 ### Added
 
@@ -40,6 +49,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   NVLink5 events. Existing complete Xid `WithCollect` claims still supply the
   entire scan. Claim the new signal to report link-fatal severity from a
   replacement sensor. ([#412](https://github.com/dsx-ai-factory/health-validation/pull/412))
+- Accumulators derive measurements from the measurements a run collected,
+  before checks run, so one value can join several measurement types or many
+  entities. `Catalog.RegisterAccumulator` and `catalog.WithAccumulator` register
+  them, and `catalog.New` registers the built-in `xid.Accumulator`, which fills
+  in the derived Xid signals on each `XidMeasurement`. A consumer with its own
+  Xid checks can declare the codes they cover with `xid.Accumulator`'s
+  `CoveredCodes`, so `gpu_xid_unknown` and `gpu_xid_informational` stop
+  reporting them and those checks list only their own events. ([#302](https://github.com/dsx-ai-factory/health-validation/pull/302))
 
 - `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
   CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
