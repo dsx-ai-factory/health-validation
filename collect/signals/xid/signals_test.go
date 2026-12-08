@@ -28,6 +28,7 @@ func TestSignals(t *testing.T) {
 		{definition: SM, id: "xid.event.sm", unit: "1"},
 		{definition: NVLink5SubComponent, id: "xid.event.nvlink5.sub_component"},
 		{definition: NVLink5Fatal, id: "xid.event.nvlink5.fatal"},
+		{definition: NVLink5LinkFatal, id: "xid.event.nvlink5.link_fatal"},
 		{definition: NVLink5Link, id: "xid.event.nvlink5.link", unit: "1"},
 		{definition: NVLink5IntrInfo, id: "xid.event.nvlink5.intr_info"},
 		{definition: NVLink5ErrorStatus, id: "xid.event.nvlink5.error_status"},

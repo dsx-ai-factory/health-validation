@@ -153,6 +153,7 @@ func (s *scan) entry(e journal.Entry) error {
 	if n := event.NVLink5; n != nil {
 		add(xidsignals.NVLink5SubComponent, stringValue(n.SubComponent))
 		add(xidsignals.NVLink5Fatal, &observation.Value{Kind: &observation.Value_BoolValue{BoolValue: n.Fatal}})
+		add(xidsignals.NVLink5LinkFatal, &observation.Value{Kind: &observation.Value_BoolValue{BoolValue: n.LinkFatal}})
 		add(xidsignals.NVLink5Link, intValue(n.Link))
 		if n.IntrInfo != "" {
 			add(xidsignals.NVLink5IntrInfo, stringValue(n.IntrInfo))

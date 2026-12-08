@@ -145,6 +145,7 @@ type NVLink5Detail struct {
 	DebugData    []string `json:"debug_data,omitempty"`
 	Link         int64    `json:"link"`
 	Fatal        bool     `json:"fatal"`
+	LinkFatal    bool     `json:"link_fatal,omitempty"`
 }
 
 // XidMeasurement holds the Xid events one GPU logged in the window
