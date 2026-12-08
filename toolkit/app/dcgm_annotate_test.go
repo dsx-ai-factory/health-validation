@@ -72,3 +72,16 @@ func TestAnnotateDCGMModeSkipsClaimedSignals(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnotateDCGMModeKeepsOneCollectionFailureMessage(t *testing.T) {
+	verdict := health.NodeVerdict{CheckResults: []health.CheckVerdict{{
+		CheckID:  "gpu_power_limit",
+		Messages: []string{"measurement unavailable: DCGM hostengine did not answer"},
+	}}}
+	refusal := "embedded DCGM not started: nvidia-dcgm.service is enabled"
+	annotateDCGMMode(&verdict, catalog.New(), dcgmModeStandalone, refusal, nil)
+	want := []string{"measurement unavailable: DCGM hostengine did not answer; " + refusal}
+	if got := verdict.CheckResults[0].Messages; !slices.Equal(got, want) {
+		t.Fatalf("messages = %q, want %q", got, want)
+	}
+}

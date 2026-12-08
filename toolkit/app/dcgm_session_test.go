@@ -165,6 +165,9 @@ func TestDCGMSessionKeepsStandaloneWhenEmbeddedIsRefused(t *testing.T) {
 		{name: "embedded start fails", change: func(_ *dcgmChoice, _ *choiceCalls, embedded *fakeDCGM) {
 			embedded.failure = &observation.CollectionError{SourceError: "DCGM_ST_INIT_ERROR", Detail: "error starting nv-hostengine: DCGM initialization error"}
 		}, wantPrefix: "embedded DCGM failed to start: ", wantReason: "DCGM initialization error (DCGM_ST_INIT_ERROR)", wantOpened: true},
+		{name: "process already in standalone mode", change: func(_ *dcgmChoice, _ *choiceCalls, embedded *fakeDCGM) {
+			embedded.failure = &observation.CollectionError{Category: observation.CollectionErrorCategoryNotConfigured, Detail: "this process set DCGM to standalone mode with its first DCGM source"}
+		}, wantPrefix: "embedded DCGM failed to start: ", wantReason: "set DCGM to standalone mode", wantOpened: true},
 		{name: "GPU listing fails after the start", change: func(_ *dcgmChoice, _ *choiceCalls, embedded *fakeDCGM) {
 			embedded.failure = &observation.CollectionError{SourceError: "DCGM_ST_NVML_ERROR", Detail: "error getting entity count: NVML error"}
 		}, wantPrefix: stoppedPrefix, wantReason: "NVML error (DCGM_ST_NVML_ERROR)", wantOpened: true, wantStarted: true},

@@ -160,10 +160,11 @@ func startEmbeddedDCGM(ctx context.Context, cycle *collect.Cycle, choice dcgmCho
 		if status := failure.GetSourceError(); status != "" {
 			reason += " (" + status + ")"
 		}
-		// dcgmInit and the embedded start fail only with DCGM_ST_INIT_ERROR. Any
-		// other failure came after the engine started, and DCGM then keeps
-		// embedded mode for the process.
-		if failure.GetSourceError() == "DCGM_ST_INIT_ERROR" {
+		// dcgmInit and the embedded start fail only with DCGM_ST_INIT_ERROR, and a
+		// failure before them, such as a process already in standalone mode or an
+		// expired context, carries no DCGM status. Any other status came after the
+		// engine started, and DCGM then keeps embedded mode for the process.
+		if status := failure.GetSourceError(); status == "" || status == "DCGM_ST_INIT_ERROR" {
 			return fail("embedded DCGM failed to start", errors.New(reason))
 		}
 		choice.started.Store(true)
