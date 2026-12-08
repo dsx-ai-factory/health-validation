@@ -261,22 +261,36 @@ func (a *App) dispatch(args []string, stdout, stderr io.Writer) int {
 
 // command is a top-level subcommand.
 type command struct {
+	run     func(a *App, args []string, stdout, stderr io.Writer) int
 	name    string
 	summary string
-	run     func(a *App, args []string, stdout, stderr io.Writer) int
 }
 
 // commands lists the top-level subcommands in the order help shows them.
 // dispatch, usage and the top-level help all read it, so they cannot drift.
 var commands = []command{
-	{"run", "evaluate the health checks once and print the node's verdict", (*App).runCommand},
-	{"collect", "collect the signals of the checks listed in a config, without evaluating them", (*App).collectCommand},
-	{"serve", "serve verdicts on request over a local gRPC and HTTP API (experimental)",
-		func(a *App, args []string, _, stderr io.Writer) int { return a.serveCommand(args, stderr) }},
-	{"version", "print version and build information",
-		func(a *App, args []string, stdout, stderr io.Writer) int {
+	{
+		name:    "run",
+		summary: "evaluate the health checks once and print the node's verdict",
+		run:     (*App).runCommand,
+	},
+	{
+		name:    "collect",
+		summary: "collect the signals of the checks listed in a config, without evaluating them",
+		run:     (*App).collectCommand,
+	},
+	{
+		name:    "serve",
+		summary: "serve verdicts on request over a local gRPC and HTTP API (experimental)",
+		run:     func(a *App, args []string, _, stderr io.Writer) int { return a.serveCommand(args, stderr) },
+	},
+	{
+		name:    "version",
+		summary: "print version and build information",
+		run: func(a *App, args []string, stdout, stderr io.Writer) int {
 			return versionCommand(args, stdout, stderr, a.prog)
-		}},
+		},
+	},
 }
 
 // printTopLevelHelp writes the -help output of the global flag set: the
