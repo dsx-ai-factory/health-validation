@@ -1331,6 +1331,7 @@ var (
 		(*structpb.Value)(nil),        // 20: google.protobuf.Value
 	}
 )
+
 var file_health_v1_verdict_proto_depIdxs = []int32{
 	7,  // 0: health.verdict.v1.EvaluateRequest.cadence:type_name -> health.verdict.v1.SchedulingCadence
 	8,  // 1: health.verdict.v1.EvaluateRequest.execution_context:type_name -> health.verdict.v1.ExecutionContext
