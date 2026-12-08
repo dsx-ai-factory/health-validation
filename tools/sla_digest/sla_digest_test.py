@@ -5,6 +5,7 @@ import contextlib
 import copy
 import dataclasses
 import io
+import json
 import os
 import sys
 import tempfile
@@ -1269,6 +1270,197 @@ def committed_config() -> Path:
     return Path(path or Path(__file__).resolve().parents[2] / ".github" / "sla.toml")
 
 
+class FakeSlack:
+    """Serves conversations.history in pages and records every post."""
+
+    def __init__(self, pages=((),), bot_id="B1", pin_error=""):
+        self.pages = [list(p) for p in pages]
+        self.bot_id = bot_id
+        self.pin_error = pin_error
+        self.calls = []
+
+    def call(self, method, payload, read=False):
+        self.calls.append((method, dict(payload)))
+        if method == "auth.test":
+            return {"ok": True, "bot_id": self.bot_id}
+        if method == "conversations.history":
+            page = int(payload.get("cursor", 0))
+            more = page + 1 < len(self.pages)
+            return {
+                "ok": True,
+                "messages": self.pages[page],
+                "response_metadata": {"next_cursor": str(page + 1) if more else ""},
+            }
+        if method == "chat.postMessage":
+            return {"ok": True, "ts": f"{len(self.calls)}.000100"}
+        if method == "pins.add":
+            if self.pin_error:
+                raise RuntimeError(f"Slack pins.add failed: {self.pin_error}")
+            return {"ok": True}
+        raise AssertionError(method)
+
+    def posts(self):
+        return [p for m, p in self.calls if m == "chat.postMessage"]
+
+    def pins(self):
+        return [p for m, p in self.calls if m == "pins.add"]
+
+
+THREAD_DIGEST = {"thread_title": ":thread: HV Digest · {month}"}
+
+
+class ThreadTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(digest=dict(RAW_CONFIG["digest"], **THREAD_DIGEST))
+        self.now = pt(2026, 12, 7, 9)
+        self.payload = {"text": "digest", "blocks": [{"type": "divider"}]}
+
+    def test_title_uses_the_local_month(self):
+        title, oldest = sd.thread_title(self.cfg, self.now)
+        self.assertEqual(title, ":thread: HV Digest · December 2026")
+        self.assertEqual(oldest, pt(2026, 12, 1))
+        # 23:00 on Nov 30 in Los Angeles is already December in UTC.
+        late = datetime(2026, 12, 1, 7, tzinfo=timezone.utc)
+        self.assertEqual(
+            sd.thread_title(self.cfg, late)[0], ":thread: HV Digest · November 2026"
+        )
+
+    def test_title_without_month_searches_all_history(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
+        self.assertEqual(sd.thread_title(cfg, self.now), ("HV Digest", None))
+        slack = FakeSlack()
+        sd.post_in_thread(slack, "C1", cfg, self.now, self.payload)
+        history = [p for m, p in slack.calls if m == "conversations.history"]
+        self.assertNotIn("oldest", history[0])
+
+    def test_starts_the_thread_when_missing(self):
+        slack = FakeSlack()
+        started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertTrue(started)
+        history = [p for m, p in slack.calls if m == "conversations.history"]
+        self.assertEqual(history[0]["oldest"], f"{pt(2026, 12, 1).timestamp():.6f}")
+        parent, reply = slack.posts()
+        self.assertEqual(
+            parent, {"channel": "C1", "text": ":thread: HV Digest · December 2026"}
+        )
+        self.assertEqual(
+            reply, {**self.payload, "channel": "C1", "thread_ts": "3.000100"}
+        )
+        self.assertEqual(slack.pins(), [{"channel": "C1", "timestamp": "3.000100"}])
+
+    def test_replies_in_an_existing_thread(self):
+        title = ":thread: HV Digest · December 2026"
+        parent = {"ts": "9.1", "text": title, "bot_id": "B1", "pinned_to": ["C1"]}
+        slack = FakeSlack([[parent]])
+        started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertFalse(started)
+        self.assertEqual(
+            slack.posts(), [{**self.payload, "channel": "C1", "thread_ts": "9.1"}]
+        )
+        self.assertEqual(slack.pins(), [])
+
+    def test_pins_an_existing_thread_that_is_not_pinned(self):
+        title = ":thread: HV Digest · December 2026"
+        # Pinned somewhere else, which doesn't count for this channel.
+        parent = {"ts": "9.1", "text": title, "bot_id": "B1", "pinned_to": ["C2"]}
+        slack = FakeSlack([[parent]])
+        self.assertFalse(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        self.assertEqual(slack.pins(), [{"channel": "C1", "timestamp": "9.1"}])
+
+    def test_already_pinned_is_not_a_warning(self):
+        slack = FakeSlack(pin_error="already_pinned")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_a_failed_pin_warns_after_the_digest_is_posted(self):
+        slack = FakeSlack(pin_error="missing_scope (needs pins:write)")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertTrue(started)
+        self.assertEqual(len(slack.posts()), 2)
+        self.assertIn(
+            "::warning::Couldn't pin the Slack thread: Slack pins.add failed: "
+            "missing_scope (needs pins:write)",
+            out.getvalue(),
+        )
+
+    def test_ignores_the_title_from_anyone_else(self):
+        title = ":thread: HV Digest · December 2026"
+        others = [
+            {"ts": "9.1", "text": title, "user": "U1"},
+            {"ts": "9.2", "text": title, "bot_id": "B2"},
+        ]
+        slack = FakeSlack([others])
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+
+    def test_search_follows_history_pages(self):
+        title = ":thread: HV Digest · December 2026"
+        slack = FakeSlack(
+            [
+                [{"ts": "1.1", "text": "other", "bot_id": "B1"}],
+                [{"ts": "2.2", "text": title, "bot_id": "B1"}],
+            ]
+        )
+        self.assertFalse(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        self.assertEqual(slack.posts()[0]["thread_ts"], "2.2")
+
+    def test_search_stops_after_the_page_limit(self):
+        title = ":thread: HV Digest · December 2026"
+        pages = [[]] * sd.THREAD_SEARCH_PAGES + [
+            [{"ts": "2.2", "text": title, "bot_id": "B1"}]
+        ]
+        slack = FakeSlack(pages)
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+
+    def test_title_is_matched_as_slack_stores_it(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], thread_title="Q&A <digest>"))
+        slack = FakeSlack(
+            [[{"ts": "9.1", "text": "Q&amp;A &lt;digest&gt;", "bot_id": "B1"}]]
+        )
+        self.assertFalse(sd.post_in_thread(slack, "C1", cfg, self.now, self.payload))
+
+    def test_slack_errors_name_the_method_and_scope(self):
+        body = io.BytesIO(
+            b'{"ok": false, "error": "missing_scope", "needed": "channels:history"}'
+        )
+        with mock.patch.object(sd.urllib.request, "urlopen", return_value=body):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"conversations.history failed: missing_scope \(needs channels:history\)",
+            ):
+                sd.SlackClient("xoxb-test").call(
+                    "conversations.history", {"channel": "C1"}, read=True
+                )
+
+    def test_reads_use_query_parameters_and_posts_use_json(self):
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            return io.BytesIO(b'{"ok": true}')
+
+        slack = sd.SlackClient("xoxb-test")
+        with mock.patch.object(sd.urllib.request, "urlopen", side_effect=urlopen):
+            slack.call("conversations.history", {"channel": "C1"}, read=True)
+            slack.call("chat.postMessage", {"channel": "C1", "text": "hi"})
+        read, post = requests
+        self.assertEqual(
+            read.full_url, "https://slack.com/api/conversations.history?channel=C1"
+        )
+        self.assertIsNone(read.data)
+        self.assertEqual(json.loads(post.data), {"channel": "C1", "text": "hi"})
+        self.assertEqual(read.get_header("Authorization"), "Bearer xoxb-test")
+
+
 class MainTest(unittest.TestCase):
     def run_main(self, env: dict, *args: str) -> tuple[int, str, str, mock.Mock]:
         base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
@@ -1314,6 +1506,29 @@ class MainTest(unittest.TestCase):
         collect.assert_not_called()
         self.assertEqual(summary, "")
 
+    def test_bot_token_replies_in_the_thread(self):
+        env = {
+            "SLA_TEAM_USERS": "alice",
+            "SLACK_BOT_TOKEN": "xoxb-test",
+            "SLACK_CHANNEL_ID": "C1",
+            "SLACK_WEBHOOK_URL": "https://hooks.example/x",
+        }
+        with (
+            mock.patch.object(sd, "post_in_thread", return_value=True) as post,
+            mock.patch.object(sd, "post_slack") as webhook,
+        ):
+            code, out, _, _ = self.run_main(env)
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[1], "C1")
+        webhook.assert_not_called()
+        self.assertIn("Started the Slack thread ':thread: Health Validation", out)
+
+    def test_bot_token_needs_a_channel(self):
+        env = {"SLA_TEAM_USERS": "alice", "SLACK_BOT_TOKEN": "xoxb-test"}
+        code, _, _, collect = self.run_main(env)
+        self.assertEqual(code, 2)
+        collect.assert_not_called()
+
     def test_local_run_prints_the_full_digest(self):
         code, out, _, _ = self.run_main({"SLA_TEAM_USERS": "alice"}, "--dry-run")
         self.assertEqual(code, 0)
@@ -1331,6 +1546,10 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
         self.assertEqual(cfg.priority_due_within, 30)
+        self.assertEqual(
+            sd.thread_title(cfg, pt(2026, 12, 7))[0],
+            ":thread: Health Validation SLA Daily Digest · December 2026",
+        )
         self.assertEqual(sd.field_values_for(cfg, "priority/P0"), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())
         self.assertEqual(
@@ -1370,6 +1589,7 @@ class ConfigTest(unittest.TestCase):
             "field: required": {
                 "issue_priority": dict(RAW_CONFIG["issue_priority"], field="")
             },
+            "thread_title": {"digest": dict(RAW_CONFIG["digest"], thread_title=1)},
         }
         for message, overrides in cases.items():
             with self.subTest(message):

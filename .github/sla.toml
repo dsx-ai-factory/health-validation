@@ -78,3 +78,8 @@ max_items_per_section = 25
 # away, plus overdue ones. Remove it to list all of them.
 priority_due_within = 30
 priority_due_within_unit = "calendar_days"
+# Each digest is a reply in a thread with this title,
+# started by the first run that doesn't find one. "{month}" becomes the month,
+# such as "December 2026", so a new thread starts each month. Each run pins the thread if it isn't pinned.
+# Remove it to post each digest to the channel.
+thread_title = ":thread: Health Validation SLA Daily Digest · {month}"

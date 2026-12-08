@@ -105,6 +105,8 @@ class Config:
     max_items: int
     # Calendar days ahead of today that P0/P1 fix deadlines are listed; 0 lists all.
     priority_due_within: int = 0
+    # Title of the Slack thread the digest replies in; "" posts to the channel.
+    thread_title: str = ""
 
     def is_team(self, login: str) -> bool:
         login = login.lower()
@@ -412,11 +414,15 @@ def parse_config(raw: dict) -> Config:
             "max_items_per_section",
             "priority_due_within",
             "priority_due_within_unit",
+            "thread_title",
         },
     )
     post_when_empty = d.get("post_when_empty", True)
     if not isinstance(post_when_empty, bool):
         raise ConfigError("digest.post_when_empty: expected true or false")
+    thread_title = d.get("thread_title", "")
+    if not isinstance(thread_title, str):
+        raise ConfigError("digest.thread_title: expected a string")
     # "Calendar days left" in the P0/P1 table counts calendar days, so the window
     # must too.
     if d.get("priority_due_within_unit", "calendar_days") != "calendar_days":
@@ -452,6 +458,7 @@ def parse_config(raw: dict) -> Config:
             "digest.priority_due_within",
             0,
         ),
+        thread_title=thread_title.strip(),
     )
 
 
@@ -1663,6 +1670,99 @@ def post_slack(webhook_url: str, payload: dict) -> None:
             raise RuntimeError(f"Slack webhook returned HTTP {response.status}")
 
 
+class SlackClient:
+    """The few Slack Web API methods the digest uses, with a bot token."""
+
+    def __init__(self, token: str, api_url: str = "https://slack.com/api") -> None:
+        self.api_url = api_url.rstrip("/")
+        self.token = token
+
+    def call(self, method: str, payload: dict, read: bool = False) -> dict:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        url = f"{self.api_url}/{method}"
+        if read:
+            url += f"?{urllib.parse.urlencode(payload)}"
+            data = None
+        else:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            data = json.dumps(payload).encode()
+        request = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = json.load(response)
+        if not body.get("ok"):
+            needed = f" (needs {body['needed']})" if body.get("needed") else ""
+            raise RuntimeError(f"Slack {method} failed: {body.get('error')}{needed}")
+        return body
+
+
+# Most history pages read while looking for the thread; Slack returns up to 200
+# messages per page.
+THREAD_SEARCH_PAGES = 10
+
+
+def thread_title(cfg: Config, now: datetime) -> tuple[str, datetime | None]:
+    """The thread's title for `now`, and the earliest time its parent can be from.
+
+    "{month}" in the title starts a new thread each month, so only this month's
+    messages are searched.
+    """
+    if "{month}" not in cfg.thread_title:
+        return cfg.thread_title, None
+    local = now.astimezone(cfg.calendar.tz)
+    start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return cfg.thread_title.replace("{month}", f"{local:%B %Y}"), start
+
+
+def find_thread(
+    slack: SlackClient, channel: str, text: str, bot_id: str, oldest: datetime | None
+) -> dict | None:
+    """This bot's top-level message `text` in `channel`, if there is one."""
+    params = {"channel": channel, "limit": "200"}
+    if oldest:
+        params["oldest"] = f"{oldest.timestamp():.6f}"
+    for _ in range(THREAD_SEARCH_PAGES):
+        page = slack.call("conversations.history", params, read=True)
+        for m in page.get("messages", []):
+            if m.get("bot_id") == bot_id and m.get("text") == text:
+                return m
+        cursor = page.get("response_metadata", {}).get("next_cursor")
+        if not cursor:
+            break
+        params["cursor"] = cursor
+    return None
+
+
+def pin(slack: SlackClient, channel: str, ts: str) -> None:
+    """Pin a message, warning rather than failing: the digest is already posted."""
+    try:
+        slack.call("pins.add", {"channel": channel, "timestamp": ts})
+    except RuntimeError as e:
+        if "failed: already_pinned" not in str(e):
+            print(f"::warning::Couldn't pin the Slack thread: {e}")
+
+
+def post_in_thread(
+    slack: SlackClient, channel: str, cfg: Config, now: datetime, payload: dict
+) -> bool:
+    """Reply with `payload` in the digest thread, starting and pinning it if needed.
+
+    Returns whether a new thread was started.
+    """
+    title, oldest = thread_title(cfg, now)
+    text = slack_escape(title)
+    bot_id = slack.call("auth.test", {})["bot_id"]
+    parent = find_thread(slack, channel, text, bot_id, oldest)
+    started = parent is None
+    if started:
+        ts = slack.call("chat.postMessage", {"channel": channel, "text": text})["ts"]
+    else:
+        ts = parent["ts"]
+    slack.call("chat.postMessage", {**payload, "channel": channel, "thread_ts": ts})
+    if started or channel not in parent.get("pinned_to", []):
+        pin(slack, channel, ts)
+    return started
+
+
 def status_line(r: Report) -> str:
     """The digest's counts, without any item or login."""
     parts = [f"{len(r.queue)} need action"]
@@ -1701,6 +1801,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     now = datetime.now(timezone.utc)
 
+    bot_token = os.environ.get("SLACK_BOT_TOKEN", "")
+    channel = os.environ.get("SLACK_CHANNEL_ID", "")
+    if bot_token and not channel and not args.dry_run:
+        print("SLACK_CHANNEL_ID must be set with SLACK_BOT_TOKEN.", file=sys.stderr)
+        return 2
+
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GITHUB_TOKEN", "")
     if not repo or not token:
@@ -1717,12 +1823,27 @@ def main(argv: list[str] | None = None) -> int:
         outcome = "Dry run: not posted to Slack."
     elif not report.needs_attention and not cfg.post_when_empty:
         outcome = "Nothing needs attention: not posted to Slack."
+    elif bot_token:
+        slack = SlackClient(bot_token)
+        if cfg.thread_title:
+            started = post_in_thread(slack, channel, cfg, now, to_slack(report))
+            title, _ = thread_title(cfg, now)
+            verb = "Started" if started else "Replied in"
+            outcome = f"{verb} the Slack thread {title!r}."
+        else:
+            slack.call("chat.postMessage", {**to_slack(report), "channel": channel})
+            outcome = "Posted to Slack."
     elif webhook:
+        if cfg.thread_title:
+            print("::warning::thread_title needs SLACK_BOT_TOKEN; posted unthreaded.")
         post_slack(webhook, to_slack(report))
         outcome = "Posted to Slack."
     else:
-        print("::warning::SLACK_WEBHOOK_URL is not set; the digest was not posted.")
-        outcome = "Not posted: SLACK_WEBHOOK_URL is not set."
+        print(
+            "::warning::Neither SLACK_BOT_TOKEN nor SLACK_WEBHOOK_URL is set; "
+            "the digest was not posted."
+        )
+        outcome = "Not posted: no Slack credentials are set."
 
     body = status_line(report) if in_actions else to_markdown(report)
     text = f"{body}\n\n{outcome}\n"
