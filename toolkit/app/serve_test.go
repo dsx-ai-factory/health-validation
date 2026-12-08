@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dsx-ai-factory/health-validation/agentkit/verdictserver"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
@@ -140,6 +141,19 @@ func assertVerdictParity(t *testing.T, expected, actual []byte) {
 	}
 }
 
+func unixTime(seconds int64) *time.Time {
+	at := time.Unix(seconds, 0)
+	return &at
+}
+
+func unixBound(seconds int64) *timestamppb.Timestamp {
+	return timestamppb.New(time.Unix(seconds, 0))
+}
+
+func unixMicro(micros int64) *timestamppb.Timestamp {
+	return timestamppb.New(time.UnixMicro(micros))
+}
+
 func TestAgentRejectsInvalidOverridesBeforeHardware(t *testing.T) {
 	a := New()
 	a.host = panicHost{}
@@ -149,11 +163,15 @@ func TestAgentRejectsInvalidOverridesBeforeHardware(t *testing.T) {
 		{NodeId: proto.String(" ")},
 		{Cadence: healthv1.SchedulingCadence(99).Enum()},
 		{ExecutionContext: healthv1.ExecutionContext(99).Enum()},
-		{XidFrom: proto.Int64(-1)},
-		{XidTo: proto.Int64(0)},
-		{XidTo: proto.Int64(-1)},
-		{XidFrom: proto.Int64(200), XidTo: proto.Int64(100)},
-		{XidFrom: proto.Int64(100), XidTo: proto.Int64(100)},
+		{XidFrom: unixBound(-1)},
+		{XidTo: unixBound(0)},
+		{XidTo: unixBound(-1)},
+		{XidFrom: unixBound(200), XidTo: unixBound(100)},
+		{XidFrom: unixBound(100), XidTo: unixBound(100)},
+		{XidFrom: &timestamppb.Timestamp{Seconds: 100, Nanos: 1}},
+		{XidTo: &timestamppb.Timestamp{Seconds: 100, Nanos: 400_000_500}},
+		{XidFrom: &timestamppb.Timestamp{Seconds: 100, Nanos: -1}},
+		{XidTo: &timestamppb.Timestamp{Seconds: 253402300800}},
 	} {
 		if _, err := agent.evaluate(context.Background(), request); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("request %v: %v", request, err)
@@ -748,16 +766,16 @@ func TestAgentXidBoundsApplyToClaimedSource(t *testing.T) {
 		}
 		return nil
 	})
-	source, err := xidsensor.NewWithTimeRanges(reader, proto.Int64(100), proto.Int64(300), nil)
+	source, err := xidsensor.NewWithTimeRanges(reader, unixTime(100), unixTime(300), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := testApp().WithCollect(source, source.Signals().IDs()...)
 	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
 	for _, tc := range []struct {
-		from *int64
+		from *timestamppb.Timestamp
 		want float64
-	}{{nil, 2}, {proto.Int64(200), 1}, {nil, 2}} {
+	}{{nil, 2}, {unixBound(200), 1}, {nil, 2}} {
 		verdict, evaluateErr := agent.evaluate(context.Background(), &healthv1.EvaluateRequest{XidFrom: tc.from})
 		if evaluateErr != nil {
 			t.Fatal(evaluateErr)
@@ -779,7 +797,7 @@ func TestAgentRejectsXidBoundsUnsupportedByClaimedSource(t *testing.T) {
 	source := xidAppSensor{calls: &calls, obs: []*observation.Observation{xidAppMarker()}}
 	a := testApp().WithCollect(source, source.Signals().IDs()...)
 	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
-	if _, err := agent.evaluate(context.Background(), &healthv1.EvaluateRequest{XidFrom: proto.Int64(200)}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "does not support time bounds") {
+	if _, err := agent.evaluate(context.Background(), &healthv1.EvaluateRequest{XidFrom: unixBound(200)}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "does not support time bounds") {
 		t.Fatalf("bounded request = %v, want unsupported bounds error", err)
 	}
 	if calls != 0 {
@@ -793,14 +811,64 @@ func TestAgentRejectsXidBoundsUnsupportedByClaimedSource(t *testing.T) {
 	}
 }
 
+type recordingXidSensor struct {
+	from, to *time.Time
+	xidAppSensor
+	bounded int
+}
+
+func (s *recordingXidSensor) WithTimeBounds(from, to *time.Time) (collect.Sensor, error) {
+	s.bounded++
+	s.from, s.to = from, to
+	return s.xidAppSensor, nil
+}
+
+func TestAgentValidatesXidBoundsBeforeClaimedSource(t *testing.T) {
+	source := &recordingXidSensor{xidAppSensor: xidAppSensor{calls: new(int), obs: []*observation.Observation{xidAppMarker()}}}
+	a := testApp().WithCollect(source, source.Signals().IDs()...)
+	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+	for name, bound := range map[string]*timestamppb.Timestamp{
+		"finer than a microsecond": {Seconds: 100, Nanos: 400_000_500},
+		"negative nanoseconds":     {Seconds: 100, Nanos: -1000},
+		"after year 9999":          {Seconds: 253402300800},
+	} {
+		for _, request := range []*healthv1.EvaluateRequest{{XidFrom: bound}, {XidTo: bound}} {
+			if _, err := agent.evaluate(context.Background(), request); status.Code(err) != codes.InvalidArgument {
+				t.Errorf("%s: request %v: %v, want InvalidArgument", name, request, err)
+			}
+		}
+	}
+	for _, request := range []*healthv1.EvaluateRequest{
+		{XidFrom: unixMicro(250_400_001), XidTo: unixMicro(250_400_000)},
+		{XidFrom: unixMicro(250_400_000), XidTo: unixMicro(250_400_000)},
+		{XidFrom: unixMicro(-1)},
+		{XidTo: unixMicro(0)},
+		{XidTo: unixMicro(-1)},
+	} {
+		if _, err := agent.evaluate(context.Background(), request); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("request %v: %v, want InvalidArgument", request, err)
+		}
+	}
+	if source.bounded != 0 {
+		t.Fatalf("claimed source received %d invalid bounds", source.bounded)
+	}
+	from, to := time.UnixMicro(250_400_000), time.UnixMicro(300_000_001)
+	if _, err := agent.evaluate(context.Background(), &healthv1.EvaluateRequest{XidFrom: timestamppb.New(from), XidTo: timestamppb.New(to)}); err != nil {
+		t.Fatal(err)
+	}
+	if source.bounded != 1 || source.from == nil || !source.from.Equal(from) || source.to == nil || !source.to.Equal(to) {
+		t.Fatalf("claimed source received %d bounds, last (%v, %v], want (%v, %v]", source.bounded, source.from, source.to, from, to)
+	}
+}
+
 func TestAgentXidWindowsOverHTTPAndGRPC(t *testing.T) {
 	reader := journal.New(func(_ context.Context, _ []string, out, _ io.Writer) error {
-		for _, seconds := range []int64{100, 150, 200, 250, 300} {
-			fmt.Fprintf(out, `{"__CURSOR":"c%d","__REALTIME_TIMESTAMP":"%d","_BOOT_ID":"0123456789abcdef0123456789abcdef","MESSAGE":"NVRM: Xid (PCI:0008:06:00): 79"}`+"\n", seconds, seconds*1000000)
+		for _, micros := range []int64{100_000_000, 150_000_000, 200_000_000, 250_000_000, 250_400_000, 300_000_000} {
+			fmt.Fprintf(out, `{"__CURSOR":"c%d","__REALTIME_TIMESTAMP":"%d","_BOOT_ID":"0123456789abcdef0123456789abcdef","MESSAGE":"NVRM: Xid (PCI:0008:06:00): 79"}`+"\n", micros, micros)
 		}
 		return nil
 	})
-	source, err := xidsensor.NewWithTimeRanges(reader, proto.Int64(100), proto.Int64(300), nil)
+	source, err := xidsensor.NewWithTimeRanges(reader, unixTime(100), unixTime(300), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -819,14 +887,20 @@ func TestAgentXidWindowsOverHTTPAndGRPC(t *testing.T) {
 				count   float64
 				invalid bool
 			}{
-				{request: &healthv1.EvaluateRequest{}, count: 4},
-				{request: &healthv1.EvaluateRequest{XidFrom: proto.Int64(200)}, count: 2},
-				{request: &healthv1.EvaluateRequest{XidTo: proto.Int64(200)}, count: 2},
-				{request: &healthv1.EvaluateRequest{XidFrom: proto.Int64(250), XidTo: proto.Int64(300)}, count: 1},
-				{request: &healthv1.EvaluateRequest{XidFrom: proto.Int64(0)}, count: 5},
-				{request: &healthv1.EvaluateRequest{XidFrom: proto.Int64(300)}, invalid: true},
-				{request: &healthv1.EvaluateRequest{XidTo: proto.Int64(100)}, invalid: true},
-				{request: &healthv1.EvaluateRequest{}, count: 4},
+				{request: &healthv1.EvaluateRequest{}, count: 5},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixBound(200)}, count: 3},
+				{request: &healthv1.EvaluateRequest{XidTo: unixBound(200)}, count: 2},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixBound(250), XidTo: unixBound(300)}, count: 2},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixBound(0)}, count: 6},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixBound(300)}, invalid: true},
+				{request: &healthv1.EvaluateRequest{XidTo: unixBound(100)}, invalid: true},
+				// Windows chained inside a second, then exactly on the 250.4 entry.
+				{request: &healthv1.EvaluateRequest{XidTo: unixMicro(250_399_999)}, count: 3},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixMicro(250_399_999)}, count: 2},
+				{request: &healthv1.EvaluateRequest{XidTo: unixMicro(250_400_000)}, count: 4},
+				{request: &healthv1.EvaluateRequest{XidFrom: unixMicro(250_400_000)}, count: 1},
+				{request: &healthv1.EvaluateRequest{XidFrom: &timestamppb.Timestamp{Seconds: 250, Nanos: 1}}, invalid: true},
+				{request: &healthv1.EvaluateRequest{}, count: 5},
 			} {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				var verdict *healthv1.NodeVerdict
@@ -851,10 +925,10 @@ func TestAgentXidWindowsOverHTTPAndGRPC(t *testing.T) {
 					if transport == "GET" {
 						var query []string
 						if tc.request.XidFrom != nil {
-							query = append(query, fmt.Sprintf("xid_from=%d", tc.request.GetXidFrom()))
+							query = append(query, "xid_from="+tc.request.GetXidFrom().AsTime().Format(time.RFC3339Nano))
 						}
 						if tc.request.XidTo != nil {
-							query = append(query, fmt.Sprintf("xid_to=%d", tc.request.GetXidTo()))
+							query = append(query, "xid_to="+tc.request.GetXidTo().AsTime().Format(time.RFC3339Nano))
 						}
 						if len(query) > 0 {
 							path += "?" + strings.Join(query, "&")

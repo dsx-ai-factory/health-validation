@@ -60,7 +60,7 @@ listener must be trusted.
 | `--cadence` | Omitted: all registered checks | Optional `cadence` selects `CONTINUOUS`, `PROLOG`, or `MAINTENANCE` |
 | `--execution-context` | `TENANT_GUEST` | Optional `execution_context` selects `OPERATOR_INFRA`, `TENANT_GUEST`, or `OUT_OF_BAND` |
 | `--config` | No overrides | Thresholds, disabled checks, collection timeout, and metrics are loaded once at startup |
-| `--xid-from`, `--xid-to` | Current boot's Xid history | Optional `xid_from` / `xid_to` replace the node-wide Unix-second bounds for one request |
+| `--xid-from`, `--xid-to` | Current boot's Xid history | Optional `xid_from` / `xid_to` replace the node-wide time bounds for one request |
 
 Omitted request fields inherit the service defaults. Overrides do not change
 later requests. Cadence is a nested window, Continuous ⊂ Prolog ⊂ Maintenance;
@@ -80,11 +80,14 @@ With no threshold overrides, startup skips the audit journal. Requests do not
 repeat the audit. GPU discovery runs per request, so the service can start
 before the driver is ready and report discovery failures as verdicts.
 
-`xid_from` is non-negative; `xid_to` is positive. The effective start must be
+`xid_from` and `xid_to` are RFC 3339 times over HTTP and
+`google.protobuf.Timestamp` over gRPC, with at most microsecond precision, the
+journal's; a finer value is rejected. `xid_from` is at or after the Unix epoch;
+`xid_to` is after it. The effective start must be
 less than the effective end. The window is (`xid_from`, `xid_to`], matching the CLI, and each
 omitted field inherits its startup value. Per-GPU `--xid-from PCI_ADDRESS=SECONDS`
-settings retain precedence over the node-wide start. Zero is an explicit start
-at the Unix epoch, not omission. Requests cannot clear an inherited end bound.
+settings retain precedence over the node-wide start. The Unix epoch is an explicit
+start, not omission. Requests cannot clear an inherited end bound.
 The scan still reads only the current boot.
 If a custom sensor supplies the Xid signals, bounded requests use that sensor's
 time bounds support. A sensor without that support causes HTTP 400 or gRPC
@@ -93,18 +96,22 @@ time bounds support. A sensor without that support causes HTTP 400 or gRPC
 For example, move the Xid window for one evaluation:
 
 ```shell
-curl 'http://127.0.0.1:8080/verdict?xid_from=1730000000&xid_to=1730003600'
+curl 'http://127.0.0.1:8080/verdict?xid_from=2026-11-26T10:00:00Z&xid_to=2026-11-26T11:00:00.4Z'
 curl -X POST http://127.0.0.1:8080/verdict \
   -H 'Content-Type: application/json' \
-  -d '{"xid_from":"1730000000","xid_to":"1730003600"}'
+  -d '{"xid_from":"2026-11-26T10:00:00Z","xid_to":"2026-11-26T11:00:00.4Z"}'
 ```
 
 GET accepts all five request fields as query parameters, once each.
 POST accepts a JSON request body, without query overrides; `{}` and an empty
 body both use defaults. Unknown fields, malformed values, duplicate query
 parameters, and bodies larger than 1 MiB fail validation. Use the enum names
-shown above. JSON accepts quoted decimal strings for the 64-bit timestamp
-fields (the protobuf JSON convention), or exact integer numbers.
+shown above. In a query, use a `Z` time or encode the `+` of a UTC offset as `%2B`.
+
+`xid_from` and `xid_to` were integer Unix seconds in v0.4. Requests that still
+send those fail with HTTP 400 or gRPC `INVALID_ARGUMENT`. A v0.4 server ignores
+the new gRPC fields and evaluates its default window, so upgrade servers before
+gRPC clients.
 
 ## Verdicts and transport errors
 

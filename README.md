@@ -364,7 +364,9 @@ example, to evaluate Xids within the same interval on all GPUs:
 
 The interval excludes its start and includes its end. A caller that polls
 back-to-back windows, passing the previous `--xid-to` as the next
-`--xid-from`, sees an Xid logged exactly on the shared second once. Advance
+`--xid-from`, sees an Xid logged exactly on the shared edge once. Times take up
+to six decimal places (microseconds, the journal's precision), for example
+`--xid-to 1792603600.4`, so a window can end inside a second. Advance
 any GPU-specific `--xid-from` the same way, or drop it so that the node-wide
 start applies; otherwise that GPU's entries since its start are reported again.
 

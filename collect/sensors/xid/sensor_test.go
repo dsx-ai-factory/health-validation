@@ -32,6 +32,22 @@ func entryLine(cursor string, at time.Time, message string) string {
 	return fmt.Sprintf(`{"__CURSOR":%q,"__REALTIME_TIMESTAMP":"%d","_BOOT_ID":%q,"MESSAGE":%q}`+"\n", cursor, at.UnixMicro(), bootID, message)
 }
 
+func unixAt(seconds int64) *time.Time {
+	value := time.Unix(seconds, 0)
+	return &value
+}
+
+func gpuStarts(seconds map[string]int64) map[string]time.Time {
+	if seconds == nil {
+		return nil
+	}
+	starts := make(map[string]time.Time, len(seconds))
+	for address, value := range seconds {
+		starts[address] = time.Unix(value, 0)
+	}
+	return starts
+}
+
 func lines(stdout string) journal.Runner {
 	return failing(stdout, "", nil)
 }
@@ -320,14 +336,14 @@ func TestMeasureSelectionErrors(t *testing.T) {
 
 func TestPerGPUTimeRanges(t *testing.T) {
 	from, to := entryTime.Unix(), entryTime.Unix()+10
-	for _, globalFrom := range []*int64{nil, &from} {
+	for _, globalFrom := range []*time.Time{nil, unixAt(from)} {
 		var stdout strings.Builder
 		for _, address := range []string{"0008:0a:00", "0009:06:00", "000a:06:00", "10000:e0:17.0"} {
 			for i, offset := range []time.Duration{-time.Second, 0, time.Microsecond, 5 * time.Second, 5*time.Second + time.Microsecond, 10*time.Second - time.Microsecond, 10 * time.Second} {
 				stdout.WriteString(entryLine(fmt.Sprintf("%s-%d", address, i), time.Unix(from, 0).Add(offset), "NVRM: Xid (PCI:"+address+"): 79"))
 			}
 		}
-		s, err := NewWithTimeRanges(journal.New(lines(stdout.String())), globalFrom, &to, map[string]int64{"0008:0A:00.0": from + 5, "0009:06:00": from - 2, "10000:E0:17": from + 5})
+		s, err := NewWithTimeRanges(journal.New(lines(stdout.String())), globalFrom, unixAt(to), gpuStarts(map[string]int64{"0008:0A:00.0": from + 5, "0009:06:00": from - 2, "10000:E0:17": from + 5}))
 		require.NoError(t, err)
 		cycle, err := collect.NewCycle("cycle-1", scanTime)
 		require.NoError(t, err)
@@ -374,11 +390,11 @@ func TestChainedWindowsReportEachEntryOnce(t *testing.T) {
 				reported := 0
 				for _, w := range windows {
 					from, to := w[0], w[1]
-					nodeFrom, gpuFrom := &from, map[string]int64(nil)
+					nodeFrom, gpuFrom := unixAt(from), map[string]int64(nil)
 					if perGPU {
 						nodeFrom, gpuFrom = nil, map[string]int64{"0008:06:00": from}
 					}
-					s, err := NewWithTimeRanges(journal.New(lines(stdout)), nodeFrom, &to, gpuFrom)
+					s, err := NewWithTimeRanges(journal.New(lines(stdout)), nodeFrom, unixAt(to), gpuStarts(gpuFrom))
 					require.NoError(t, err)
 					cycle, err := collect.NewCycle("cycle-1", scanTime)
 					require.NoError(t, err)
@@ -395,6 +411,64 @@ func TestChainedWindowsReportEachEntryOnce(t *testing.T) {
 	}
 }
 
+// A caller splits its window at a journal line, such as a GPU reset logged at
+// 200.400000, so Xids before the reset and Xids after it land on different
+// sides (#297). Microsecond bounds cut exactly at that line.
+func TestChainedWindowsSplitInsideASecond(t *testing.T) {
+	split := time.UnixMicro(200_400_000)
+	windows := [][2]time.Time{{time.Unix(100, 0), split}, {split, time.Unix(300, 0)}}
+	for _, tt := range []struct {
+		at     time.Time
+		name   string
+		window int
+	}{
+		{name: "earlier in the same second", at: time.UnixMicro(200_000_000), window: 0},
+		{name: "last microsecond before the split", at: time.UnixMicro(200_399_999), window: 0},
+		{name: "exactly on the split", at: split, window: 0},
+		{name: "first microsecond after the split", at: time.UnixMicro(200_400_001), window: 1},
+		{name: "later in the same second", at: time.UnixMicro(200_999_999), window: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout := entryLine("c1", tt.at, "NVRM: Xid (PCI:0008:06:00): 79")
+			for _, perGPU := range []bool{false, true} {
+				var reportedIn []int
+				for i, w := range windows {
+					from, to := w[0], w[1]
+					nodeFrom, gpuFrom := &from, map[string]time.Time(nil)
+					if perGPU {
+						nodeFrom, gpuFrom = nil, map[string]time.Time{"0008:06:00": from}
+					}
+					s, err := NewWithTimeRanges(journal.New(lines(stdout)), nodeFrom, &to, gpuFrom)
+					require.NoError(t, err)
+					cycle, err := collect.NewCycle("cycle-1", scanTime)
+					require.NoError(t, err)
+					batch, err := s.Measure(context.Background(), collect.WithCycle(cycle))
+					require.NoError(t, err)
+					require.NoError(t, observation.ValidateBatch(batch))
+					if _, ok := keyed(t, batch)[xidsignals.Code.ID()+"|c1"]; ok {
+						reportedIn = append(reportedIn, i)
+					}
+				}
+				require.Equal(t, []int{tt.window}, reportedIn, "per-GPU start %v", perGPU)
+			}
+		})
+	}
+}
+
+func TestScanWindowDescribesFractionalBounds(t *testing.T) {
+	from, to := time.UnixMicro(100_400_000), time.UnixMicro(200_000_001)
+	s, err := NewWithTimeRanges(journal.New(lines(entryLine("c1", time.Unix(150, 0), "kernel boot"))),
+		&from, &to, map[string]time.Time{"0008:06:00": time.Unix(120, 0)})
+	require.NoError(t, err)
+	cycle, err := collect.NewCycle("cycle-1", scanTime)
+	require.NoError(t, err)
+	batch, err := s.Measure(context.Background(), collect.WithCycle(cycle))
+	require.NoError(t, err)
+	window := keyed(t, batch)[xidsignals.ScanWindow.ID()+"|"]
+	require.NotNil(t, window)
+	require.Equal(t, "boot from=100.4 to=200.000001 0008:06:00:from=120", window.GetValue().GetStringValue())
+}
+
 func TestTimeRangeEmptyAndUnreadableJournal(t *testing.T) {
 	from := entryTime.Unix() + 1
 	for _, tt := range []struct {
@@ -408,7 +482,7 @@ func TestTimeRangeEmptyAndUnreadableJournal(t *testing.T) {
 		{"missing timestamp", `{"__CURSOR":"c1","_BOOT_ID":"` + bootID + `","MESSAGE":"NVRM: Xid (PCI:0008:06:00): 79"}` + "\n", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := NewWithTimeRanges(journal.New(lines(tt.stdout)), nil, nil, map[string]int64{"0008:06:00": from})
+			s, err := NewWithTimeRanges(journal.New(lines(tt.stdout)), nil, nil, gpuStarts(map[string]int64{"0008:06:00": from}))
 			require.NoError(t, err)
 			cycle, err := collect.NewCycle("cycle-1", scanTime)
 			require.NoError(t, err)
@@ -465,7 +539,14 @@ func TestTimeRangesFilterMalformedEntries(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout := entryLine("c1", time.Unix(tt.seconds, tt.nanos), tt.message)
-			s, err := NewWithTimeRanges(journal.New(lines(stdout)), tt.from, tt.to, tt.gpuFrom)
+			var from, to *time.Time
+			if tt.from != nil {
+				from = unixAt(*tt.from)
+			}
+			if tt.to != nil {
+				to = unixAt(*tt.to)
+			}
+			s, err := NewWithTimeRanges(journal.New(lines(stdout)), from, to, gpuStarts(tt.gpuFrom))
 			require.NoError(t, err)
 			cycle, err := collect.NewCycle("cycle-1", scanTime)
 			require.NoError(t, err)
@@ -494,7 +575,7 @@ func TestTimeRangesRecognizeNonzeroPCIFunctions(t *testing.T) {
 				t.Run(fmt.Sprintf("function%d/code%s/time%d", function, code, seconds), func(t *testing.T) {
 					message := fmt.Sprintf("NVRM: Xid (PCI:0008:0a:00.%d): %s", function, code)
 					s, err := NewWithTimeRanges(journal.New(lines(entryLine("c1", time.Unix(seconds, 0), message))),
-						&from, nil, map[string]int64{"0008:0a:00.0": 50})
+						unixAt(from), nil, gpuStarts(map[string]int64{"0008:0a:00.0": 50}))
 					require.NoError(t, err)
 					cycle, err := collect.NewCycle("cycle-1", scanTime)
 					require.NoError(t, err)
@@ -522,23 +603,29 @@ func TestTimeRangesRecognizeNonzeroPCIFunctions(t *testing.T) {
 }
 
 func TestTimeRangeValidationErrors(t *testing.T) {
-	negative, zero, from, to := int64(-1), int64(0), int64(100), int64(200)
+	negative, zero, from, to := unixAt(-1), unixAt(0), unixAt(100), unixAt(200)
+	nanosecond := time.Unix(100, 1)
+	negativeFraction := time.Unix(0, 0).Add(-time.Microsecond)
 	for _, tt := range []struct {
-		gpuFrom map[string]int64
-		from    *int64
-		to      *int64
+		gpuFrom map[string]time.Time
+		from    *time.Time
+		to      *time.Time
 		name    string
 		want    string
 	}{
-		{name: "negative start", from: &negative, want: "start time must be a non-negative"},
-		{name: "negative end", to: &negative, want: "end time must be a positive"},
-		{name: "zero end", to: &zero, want: "end time must be a positive"},
-		{name: "equal bounds", from: &from, to: &from, want: "start time must be less than end time"},
-		{name: "reversed bounds", from: &to, to: &from, want: "start time must be less than end time"},
-		{name: "invalid address", gpuFrom: map[string]int64{"GPU-1": 100}, want: "invalid GPU PCI address"},
-		{name: "duplicate address", gpuFrom: map[string]int64{"0008:0A:00": 100, "0008:0a:00.0": 100}, want: "duplicate GPU PCI address"},
-		{name: "negative GPU start", gpuFrom: map[string]int64{"0008:0a:00": -1}, want: "start time for GPU 0008:0a:00 must be a non-negative"},
-		{name: "GPU start at end", to: &to, gpuFrom: map[string]int64{"0008:0a:00": 200}, want: "start time for GPU 0008:0a:00 must be less than end time"},
+		{name: "negative start", from: negative, want: "start time must be a non-negative"},
+		{name: "negative fractional start", from: &negativeFraction, want: "start time must be a non-negative"},
+		{name: "negative end", to: negative, want: "end time must be a positive"},
+		{name: "zero end", to: zero, want: "end time must be a positive"},
+		{name: "sub-microsecond start", from: &nanosecond, want: "start time must have at most microsecond precision"},
+		{name: "sub-microsecond end", to: &nanosecond, want: "end time must have at most microsecond precision"},
+		{name: "equal bounds", from: from, to: from, want: "start time must be less than end time"},
+		{name: "reversed bounds", from: to, to: from, want: "start time must be less than end time"},
+		{name: "invalid address", gpuFrom: gpuStarts(map[string]int64{"GPU-1": 100}), want: "invalid GPU PCI address"},
+		{name: "duplicate address", gpuFrom: gpuStarts(map[string]int64{"0008:0A:00": 100, "0008:0a:00.0": 100}), want: "duplicate GPU PCI address"},
+		{name: "negative GPU start", gpuFrom: gpuStarts(map[string]int64{"0008:0a:00": -1}), want: "start time for GPU 0008:0a:00 must be a non-negative"},
+		{name: "sub-microsecond GPU start", gpuFrom: map[string]time.Time{"0008:0a:00": nanosecond}, want: "start time for GPU 0008:0a:00 must have at most microsecond precision"},
+		{name: "GPU start at end", to: to, gpuFrom: gpuStarts(map[string]int64{"0008:0a:00": 200}), want: "start time for GPU 0008:0a:00 must be less than end time"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sensor, err := NewWithTimeRanges(nil, tt.from, tt.to, tt.gpuFrom)
@@ -550,25 +637,29 @@ func TestTimeRangeValidationErrors(t *testing.T) {
 }
 
 func TestNodeWideJournalReadBounds(t *testing.T) {
-	from, to := int64(100), int64(200)
-	for _, mode := range []string{"unbounded", "start", "end", "both", "per-GPU", "mixed"} {
+	from, to := unixAt(100), unixAt(200)
+	// journalctl takes whole seconds, so fractional bounds widen outward.
+	fractionalFrom, fractionalTo := time.UnixMicro(100_400_000), time.UnixMicro(199_600_000)
+	for _, mode := range []string{"unbounded", "start", "end", "both", "fractional", "per-GPU", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
-			var lower, upper *int64
+			var lower, upper *time.Time
 			var gpuFrom map[string]int64
 			switch mode {
 			case "start":
-				lower = &from
+				lower = from
 			case "end":
-				upper = &to
+				upper = to
 			case "both":
-				lower, upper = &from, &to
+				lower, upper = from, to
+			case "fractional":
+				lower, upper = &fractionalFrom, &fractionalTo
 			case "per-GPU":
 				gpuFrom = map[string]int64{"0008:06:00": 100}
 			case "mixed":
-				lower, upper = &from, &to
+				lower, upper = from, to
 				gpuFrom = map[string]int64{"0008:06:00": 100}
 			}
-			boundedRead := mode == "start" || mode == "end" || mode == "both"
+			boundedRead := mode == "start" || mode == "end" || mode == "both" || mode == "fractional"
 			calls := 0
 			run := func(_ context.Context, args []string, out, _ io.Writer) error {
 				calls++
@@ -590,7 +681,7 @@ func TestNodeWideJournalReadBounds(t *testing.T) {
 				_, _ = io.WriteString(out, entryLine("c1", time.Unix(150, 0), "NVRM: Xid (PCI:0008:06:00): 79"))
 				return nil
 			}
-			s, err := NewWithTimeRanges(journal.New(run), lower, upper, gpuFrom)
+			s, err := NewWithTimeRanges(journal.New(run), lower, upper, gpuStarts(gpuFrom))
 			require.NoError(t, err)
 			cycle, err := collect.NewCycle("cycle-1", scanTime)
 			require.NoError(t, err)
@@ -611,19 +702,18 @@ func TestNodeWideJournalReadBounds(t *testing.T) {
 }
 
 func TestWithTimeBoundsPreservesDefaultsAndGPUOverrides(t *testing.T) {
-	from, to := int64(100), int64(400)
 	source, err := NewWithTimeRanges(journal.New(lines(
 		entryLine("old", time.Unix(150, 0), "NVRM: Xid (PCI:0008:06:00): 79")+
-			entryLine("new", time.Unix(250, 0), "NVRM: Xid (PCI:0009:06:00): 79"))), &from, &to, map[string]int64{"0008:06:00": 100})
+			entryLine("new", time.Unix(250, 0), "NVRM: Xid (PCI:0009:06:00): 79"))), unixAt(100), unixAt(400), gpuStarts(map[string]int64{"0008:06:00": 100}))
 	require.NoError(t, err)
 	base := source.(*sensor)
-	lower := int64(200)
+	lower := time.Unix(200, 0)
 	changed, err := base.WithTimeBounds(&lower, nil)
 	require.NoError(t, err)
-	lower = 350
-	require.Equal(t, int64(200), *changed.(*sensor).ranges.from)
-	require.Equal(t, int64(400), *changed.(*sensor).ranges.to)
-	require.Equal(t, int64(100), *base.ranges.from)
+	lower = time.Unix(350, 0)
+	require.Equal(t, time.Unix(200, 0), *changed.(*sensor).ranges.from)
+	require.Equal(t, time.Unix(400, 0), *changed.(*sensor).ranges.to)
+	require.Equal(t, time.Unix(100, 0), *base.ranges.from)
 	cycle, err := collect.NewCycle("window", time.Now())
 	require.NoError(t, err)
 	batch, err := changed.Measure(context.Background(), collect.WithCycle(cycle))
@@ -635,7 +725,6 @@ func TestWithTimeBoundsPreservesDefaultsAndGPUOverrides(t *testing.T) {
 		}
 	}
 	require.Equal(t, 2, count, "GPU-specific start must retain the older event")
-	upper := int64(100)
-	_, err = base.WithTimeBounds(nil, &upper)
+	_, err = base.WithTimeBounds(nil, unixAt(100))
 	require.Error(t, err, "upper bound must exceed inherited global and GPU starts")
 }

@@ -66,7 +66,8 @@ type CollectAdapter interface {
 // source left with no requested signals never runs, and built-in adapters read
 // claimed signals from this sensor.
 // To accept per-request Xid bounds in serve, the sensor claiming Xid signals
-// must implement WithTimeBounds(*int64, *int64) (collect.Sensor, error). It must
+// must implement WithTimeBounds(from, to *time.Time) (collect.Sensor, error),
+// with bounds at microsecond precision and the window (from, to]. It must
 // return an independently configured sensor and support concurrent calls.
 // Each registered collect source has its own timeout budget.
 // Timeout blocking is keyed by sensor ID, not the underlying source. Shared
