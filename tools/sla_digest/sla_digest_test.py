@@ -534,6 +534,12 @@ def report(
     )
 
 
+P0_P1_URL = (
+    "https://github.com/o/r/issues?q="
+    "is%3Aissue+is%3Aopen+label%3Apriority%2FP0%2Cpriority%2FP1"
+)
+
+
 def tables(blocks: list[dict]) -> list[dict]:
     return [b for b in blocks if b["type"] == "table"]
 
@@ -811,7 +817,8 @@ class ReportTest(unittest.TestCase):
         far = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
         late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED, last_reply=None)
         blocks = sd.to_slack(report(priority=[far, late]))["blocks"]
-        self.assertIn(sd.mrkdwn("*P0/P1 on the board by fix due date (2)*"), blocks)
+        self.assertIn(sd.mrkdwn("*P0/P1 deadlines*"), blocks)
+        self.assertIn(sd.mrkdwn(f"2 open · <{P0_P1_URL}|View issues>"), blocks)
         rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
         self.assertEqual(rows[0], list(sd.PRIORITY_HEADER))
         self.assertEqual(
@@ -846,6 +853,85 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(tables(blocks), [])
         self.assertIn(sd.mrkdwn("Nothing needs action."), blocks)
         self.assertIn(sd.mrkdwn("No open P0/P1 issues."), blocks)
+
+    def test_priority_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=30))
+        late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED)
+        edge = prioritized(1, pt(2026, 12, 24, 9))
+        far = prioritized(2, pt(2026, 12, 25, 9))
+        r = report(priority=[far, edge, late], cfg=cfg)
+        self.assertEqual(r.priority_shown, (late, edge))
+
+        blocks = sd.to_slack(r)["blocks"]
+        self.assertIn(sd.mrkdwn("*P0/P1 deadlines*"), blocks)
+        self.assertIn(
+            sd.mrkdwn(
+                f"2 due within 30 calendar days · 1 due later · <{P0_P1_URL}|View issues>"
+            ),
+            blocks,
+        )
+        rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
+        self.assertEqual([row[1].split()[0] for row in rows[1:]], ["#3", "#1"])
+
+        markdown = sd.to_markdown(r)
+        self.assertIn(
+            "### P0/P1 deadlines\n"
+            f"- 2 due within 30 calendar days · 1 due later · [View issues]({P0_P1_URL})\n",
+            markdown,
+        )
+        self.assertNotIn("Issue #2]", markdown)
+
+    def test_nothing_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=7))
+        far = prioritized(2, pt(2026, 12, 25, 9))
+        r = report(priority=[far], cfg=cfg)
+        self.assertFalse(r.needs_attention)
+        blocks = sd.to_slack(r)["blocks"]
+        summary = (
+            f"None due within 7 calendar days · 1 due later · <{P0_P1_URL}|View issues>"
+        )
+        self.assertIn(sd.mrkdwn(summary), blocks)
+        self.assertEqual(len(tables(blocks)), 0)
+        self.assertIn(
+            f"- None due within 7 calendar days · 1 due later · [View issues]({P0_P1_URL})",
+            sd.to_markdown(r),
+        )
+
+        # A hidden issue that is already due soon still counts against all clear.
+        r = report(priority=[dataclasses.replace(far, status=sd.DUE_SOON)], cfg=cfg)
+        self.assertTrue(r.needs_attention)
+
+    def test_fix_query_finds_exactly_the_issues_with_deadlines(self):
+        cfg = config()
+        P0, P1, P2 = "priority/P0", "priority/P1", "priority/P2"
+        by_field = [
+            sd.IssuePriority(label=P0, field="High"),
+            sd.IssuePriority(label=P1, field="Medium"),
+            sd.IssuePriority(label=P2, field="Low"),
+        ]
+        self.assertEqual(
+            sd.fix_query(cfg, by_field), "field.priority:Urgent,High,Medium"
+        )
+        by_label = [
+            sd.IssuePriority(label=P1, labeled=P1),
+            sd.IssuePriority(label=None),
+        ]
+        self.assertEqual(sd.fix_query(cfg, by_label), "label:priority/P0,priority/P1")
+        mixed = [
+            sd.IssuePriority(label=P0, labeled=P0),
+            sd.IssuePriority(label=P1, field="Medium"),
+        ]
+        self.assertEqual(sd.fix_query(cfg, mixed), "")
+
+    def test_priority_due_within_unit_is_calendar_days(self):
+        digest = dict(RAW_CONFIG["digest"], priority_due_within=30)
+        config(digest=dict(digest, priority_due_within_unit="calendar_days"))
+        with self.assertRaises(sd.ConfigError):
+            config(digest=dict(digest, priority_due_within_unit="business_days"))
+
+    def test_priority_due_within_must_not_be_negative(self):
+        with self.assertRaises(sd.ConfigError):
+            config(digest=dict(RAW_CONFIG["digest"], priority_due_within=-1))
 
     def test_overdue_fix(self):
         r = report()
@@ -887,11 +973,7 @@ class ReportTest(unittest.TestCase):
             "<https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen|open PRs>",
             texts,
         )
-        self.assertIn(
-            "…and 1 more. "
-            "<https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen|Open issues>",
-            texts,
-        )
+        self.assertIn("…and 1 more not shown.", texts)
 
     def test_slack_stays_under_its_limits(self):
         queue = [
@@ -929,7 +1011,7 @@ class ReportTest(unittest.TestCase):
         needs, fixes = tables(blocks)
         self.assertEqual((len(needs["rows"]), len(fixes["rows"])), (100, 100))
         texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
-        self.assertEqual(sum(t.startswith("…and 21 more.") for t in texts), 2)
+        self.assertEqual(sum(t.startswith("…and 21 more") for t in texts), 2)
 
     def test_markdown_escapes_titles(self):
         q = sd.QueueItem(
@@ -1248,6 +1330,7 @@ class ConfigTest(unittest.TestCase):
             cfg.pr_first_response, sd.Target(4, "business_days", 2, "business_days")
         )
         self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
+        self.assertEqual(cfg.priority_due_within, 30)
         self.assertEqual(sd.field_values_for(cfg, "priority/P0"), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())
         self.assertEqual(

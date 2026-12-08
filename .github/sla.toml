@@ -74,3 +74,7 @@ due_soon_unit = "calendar_days"
 title = "Health Validation"
 post_when_empty = true
 max_items_per_section = 25
+# The P0/P1 section lists only issues whose fix deadline is at most this far
+# away, plus overdue ones. Remove it to list all of them.
+priority_due_within = 30
+priority_due_within_unit = "calendar_days"

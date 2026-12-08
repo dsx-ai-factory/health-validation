@@ -103,6 +103,8 @@ class Config:
     title: str
     post_when_empty: bool
     max_items: int
+    # Calendar days ahead of today that P0/P1 fix deadlines are listed; 0 lists all.
+    priority_due_within: int = 0
 
     def is_team(self, login: str) -> bool:
         login = login.lower()
@@ -226,12 +228,28 @@ class Report:
     new_links: tuple[tuple[str, str], ...] = ()
     # (issue ref, URL for exactly its merged PRs)
     merged_links: tuple[tuple[str, str], ...] = ()
+    priority_within: int = 0
+    # Search qualifier for exactly the open P0/P1 issues, or "" if none is exact.
+    priority_query: str = ""
 
     @property
     def needs_attention(self) -> bool:
         return (
             bool(self.queue) or bool(self.team) or any(p.status for p in self.priority)
         )
+
+    @property
+    def priority_shown(self) -> tuple[PriorityItem, ...]:
+        """P0/P1 issues due within `priority_within` days, overdue ones included."""
+        if not self.priority_within:
+            return self.priority
+        return tuple(
+            p for p in self.priority if days_until(p.due, self) <= self.priority_within
+        )
+
+    @property
+    def priority_later(self) -> int:
+        return len(self.priority) - len(self.priority_shown)
 
 
 def plural(n: int, noun: str) -> str:
@@ -388,11 +406,21 @@ def parse_config(raw: dict) -> Config:
     d = _table(
         raw,
         "digest",
-        {"title", "post_when_empty", "max_items_per_section"},
+        {
+            "title",
+            "post_when_empty",
+            "max_items_per_section",
+            "priority_due_within",
+            "priority_due_within_unit",
+        },
     )
     post_when_empty = d.get("post_when_empty", True)
     if not isinstance(post_when_empty, bool):
         raise ConfigError("digest.post_when_empty: expected true or false")
+    # "Calendar days left" in the P0/P1 table counts calendar days, so the window
+    # must too.
+    if d.get("priority_due_within_unit", "calendar_days") != "calendar_days":
+        raise ConfigError('digest.priority_due_within_unit: expected "calendar_days"')
 
     return Config(
         calendar=cal,
@@ -418,6 +446,11 @@ def parse_config(raw: dict) -> Config:
         post_when_empty=post_when_empty,
         max_items=_int(
             d.get("max_items_per_section", 25), "digest.max_items_per_section", 1
+        ),
+        priority_due_within=_int(
+            d.get("priority_due_within", 0),
+            "digest.priority_due_within",
+            0,
         ),
     )
 
@@ -775,6 +808,18 @@ def priority_queries(
     return out
 
 
+def fix_query(cfg: Config, priorities: list[IssuePriority]) -> str:
+    """A search qualifier for exactly the issues with a fix deadline, or ""."""
+    labels = [p for p in cfg.priority_labels if p in cfg.fix_targets]
+    counted = [x.label in labels for x in priorities]
+    values = [v for p in labels for v in field_values_for(cfg, p)]
+    if values and counted == [x.field in values for x in priorities]:
+        return f"{field_qualifier(cfg)}:{','.join(map(search_term, values))}"
+    if labels and counted == [x.labeled in labels for x in priorities]:
+        return f"label:{','.join(map(search_term, labels))}"
+    return ""
+
+
 def unset_query(cfg: Config) -> str:
     """Issues with no priority label and no field value that maps to one."""
     parts = [f"-label:{search_term(p)}" for p in cfg.priority_labels]
@@ -844,6 +889,8 @@ def build_report(
         priority=tuple(sorted(priority, key=lambda p: p.due)),
         activity=tuple(activity),
         max_items=cfg.max_items,
+        priority_within=cfg.priority_due_within,
+        priority_query=fix_query(cfg, priorities),
     )
 
 
@@ -1151,14 +1198,32 @@ def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
             )
         )
     if r.priority_names:
-        lines = [priority_line(p, r, s) for p in r.priority]
+        lines = [priority_line(p, r, s) for p in r.priority_shown]
         sections.append(
-            (
-                f"{r.priority_names} issues by fix due date ({len(r.priority)})",
-                capped(lines, r.max_items) or [f"No open {r.priority_names} issues."],
-            )
+            (priority_title(r), [priority_summary(r, s), *capped(lines, r.max_items)])
         )
     return sections
+
+
+def priority_title(r: Report) -> str:
+    return f"{r.priority_names} deadlines"
+
+
+def priority_summary(r: Report, s: Style) -> str:
+    """For example "None due within 30 days · 8 due later · View issues"."""
+    if not r.priority:
+        return f"No open {r.priority_names} issues."
+    if r.priority_within:
+        due = len(r.priority_shown)
+        within = plural(r.priority_within, "calendar day")
+        parts = [f"{due or 'None'} due within {within}"]
+        if r.priority_later:
+            parts.append(f"{r.priority_later} due later")
+    else:
+        parts = [f"{len(r.priority)} open"]
+    query = f"is:issue is:open {r.priority_query}".strip()
+    parts.append(s.link("View issues", search_url(r, "issues", query)))
+    return " · ".join(parts)
 
 
 ALL_CLEAR = "✅ Nothing is waiting on the team, and every P0/P1 fix is on track."
@@ -1293,7 +1358,7 @@ PRIORITY_HEADER = (
     "Title",
     "Owner",
     "Fix due",
-    "Days left",
+    "Calendar days left",
     "Last team reply",
     "Linked PRs",
 )
@@ -1323,21 +1388,16 @@ def table_blocks(r: Report, limit: int) -> list[dict]:
         return blocks
     blocks += [
         {"type": "divider"},
-        mrkdwn(
-            f"*{r.priority_names} on the board by fix due date ({len(r.priority)})*"
-        ),
+        mrkdwn(f"*{priority_title(r)}*"),
+        mrkdwn(priority_summary(r, s)),
     ]
     limit = min(limit, SLACK_TABLE_ROWS)
-    if r.priority:
-        rows = [priority_row(p, r) for p in r.priority[:limit]]
+    shown = r.priority_shown
+    if shown:
+        rows = [priority_row(p, r) for p in shown[:limit]]
         blocks.append(table(PRIORITY_HEADER, rows))
-    else:
-        blocks.append(mrkdwn(f"No open {r.priority_names} issues."))
-    if len(r.priority) > limit:
-        url = search_url(r, "issues", "is:issue is:open")
-        blocks.append(
-            mrkdwn(f"…and {len(r.priority) - limit} more. {s.link('Open issues', url)}")
-        )
+    if len(shown) > limit:
+        blocks.append(mrkdwn(f"…and {len(shown) - limit} more not shown."))
     return blocks
 
 
@@ -1490,7 +1550,7 @@ def merged_links(
     """
     links = []
     searches = 0
-    for p in r.priority[: r.max_items]:
+    for p in r.priority_shown[: r.max_items]:
         merged = [x for x in p.linked if x.state == "merged"]
         if not merged:
             continue
