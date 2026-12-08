@@ -694,7 +694,7 @@ func mustNotHang(t *testing.T, cfg MetricsConfig) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		publishMetrics(cfg, health.NodeVerdict{OverallSeverity: health.Pass}, "node-1")
+		publishMetrics(cfg, health.NodeVerdict{OverallSeverity: health.Pass}, "node-1", "")
 	}()
 	select {
 	case <-done:
@@ -728,7 +728,7 @@ func TestPublishMetricsSurvivesRejectingCollector(t *testing.T) {
 // configures metrics must not pay for a network attempt.
 func TestPublishMetricsDisabledIsNoop(t *testing.T) {
 	url, posts := otlpCollector(t, http.StatusOK, nil)
-	publishMetrics(MetricsConfig{Endpoint: url}, health.NodeVerdict{OverallSeverity: health.Pass}, "node-1")
+	publishMetrics(MetricsConfig{Endpoint: url}, health.NodeVerdict{OverallSeverity: health.Pass}, "node-1", "")
 	if n := posts.Load(); n != 0 {
 		t.Errorf("collector got %d exports, want none", n)
 	}
@@ -917,6 +917,33 @@ func TestDCGMHealthConfigRejectsOutOfRangeValues(t *testing.T) {
 				t.Errorf("error = %v, want one naming the dcgm_health field", err)
 			}
 		})
+	}
+}
+
+func TestDCGMModeConfig(t *testing.T) {
+	for _, test := range []struct {
+		name, body  string
+		wantAllowed bool
+	}{
+		{name: "default", body: "collection_timeout_seconds: 30\n", wantAllowed: true},
+		{name: "auto", body: "dcgm_mode: auto\n", wantAllowed: true},
+		{name: "standalone", body: "dcgm_mode: standalone\n"},
+		{name: "case and spaces", body: "dcgm_mode: ' Standalone '\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := mustLoadConfig(t, writeConfig(t, test.body)).dcgmEmbeddedAllowed(); got != test.wantAllowed {
+				t.Errorf("dcgmEmbeddedAllowed() = %t, want %t", got, test.wantAllowed)
+			}
+		})
+	}
+}
+
+func TestDCGMModeConfigRejectsUnknownMode(t *testing.T) {
+	for _, mode := range []string{"embedded", "hostengine"} {
+		_, err := LoadConfig(writeConfig(t, "dcgm_mode: "+mode+"\n"))
+		if err == nil || !strings.Contains(err.Error(), `dcgm_mode must be auto or standalone, got "`+mode+`"`) {
+			t.Errorf("dcgm_mode %s: error = %v, want one naming the allowed modes", mode, err)
+		}
 	}
 }
 

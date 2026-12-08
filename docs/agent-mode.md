@@ -151,8 +151,10 @@ opens a fresh instance, inventory reader, and sensor. A cleanup failure is
 logged and ownership is retained for a later retry. Other GPU clients, including
 nv-hostengine, still need to release their own handles before a GPU reset.
 
-A DCGM `DCGM_ST_CONNECTION_NOT_VALID` collection failure marks that client
-session stale. The failure remains in the current verdict; the next collection
+The service never starts embedded DCGM, because it keeps its DCGM source for
+the life of the process; it needs a running hostengine. A DCGM
+`DCGM_ST_CONNECTION_NOT_VALID` collection failure marks that client session
+stale. The failure remains in the current verdict; the next collection
 closes the old session and creates a new client and field watches. Recovery
 waits for unfinished native calls, and healthy sessions remain reusable.
 

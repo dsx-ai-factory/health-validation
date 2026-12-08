@@ -154,12 +154,16 @@ link flags).
 The binary links NVML via cgo, so it is a Linux artifact and needs the NVIDIA
 driver and `libnvidia-ml` on the host at runtime (and `journalctl` on
 PATH for Xid checks). The GPU power, power-limit, pstate, and throttle checks,
-and `nvlink_fabric`, read DCGM: the node must run the DCGM hostengine (`nv-hostengine`, listening on
-`localhost` unless `HV_DCGM_ADDRESS` names another address) and provide the DCGM 4 client library (`libdcgm.so.4`, from the
-DCGM package). If the hostengine is unreachable or the library is missing,
-those checks report a collection failure, never a PASS; the binary does not
-fall back to NVML for them. To install DCGM 4 and start the `nvidia-dcgm`
-service that runs `nv-hostengine`, follow NVIDIA's
+and `nvlink_fabric`, read DCGM through the DCGM 4 client library
+(`libdcgm.so.4`, from the DCGM package). `run` and `collect` connect to the
+DCGM hostengine (`nv-hostengine`, listening on `localhost` unless
+`HV_DCGM_ADDRESS` names another address). When none answers, they start DCGM
+inside the process for that run instead, unless `dcgm_mode: standalone` is set
+or the node shows signs of another engine (see [DCGM modes](#dcgm-modes)).
+`serve` always needs a running hostengine. If no DCGM is reachable or the
+library is missing, those checks report a collection failure, never a PASS; the
+binary does not fall back to NVML for them. To install DCGM 4 and start the
+`nvidia-dcgm` service that runs `nv-hostengine`, follow NVIDIA's
 [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html)
 (supported platforms,
 [installation](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#installation),
@@ -827,9 +831,36 @@ the variable. `scan-one-off-evaluate` takes the same list in `--dcgm-address`;
 `--dcgm-socket` still marks a single plain address as a socket but cannot be
 combined with a list or a `unix:` entry.
 
-The check cannot see DCGM embedded in any other process, including another
-one-shot run that started embedded DCGM at the same time, so do not overlap
-one-shot runs on a node. A root run without `CAP_SYS_PTRACE` on a `/proc`
+When no hostengine answers, `run` and `collect` start DCGM inside the process
+for that run and stop it when the command ends. They do so only when all of
+these hold, and otherwise report the failed connect as before:
+
+- `dcgm_mode` is `auto`, the default. `dcgm_mode: standalone` turns the
+  fallback off.
+- `HV_DCGM_ADDRESS` is not set. A configured hostengine that does not answer is
+  a failure.
+- No `nvidia-dcgm.service`, `dcgm.service`, or `cuda-dcgm.service` unit is
+  enabled. Such a node expects its own hostengine, which may be stopped or
+  still starting.
+- The engine check above passes. It runs again after the start, in case a
+  hostengine came up at the same time.
+- No other `health-validation` run holds embedded DCGM. Runs share a lock, the
+  abstract unix socket `@health-validation-dcgm-embedded`, so overlapping runs
+  cannot both start an engine.
+- `__DCGM_DBG_FILE` is not `-`.
+
+Every check that reads DCGM then carries the message "collected through
+embedded DCGM: no DCGM hostengine answered", or "embedded DCGM not started:
+<reason>" when the fallback was refused, and published metrics carry the
+resource attribute `health_validation.dcgm_mode`. `collect` output has no
+verdict, so it only logs the choice on stderr. The connect retry, the checks,
+and the embedded start all run inside one collection call, so keep
+`collection_timeout_seconds` at 30 or more. `serve` keeps its DCGM source for
+the life of the process, so it never starts embedded DCGM. Embedded DCGM inside
+a container is untested.
+
+The check cannot see DCGM embedded in any other process. The example has no
+lock, so do not overlap its one-shot runs on a node. A root run without `CAP_SYS_PTRACE` on a `/proc`
 mounted with `hidepid=2` or `4` can read PID 1 but not other users' processes,
 so the check can miss an `nv-hostengine` run as another user.
 
@@ -856,7 +887,7 @@ Embedded DCGM writes ERROR-level logs to `/var/log/nv-hostengine.log`. Set
 `__DCGM_DBG_FILE` to another path and `__DCGM_DBG_LVL` to change the level. A
 run that cannot write the file loses these logs without an error. Do not set
 `__DCGM_DBG_FILE` to `-`, which sends DCGM logs to stdout, where the example
-writes its JSON.
+writes its JSON. The CLI refuses embedded DCGM when it is set.
 
 ### Register and collect
 

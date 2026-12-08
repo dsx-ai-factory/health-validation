@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package dcgmembed holds the node checks that decide whether the CLI may start
+// DCGM inside its own process when no hostengine answers. NVIDIA supports one
+// DCGM engine per node, so each check refuses whenever another engine may exist.
+package dcgmembed
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"syscall"
+
+	"github.com/dsx-ai-factory/health-validation/collect/source/process"
+)
+
+// hostPIDNamespace is the fixed inode of the initial PID namespace.
+const hostPIDNamespace = "pid:[4026531836]"
+
+// hostengineUnits are the systemd units that run nv-hostengine.
+var hostengineUnits = []string{"nvidia-dcgm.service", "dcgm.service", "cuda-dcgm.service"}
+
+// CheckOtherEngines returns an error when this process cannot see every host
+// process, or when nv-hostengine, dcgm-exporter (which embeds DCGM by default),
+// or dcgmi (whose diag can embed DCGM) is running. fsys is the root filesystem.
+// DCGM embedded in any other process stays invisible.
+func CheckOtherEngines(fsys fs.FS) error {
+	namespace, err := fs.ReadLink(fsys, "proc/self/ns/pid")
+	if err != nil {
+		return fmt.Errorf("read the PID namespace: %w", err)
+	}
+	if namespace != hostPIDNamespace {
+		return fmt.Errorf("running outside the host PID namespace (%s), so another DCGM engine would be invisible; set HV_DCGM_ADDRESS", namespace)
+	}
+	reader := process.New(fsys)
+	if _, err = reader.Comm(1); err != nil {
+		return fmt.Errorf("cannot see every process (PID 1: %w), so another DCGM engine could be hidden; run as root or set HV_DCGM_ADDRESS", err)
+	}
+	pids, err := reader.PIDs()
+	if err != nil {
+		return fmt.Errorf("list processes: %w", err)
+	}
+	for _, pid := range pids {
+		comm, commErr := reader.Comm(pid)
+		// ENOENT or ESRCH: the process exited after PIDs listed it. ErrMalformed:
+		// a non-UTF-8 comm cannot match the names below.
+		if errors.Is(commErr, fs.ErrNotExist) || errors.Is(commErr, syscall.ESRCH) || errors.Is(commErr, process.ErrMalformed) {
+			continue
+		}
+		if commErr != nil {
+			return fmt.Errorf("read process %d: %w", pid, commErr)
+		}
+		switch comm {
+		case "nv-hostengine":
+			return fmt.Errorf("nv-hostengine is running (pid %d); set HV_DCGM_ADDRESS to an address that reaches it", pid)
+		case "dcgm-exporter", "dcgmi":
+			return fmt.Errorf("%s is running (pid %d) and may run its own DCGM engine", comm, pid)
+		}
+	}
+	return nil
+}
+
+// HostengineEnabled returns an error when systemd enables a DCGM hostengine
+// unit, because that node expects its own hostengine, which may be stopped or
+// still starting. fsys is the root filesystem. A unit file that is installed but
+// not enabled does not count: the DCGM package installs one beside libdcgm.
+func HostengineEnabled(fsys fs.FS) error {
+	for _, unit := range hostengineUnits {
+		// fs.Glob skips directories it cannot read.
+		matches, err := fs.Glob(fsys, "etc/systemd/system/*.wants/"+unit)
+		if err != nil {
+			return err
+		}
+		if len(matches) > 0 {
+			return fmt.Errorf("%s is enabled, so this node expects its own hostengine; start it or set HV_DCGM_ADDRESS", unit)
+		}
+	}
+	return nil
+}

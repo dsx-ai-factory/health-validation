@@ -17,12 +17,13 @@ import (
 )
 
 type recoveringDCGMSensor struct {
-	open         func() (collect.Sensor, func() error, func() bool, error)
-	sensor       collect.Sensor
-	closeSession func() error
-	sourceClosed func() bool
-	signals      collect.Signals
-	mu           sync.Mutex
+	open    func(ctx context.Context, cycle *collect.Cycle, sticky bool) (dcgmSession, error)
+	session dcgmSession
+	signals collect.Signals
+	mu      sync.Mutex
+	// embedded stays set once a session ran embedded DCGM, because DCGM keeps
+	// the first mode for the life of the process.
+	embedded bool
 }
 
 func (*recoveringDCGMSensor) ID() string                 { return sensorids.DCGM }
@@ -36,7 +37,7 @@ func (s *recoveringDCGMSensor) Measure(ctx context.Context, opts ...collect.OpOp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.sourceClosed != nil && s.sourceClosed() {
+	if s.session.closed != nil && s.session.closed() {
 		if err := s.closeLocked(); err != nil {
 			if errors.Is(err, dcgmsource.ErrInUse) {
 				return nil, err
@@ -44,14 +45,15 @@ func (s *recoveringDCGMSensor) Measure(ctx context.Context, opts ...collect.OpOp
 			slog.Warn("DCGM source cleanup before reopening failed", "error", err)
 		}
 	}
-	if s.sensor == nil {
-		sensor, cleanup, closed, err := s.open()
+	if s.session.sensor == nil {
+		session, err := s.open(ctx, collect.NewOp(opts...).Cycle(), s.embedded)
 		if err != nil {
 			return nil, err
 		}
-		s.sensor, s.closeSession, s.sourceClosed = sensor, cleanup, closed
+		s.session = session
+		s.embedded = s.embedded || session.mode == dcgmModeEmbedded
 	}
-	return s.sensor.Measure(ctx, opts...)
+	return s.session.sensor.Measure(ctx, opts...)
 }
 
 func (s *recoveringDCGMSensor) Close() error {
@@ -62,15 +64,39 @@ func (s *recoveringDCGMSensor) Close() error {
 	return s.closeLocked()
 }
 
-// Keep a busy source until its native calls and final cleanup have finished.
-func (s *recoveringDCGMSensor) closeLocked() error {
-	if s.closeSession == nil {
+// sessionInfo reports the open session's mode and refusal. A sensor busy with
+// a native call reports nothing.
+func (s *recoveringDCGMSensor) sessionInfo() (mode, refusal string) {
+	if !s.mu.TryLock() {
+		return "", ""
+	}
+	defer s.mu.Unlock()
+	return s.session.mode, s.session.refusal
+}
+
+// closeEmbedded ends an embedded session, so a process that keeps the App does
+// not keep a DCGM engine running between commands. A standalone session stays
+// open for the next command.
+func (s *recoveringDCGMSensor) closeEmbedded() error {
+	if !s.mu.TryLock() {
+		return dcgmsource.ErrInUse
+	}
+	defer s.mu.Unlock()
+	if s.session.mode != dcgmModeEmbedded {
 		return nil
 	}
-	err := s.closeSession()
+	return s.closeLocked()
+}
+
+// Keep a busy source until its native calls and final cleanup have finished.
+func (s *recoveringDCGMSensor) closeLocked() error {
+	if s.session.close == nil {
+		return nil
+	}
+	err := s.session.close()
 	if errors.Is(err, dcgmsource.ErrInUse) {
 		return err
 	}
-	s.sensor, s.closeSession, s.sourceClosed = nil, nil, nil
+	s.session = dcgmSession{}
 	return err
 }

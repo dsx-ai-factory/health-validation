@@ -33,10 +33,14 @@ import (
 // as skipped with [health.CheckDisabled] and excluded from the node-level
 // severity. Experimental checks are skipped the same way unless the config
 // enables them. CollectionTimeoutSeconds optionally bounds each sensor's
-// collection (0 = use the built-in default). Metrics optionally pushes the
-// verdict `run` produces to an OTLP/HTTP endpoint:
+// collection (0 = use the built-in default). DCGMMode is "auto" (the default)
+// or "standalone"; standalone turns off the embedded DCGM that `run` and
+// `collect` otherwise start when no hostengine answers. `serve` never starts
+// embedded DCGM. Metrics optionally pushes the verdict `run` produces to an
+// OTLP/HTTP endpoint:
 //
 //	collection_timeout_seconds: 60
+//	dcgm_mode: standalone
 //	checks:
 //	  gpu_count:
 //	    expected_gpu_count: 4
@@ -54,6 +58,7 @@ type Config struct {
 	Checks                   map[string]map[string]any `yaml:"checks"`
 	DisabledChecks           []string                  `yaml:"disabled_checks"`
 	Experimental             ExperimentalConfig        `yaml:"experimental"`
+	DCGMMode                 string                    `yaml:"dcgm_mode"`
 	Metrics                  MetricsConfig             `yaml:"metrics"`
 	DCGMHealth               DCGMHealthConfig          `yaml:"dcgm_health"`
 	CollectionTimeoutSeconds int                       `yaml:"collection_timeout_seconds"`
@@ -223,8 +228,21 @@ func LoadConfig(path string) (*Config, error) {
 	if err := cfg.DCGMHealth.validate(path); err != nil {
 		return nil, err
 	}
+	cfg.DCGMMode = strings.ToLower(strings.TrimSpace(cfg.DCGMMode))
+	if cfg.DCGMMode != "" && cfg.DCGMMode != dcgmModeAuto && cfg.DCGMMode != dcgmModeStandalone {
+		return nil, fmt.Errorf("config %s: dcgm_mode must be auto or standalone, got %q", path, cfg.DCGMMode)
+	}
 	return &cfg, nil
 }
+
+const (
+	dcgmModeAuto       = "auto"
+	dcgmModeStandalone = "standalone"
+)
+
+// dcgmEmbeddedAllowed reports whether `run` and `collect` may start embedded
+// DCGM when no hostengine answers.
+func (cfg *Config) dcgmEmbeddedAllowed() bool { return cfg.DCGMMode != dcgmModeStandalone }
 
 // CollectionTimeout returns the per-sensor collection timeout to apply.
 // A non-positive CollectionTimeoutSeconds (the default when the operator
