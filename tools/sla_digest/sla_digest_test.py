@@ -241,7 +241,7 @@ class PullRequestTest(unittest.TestCase):
         self.assertEqual(q.missing, sd.NO_REPLY)
         self.assertEqual(q.due, pt(2026, 11, 20, 10))
         self.assertEqual(q.status, "")
-        self.assertEqual((q.owner, q.author, q.team), ("none", "author", False))
+        self.assertEqual((q.owner, q.author), ("none", "author"))
 
     def test_status_tracks_the_deadline(self):
         self.assertEqual(
@@ -305,9 +305,23 @@ class PullRequestTest(unittest.TestCase):
         events.append(comment("maint", pt(2026, 11, 20, 9)))
         self.assertIsNone(evaluate_pr(p, events, pt(2026, 11, 20, 11)))
 
-    def test_team_prs_never_wait(self):
-        for author in ("outside-maintainer", "team-dev"):
-            self.assertIsNone(evaluate_pr(pr(user=user(author)), [], pt(2026, 11, 30)))
+    def test_team_prs_have_the_same_deadline(self):
+        for author in ("outside-maintainer", "Team-Dev"):
+            with self.subTest(author):
+                p = pr(user=user(author))
+                q = evaluate_pr(p, [], pt(2026, 11, 23, 11))
+                self.assertEqual(
+                    (q.missing, q.due, q.status),
+                    (sd.NO_REPLY, pt(2026, 11, 20, 10), sd.BREACHED),
+                )
+                own = [comment(author, pt(2026, 11, 17, 9), "NONE")]
+                self.assertIsNone(evaluate_pr(p, own, pt(2026, 11, 23, 11)))
+
+    def test_outside_authors_own_replies_do_not_count(self):
+        own = [comment("author", pt(2026, 11, 17, 9), "MEMBER")]
+        self.assertIsNotNone(evaluate_pr(pr(), own, pt(2026, 11, 23, 11)))
+        q, _ = evaluate_issue(issue(user=user("author")), own, pt(2026, 11, 18))
+        self.assertTrue(q.no_reply)
 
 
 class IssueTest(unittest.TestCase):
@@ -339,18 +353,15 @@ class IssueTest(unittest.TestCase):
             issue(issue_field_values=priority_field("Someday")), [], now
         )
         self.assertEqual(sd.waiting_for(unknown), "Fix priority + first reply")
-        team, _ = evaluate_issue(issue(user=user("Team-Dev")), [], now)
-        self.assertFalse(team.no_reply)
 
-    def test_team_issue_has_priority_deadline(self):
+    def test_team_issues_have_the_same_deadlines(self):
         for login in ("outside-maintainer", "Team-Dev"):
             with self.subTest(login):
                 q, _ = evaluate_issue(issue(user=user(login)), [], pt(2026, 11, 20, 11))
-                self.assertTrue(q.team)
                 self.assertEqual(q.missing, sd.NO_PRIORITY)
                 self.assertEqual(q.due, pt(2026, 11, 17, 10))
                 self.assertEqual(q.status, sd.BREACHED)
-                self.assertFalse(q.no_reply)
+                self.assertTrue(q.no_reply)
 
     def test_p2_has_no_fix_commitment(self):
         self.assertEqual(
@@ -512,7 +523,7 @@ def report(
     now=pt(2026, 11, 24, 9),
     cfg=None,
     activity=(),
-    pr_counts=sd.PRCounts(team=3, awaiting=6, feedback=5),
+    pr_counts=sd.PRCounts(awaiting=8, feedback=6),
 ) -> sd.Report:
     cfg = cfg or config()
     start, _, window = sd.activity_window(cfg.calendar, now)
@@ -604,14 +615,6 @@ class ReportTest(unittest.TestCase):
         due_soon = prioritized(1, pt(2026, 12, 1), status=sd.DUE_SOON)
         self.assertTrue(report(priority=[due_soon]).needs_attention)
 
-    def test_team_issues_are_not_all_clear(self):
-        r = report([queued(1, pt(2026, 11, 27, 10), pt(2026, 11, 22), team=True)])
-        self.assertEqual((r.queue, len(r.team)), ((), 1))
-        self.assertTrue(r.needs_attention)
-        self.assertNotIn(sd.ALL_CLEAR, sd.to_markdown(r))
-        texts = [b["text"]["text"] for b in sd.to_slack(r)["blocks"] if "text" in b]
-        self.assertNotIn(sd.ALL_CLEAR, texts)
-
     def test_open_now_and_summary(self):
         queue = [
             queued(1, pt(2026, 11, 20, 10), pt(2026, 11, 16), status=sd.BREACHED),
@@ -619,7 +622,6 @@ class ReportTest(unittest.TestCase):
             queued(3, pt(2026, 11, 27, 10), pt(2026, 11, 21)),
             queued(4, pt(2026, 11, 28, 10), pt(2026, 11, 22)),
             queued(5, None, pt(2026, 11, 22)),
-            queued(6, None, pt(2026, 11, 22), team=True),
         ]
         r = report(queue, [prioritized(9, pt(2026, 11, 26))])
         markdown = sd.to_markdown(r)
@@ -633,25 +635,20 @@ class ReportTest(unittest.TestCase):
             f"[no priority 1]({issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
             "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
             f"[PRs 19]({pulls}) ([5 drafts]({pulls}+is%3Adraft) · "
-            f"[3 team]({pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
-            "author%3Ateam-dev%29) · "
-            f"[11 from contributors]({pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
-            "+-author%3Ateam-dev): 6 awaiting first reply · "
-            "5 with reviewer feedback) · Total 23",
+            f"[14 ready for review]({pulls}+-is%3Adraft): 8 awaiting first reply · "
+            "6 with reviewer feedback) · Total 23",
             markdown,
         )
         self.assertIn(f"<{pulls}+is%3Adraft|5 drafts>", str(sd.to_slack(r)))
 
-    def test_queue_order_team_split_and_new_items(self):
+    def test_queue_order_and_new_items(self):
         queue = [
             queued(5, None, pt(2026, 11, 23, 12)),
             queued(3, pt(2026, 11, 27), pt(2026, 11, 23, 10)),
             queued(1, pt(2026, 11, 25), pt(2026, 11, 19)),
-            queued(4, None, pt(2026, 11, 23, 12), team=True),
         ]
         r = report(queue)
         self.assertEqual([q.ref for q in r.queue], ["PR #1", "PR #3", "PR #5"])
-        self.assertEqual([q.ref for q in r.team], ["PR #4"])
         new = r.activity[-1]
         self.assertEqual(new.name, "New in queue")
         self.assertEqual([x.ref for x in new.items], ["PR #3", "PR #5"])
@@ -710,10 +707,7 @@ class ReportTest(unittest.TestCase):
             "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
             "|1 not prioritized>\n"
             f"*<{pulls}|19 PRs>*  ·  📝 <{pulls}+is%3Adraft|5 drafts>  ·  "
-            f"👥 <{pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
-            "author%3Ateam-dev%29|3 team>  ·  "
-            f"🌍 <{pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
-            "+-author%3Ateam-dev|11 contributors>",
+            f"👀 <{pulls}+-is%3Adraft|14 ready for review>",
         )
         self.assertEqual(
             texts[1],
@@ -747,7 +741,7 @@ class ReportTest(unittest.TestCase):
             status=sd.BREACHED,
             open_prs=(linked,),
         )
-        team_issue = sd.QueueItem(
+        unprioritized = sd.QueueItem(
             "Issue #3",
             "u3",
             "idea",
@@ -756,12 +750,9 @@ class ReportTest(unittest.TestCase):
             sd.NO_PRIORITY,
             pt(2026, 11, 23),
             due=pt(2026, 11, 30),
-            team=True,
         )
-        blocks = sd.to_slack(report([q, team_issue]))["blocks"]
-        self.assertIn(sd.mrkdwn("*Needs action (1 + 1 team issue)*"), blocks)
-        alone = sd.to_slack(report([q]))["blocks"]
-        self.assertIn(sd.mrkdwn("*Needs action (1)*"), alone)
+        blocks = sd.to_slack(report([q, unprioritized]))["blocks"]
+        self.assertIn(sd.mrkdwn("*Needs action (2)*"), blocks)
         needs = tables(blocks)[0]
         self.assertEqual(needs["column_settings"], [{}, {}, {"is_wrapped": True}])
         self.assertEqual(
@@ -779,7 +770,7 @@ class ReportTest(unittest.TestCase):
                     "#7 <https://github.com/o/r/pull/7>",
                 ],
                 [
-                    "Team issue",
+                    "Issue",
                     "#3 <u3>",
                     "idea",
                     "Priority",
@@ -1004,8 +995,7 @@ class ReportTest(unittest.TestCase):
         self.assertLessEqual(len(tables(blocks)[0]["rows"]), 100)
 
     def test_slack_tables_stay_under_the_row_limit(self):
-        queue = [queued(n, None, pt(2026, 11, 19)) for n in range(1, 61)]
-        queue += [queued(n, None, pt(2026, 11, 19), team=True) for n in range(61, 121)]
+        queue = [queued(n, None, pt(2026, 11, 19)) for n in range(1, 121)]
         priority = [prioritized(n, pt(2027, 1, 1)) for n in range(200, 320)]
         r = report(queue, priority, cfg=config(digest={"max_items_per_section": 100}))
         blocks = sd.table_blocks(r, r.max_items)
@@ -1254,8 +1244,7 @@ class CollectTest(unittest.TestCase):
             f"🤖 <{pulls}+-is%3Adraft+%28author%3Aapp%2Fdependabot%29|1 bot>", slack
         )
         self.assertIn(
-            f"<{pulls}+-is%3Adraft+-author%3Aoutside-maintainer+-author%3Ateam-dev"
-            "+-author%3Aapp%2Fdependabot|1 contributor>",
+            f"👀 <{pulls}+-is%3Adraft+-author%3Aapp%2Fdependabot|1 ready for review>",
             slack,
         )
 

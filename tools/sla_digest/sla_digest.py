@@ -157,7 +157,6 @@ class QueueItem:
     due: datetime | None = None
     status: str = ""
     open_prs: tuple[LinkedPR, ...] = ()
-    team: bool = False
     # An issue that also has no team reply yet.
     no_reply: bool = False
     # Started waiting within this digest's time window (marked 🆕).
@@ -198,9 +197,8 @@ class Tally:
 class PRCounts:
     """Open, non-draft pull requests by where they stand."""
 
-    team: int = 0
-    awaiting: int = 0  # contributor PRs with no team reply yet
-    feedback: int = 0  # contributor PRs the team has replied to
+    awaiting: int = 0  # PRs with no team reply yet
+    feedback: int = 0  # PRs the team has replied to
     exempt: int = 0  # PRs by exempt authors, such as bots
 
 
@@ -218,10 +216,8 @@ class Report:
     open_prs: int
     drafts: int
     pr_counts: PRCounts
-    team_logins: tuple[str, ...]
     exempt_logins: tuple[str, ...]
     queue: tuple[QueueItem, ...]
-    team: tuple[QueueItem, ...]
     priority_names: str
     priority: tuple[PriorityItem, ...]
     activity: tuple[Tally, ...]
@@ -236,9 +232,7 @@ class Report:
 
     @property
     def needs_attention(self) -> bool:
-        return (
-            bool(self.queue) or bool(self.team) or any(p.status for p in self.priority)
-        )
+        return bool(self.queue) or any(p.status for p in self.priority)
 
     @property
     def priority_shown(self) -> tuple[PriorityItem, ...]:
@@ -553,10 +547,10 @@ def is_response(a: Activity, author: str, cfg: Config) -> bool:
     if a.kind not in ("comment", "review") or a.bot or not a.login:
         return False
     login = a.login.lower()
-    if login == author.lower():
-        return False
-    if login not in cfg.users and a.association not in cfg.associations:
-        return False
+    # A listed team member's reply counts even on their own PR or issue.
+    if not cfg.is_team(login):
+        if login == author.lower() or a.association not in cfg.associations:
+            return False
     if a.kind == "comment" and any(
         p.search(a.body) for p in cfg.ignore_comment_patterns
     ):
@@ -604,8 +598,7 @@ def evaluate_pr(
     pr: dict, acts: list[Activity], cfg: Config, now: datetime
 ) -> QueueItem | None:
     author = login_of(pr)
-    # Drafts and team PRs have no first-reply deadline.
-    if pr.get("draft") or cfg.is_team(author):
+    if pr.get("draft"):
         return None
     start = pr_start(pr, acts)
 
@@ -691,7 +684,6 @@ def evaluate_issue(
 
     if priority is None:
         author = login_of(issue)
-        team = cfg.is_team(author)
         due = deadline(cfg.calendar, cfg.issue_priority, opened)
         queued = QueueItem(
             ref=ref,
@@ -706,11 +698,9 @@ def evaluate_issue(
             ),
             entered=opened,
             open_prs=open_prs,
-            team=team,
             due=due,
             status=sla_status(cfg.calendar, cfg.issue_priority, due, now),
-            # Team issues need a priority but no first reply.
-            no_reply=not team and not maintainer_responses(acts, author, cfg),
+            no_reply=not maintainer_responses(acts, author, cfg),
         )
         return queued, None
     target = cfg.fix_targets.get(priority)
@@ -871,7 +861,7 @@ def build_report(
         return (q.due is None, q.due or q.entered, q.entered)
 
     ordered = sorted(queue, key=queue_order)
-    waiting = [replace(q, new=since <= q.entered <= now) for q in ordered if not q.team]
+    waiting = [replace(q, new=since <= q.entered <= now) for q in ordered]
     new = [Ref(q.ref, q.url) for q in waiting if q.new]
     activity = activity + [Tally(NEW_WAITING, tuple(new), len(new))]
     return Report(
@@ -886,10 +876,8 @@ def build_report(
         open_prs=open_prs,
         drafts=drafts,
         pr_counts=pr_counts,
-        team_logins=tuple(sorted(cfg.users)),
         exempt_logins=tuple(sorted(cfg.exempt_authors)),
         queue=tuple(waiting),
-        team=tuple(q for q in ordered if q.team),
         priority_names="/".join(
             short_priority(p) for p in cfg.priority_labels if p in cfg.fix_targets
         ),
@@ -960,22 +948,12 @@ def author_term(login: str) -> str:
     return f"author:{login}"
 
 
-def author_qualifiers(r: Report) -> tuple[str, str, str]:
-    """Search qualifiers for non-draft PRs by the team, by exempt authors, and by
-    everyone else ("" when a group is empty)."""
-
-    def any_of(logins: tuple[str, ...]) -> str:
-        terms = [author_term(login) for login in logins]
-        return f"-is:draft ({' OR '.join(terms)})" if terms else ""
-
-    excluded = " ".join(
-        f"-{author_term(login)}" for login in r.team_logins + r.exempt_logins
-    )
-    return (
-        any_of(r.team_logins),
-        any_of(r.exempt_logins),
-        f"-is:draft {excluded}".strip(),
-    )
+def author_qualifiers(r: Report) -> tuple[str, str]:
+    """Search qualifiers for non-draft PRs by exempt authors ("" when there are
+    none) and by everyone else."""
+    terms = [author_term(login) for login in r.exempt_logins]
+    exempt = f"-is:draft ({' OR '.join(terms)})" if terms else ""
+    return exempt, " ".join(["-is:draft", *(f"-{t}" for t in terms)])
 
 
 def bots_part(r: Report, s: Style, exempt_q: str) -> str:
@@ -992,22 +970,19 @@ def open_now_line(r: Report, s: Style) -> str:
         for name, n, qualifier in r.issue_counts
     )
     c = r.pr_counts
-    contributors = c.awaiting + c.feedback
-    team_q, exempt_q, contributors_q = author_qualifiers(r)
-    team = f"{c.team} team"
-    team = prs_link(r, s, team, team_q) if team_q else team
+    exempt_q, ready_q = author_qualifiers(r)
+    groups = [prs_link(r, s, plural(r.drafts, "draft"), "is:draft")]
     if bots := bots_part(r, s, exempt_q):
-        team += f" · {bots}"
-    contributed = prs_link(r, s, f"{contributors} from contributors", contributors_q)
+        groups.append(bots)
+    ready = prs_link(r, s, f"{c.awaiting + c.feedback} ready for review", ready_q)
     # The reply-based groups have no GitHub search equivalent, so no links.
     standing = (
         f"{c.awaiting} awaiting first reply · {c.feedback} with reviewer feedback"
     )
+    groups.append(f"{ready}: {standing}")
     return (
         f"{issues_link(r, s, f'Issues {issues}')} ({by_priority}) · "
-        f"{prs_link(r, s, f'PRs {r.open_prs}')} "
-        f"({prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')} · {team} · "
-        f"{contributed}: {standing}) · "
+        f"{prs_link(r, s, f'PRs {r.open_prs}')} ({' · '.join(groups)}) · "
         f"Total {issues + r.open_prs}"
     )
 
@@ -1055,19 +1030,11 @@ def slack_open_now(r: Report) -> str:
         for mark, name, (_, n, q) in zip(marks, names, r.issue_counts)
     ]
     c = r.pr_counts
-    team_q, exempt_q, contributors_q = author_qualifiers(r)
-    team = f"{c.team} team"
-    team = prs_link(r, s, team, team_q) if team_q else team
-    contributors = prs_link(
-        r,
-        s,
-        plural(c.awaiting + c.feedback, "contributor"),
-        contributors_q,
-    )
+    exempt_q, ready_q = author_qualifiers(r)
+    ready = prs_link(r, s, f"{c.awaiting + c.feedback} ready for review", ready_q)
     by_author = [
         f"📝 {prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')}",
-        f"👥 {team}",
-        f"🌍 {contributors}",
+        f"👀 {ready}",
     ]
     if bots := bots_part(r, s, exempt_q):
         by_author.append(f"🤖 {bots}")
@@ -1197,13 +1164,6 @@ def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
         (r.window, activity_lines(r, s)),
         (f"Needs action ({len(r.queue)})", capped(queue, r.max_items)),
     ]
-    if r.team:
-        sections.append(
-            (
-                f"Team issues without a priority ({len(r.team)})",
-                capped([queue_line(q, r, s) for q in r.team], r.max_items),
-            )
-        )
     if r.priority_names:
         lines = [priority_line(p, r, s) for p in r.priority_shown]
         sections.append(
@@ -1295,8 +1255,6 @@ def waiting_for(q: QueueItem) -> str:
 
 def queue_row(q: QueueItem, r: Report) -> list[dict]:
     kind = q.ref.split()[0]
-    if q.team:
-        kind = "Team PR" if kind == "PR" else "Team issue"
     due = short_date(q.due, r) if q.due else ""
     marks = status_marker(q.status) + ("🆕" if q.new else "")
     return [
@@ -1374,14 +1332,13 @@ PRIORITY_HEADER = (
 def table_blocks(r: Report, limit: int) -> list[dict]:
     """The Needs action and P0/P1 tables, at most `limit` rows per group."""
     s = SLACK
-    team = f" + {plural(len(r.team), 'team issue')}" if r.team else ""
-    blocks = [mrkdwn(f"*Needs action ({len(r.queue)}{team})*")]
-    shown = (list(r.queue[:limit]) + list(r.team[:limit]))[:SLACK_TABLE_ROWS]
+    blocks = [mrkdwn(f"*Needs action ({len(r.queue)})*")]
+    shown = list(r.queue[: min(limit, SLACK_TABLE_ROWS)])
     if shown:
         blocks.append(table(QUEUE_HEADER, [queue_row(q, r) for q in shown], wrap=2))
     else:
         blocks.append(mrkdwn("Nothing needs action."))
-    hidden = len(r.queue) + len(r.team) - len(shown)
+    hidden = len(r.queue) - len(shown)
     if hidden:
         issues = search_url(r, "issues", "is:issue is:open")
         pulls = search_url(r, "pulls", "is:pr is:open")
@@ -1600,7 +1557,7 @@ def collect(
     queue: list[QueueItem] = []
     priority: list[PriorityItem] = []
     open_prs = drafts = 0
-    standing = {"team": 0, "awaiting": 0, "feedback": 0, "exempt": 0}
+    standing = {"awaiting": 0, "feedback": 0, "exempt": 0}
     for pr in client.paginate(f"/repos/{repo}/pulls", page):
         open_prs += 1
         if pr.get("draft"):
@@ -1608,9 +1565,6 @@ def collect(
             continue
         if cfg.is_exempt(login_of(pr)):
             standing["exempt"] += 1
-            continue
-        if cfg.is_team(login_of(pr)):
-            standing["team"] += 1
             continue
         acts = timeline(pr["number"], pull=True)
         item = evaluate_pr(pr, acts, cfg, now)
@@ -1766,8 +1720,6 @@ def post_in_thread(
 def status_line(r: Report) -> str:
     """The digest's counts, without any item or login."""
     parts = [f"{len(r.queue)} need action"]
-    if r.team:
-        parts.append(plural(len(r.team), "team issue"))
     if r.priority_names:
         parts.append(f"{len(r.priority)} {r.priority_names}")
     return f"{r.heading}: {', '.join(parts)}"

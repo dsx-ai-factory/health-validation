@@ -11,15 +11,17 @@ business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 
 [maintainers]
 # A comment or review counts as a team reply when its author is listed in
-# `users` or has one of the `associations` below. Bots, and the person who
-# opened the item, never count.
+# `users` or has one of the `associations` below. Bots never count. The person
+# who opened the item counts only if listed in `users`.
 #
 # Turned off for now: org members keep their membership private, so the
 # workflow's token can't see who is a MEMBER. Turn it back on once a GitHub App
 # can read org membership.
 # associations = ["OWNER", "MEMBER", "COLLABORATOR"]
 # Left empty on purpose: team logins are supplied from secrets when the digest
-# runs, and it stops if there are none.
+# runs, and it stops if there are none. Being on the team only decides whose
+# replies count; the team's own PRs and issues have the same deadlines as
+# everyone else's.
 users = []
 # Pull requests and issues by these accounts have no reply or prioritization
 # deadline and are left out of Needs action. Their P0/P1 issues still have fix
@@ -29,8 +31,8 @@ exempt_authors = ["dependabot[bot]"]
 ignore_comment_patterns = ['^\s*/ok to test\b']
 
 # Deadline for the team's first reply on a pull request. The clock starts when
-# the PR is opened, or last marked ready for review. Drafts, team PRs, and
-# exempt authors' PRs have no deadline.
+# the PR is opened, or last marked ready for review. Drafts and exempt authors'
+# PRs have no deadline.
 [pr_first_response]
 duration = 4
 unit = "business_days"
