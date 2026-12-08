@@ -858,9 +858,11 @@ embedded DCGM: no DCGM hostengine answered`. When the fallback did not give a
 working engine, it carries one that says so instead: `embedded DCGM not
 started: REASON`, `embedded DCGM failed to start: REASON`, `embedded DCGM
 started, then stopped: REASON`, or `embedded DCGM is still in its first native
-call: REASON`. Published metrics carry the resource attribute
-`health_validation.dcgm_mode`: `embedded`, or `standalone` when the run opened
-a hostengine session, whether or not the hostengine answered. `collect` output has no
+call: REASON`. A check that could not collect adds the message to its
+`measurement unavailable: ` entry instead, so it keeps one message. Published
+metrics carry the resource attribute `health_validation.dcgm_mode`: `embedded`,
+or `standalone` when the run opened a hostengine session, even one that did not
+answer. A run that opened no DCGM session leaves it out. `collect` output has no
 verdict, so it only logs the choice on stderr. The connect retry, the checks,
 and the embedded start all run inside one collection call, so keep
 `collection_timeout_seconds` at 30 or more. `serve` keeps its DCGM source for

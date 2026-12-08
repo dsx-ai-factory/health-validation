@@ -74,7 +74,7 @@ type Options struct {
 	NodeID             string // becomes service.instance.id
 	ServiceVersion     string
 	CatalogVersion     string
-	DCGMMode           string        // DCGM session the run opened: embedded, or standalone (whether or not a hostengine answered); empty for none
+	DCGMMode           string        // DCGM session the run opened: embedded, or standalone (even when no hostengine answered); empty for none
 	Timeout            time.Duration // whole export budget; see defaultTimeout
 }
 

@@ -676,10 +676,11 @@ skipped for that reason, `0` if it was not.
 Node identity and versions ride on the OTLP **resource**
 (`service.name`, `service.version`, `service.instance.id` = the node ID, plus
 `health_validation.catalog_version` and `health_validation.schema_version`), not
-on each data point. `health_validation.dcgm_mode` records the DCGM session the
-run opened: `embedded` when no hostengine answered and the CLI started DCGM
-inside the process, otherwise `standalone`, whether or not a hostengine
-answered. `serve` always reports `standalone`. The per-run `trace_id` and `span_id` are deliberately not
+on each data point. When the run opened a DCGM session,
+`health_validation.dcgm_mode` records it: `embedded` when no hostengine answered
+and the CLI started DCGM inside the process, otherwise `standalone`. A run that
+opened no DCGM session, such as one whose GPU discovery failed, omits it.
+`serve` never reports `embedded`. The per-run `trace_id` and `span_id` are deliberately not
 published — they are unique every run and would mint a new time series per
 execution; read them from the JSON verdict instead.
 

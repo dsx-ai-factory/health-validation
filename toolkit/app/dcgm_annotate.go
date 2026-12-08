@@ -5,6 +5,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
@@ -32,9 +33,17 @@ func annotateDCGMMode(verdict *health.NodeVerdict, cat *catalog.Catalog, mode, r
 	}
 	for i, result := range verdict.CheckResults {
 		def, err := cat.Get(result.CheckID)
-		if err == nil && readsDCGM(def, claimed) {
-			verdict.CheckResults[i].Messages = append(verdict.CheckResults[i].Messages, message)
+		if err != nil || !readsDCGM(def, claimed) {
+			continue
 		}
+		// A collection failure keeps one "measurement unavailable: " entry, which
+		// consumers use to tell it from an observed fault.
+		messages := verdict.CheckResults[i].Messages
+		if n := len(messages); n > 0 && strings.HasPrefix(messages[n-1], "measurement unavailable: ") {
+			messages[n-1] += "; " + message
+			continue
+		}
+		verdict.CheckResults[i].Messages = append(messages, message)
 	}
 }
 
