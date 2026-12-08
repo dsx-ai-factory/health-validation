@@ -163,8 +163,9 @@ Costs of the chosen approach:
 
 ## Compatibility and delivery
 
-`DerivedSignaler` shipped in `catalog/v0.3.2`, so removing it is a breaking Go
-API change. `health.Host` and `catalog.WithDriverVersion` haven't been released.
+Removing `DerivedSignaler`, `health.Host` and `catalog.WithDriverVersion` is a
+breaking Go API change: `DerivedSignaler` shipped in `catalog/v0.3.2`, and the
+other two in `v0.4.0-rc.1`.
 Check IDs, signal names, verdict JSON and CLI behavior don't change.
 
 Consumers building a catalog with `New` get the Xid accumulator automatically.
