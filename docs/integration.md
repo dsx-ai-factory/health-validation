@@ -841,17 +841,19 @@ these hold, and otherwise report the failed connect as before:
   a failure.
 - No `nvidia-dcgm.service`, `dcgm.service`, or `cuda-dcgm.service` unit is
   enabled. Such a node expects its own hostengine, which may be stopped or
-  still starting.
+  still starting. A unit directory that cannot be read also refuses.
 - The engine check above passes. It runs again after the start, in case a
   hostengine came up at the same time.
 - No other `health-validation` run holds embedded DCGM. Runs share a lock, the
   abstract unix socket `@health-validation-dcgm-embedded`, so overlapping runs
-  cannot both start an engine.
+  cannot both start an engine. The lock reaches only runs in the same network
+  namespace, so a run outside the host network namespace, or one that cannot
+  read PID 1's, refuses.
 - `__DCGM_DBG_FILE` is not `-`.
 
-Every check that reads DCGM then carries the message "collected through
-embedded DCGM: no DCGM hostengine answered", or "embedded DCGM not started:
-<reason>" when the fallback was refused, and published metrics carry the
+Every check that reads DCGM then carries the message `collected through
+embedded DCGM: no DCGM hostengine answered`, or `embedded DCGM not started:
+REASON` when the fallback was refused, and published metrics carry the
 resource attribute `health_validation.dcgm_mode`. `collect` output has no
 verdict, so it only logs the choice on stderr. The connect retry, the checks,
 and the embedded start all run inside one collection call, so keep

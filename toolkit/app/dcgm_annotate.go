@@ -18,10 +18,10 @@ import (
 func annotateDCGMMode(verdict *health.NodeVerdict, cat *catalog.Catalog, mode, refusal string) {
 	var message string
 	switch {
-	case mode == dcgmModeEmbedded:
-		message = "collected through embedded DCGM: no DCGM hostengine answered"
 	case refusal != "":
 		message = "embedded DCGM not started: " + refusal
+	case mode == dcgmModeEmbedded:
+		message = "collected through embedded DCGM: no DCGM hostengine answered"
 	default:
 		return
 	}

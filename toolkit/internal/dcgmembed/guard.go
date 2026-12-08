@@ -10,6 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/dsx-ai-factory/health-validation/collect/source/process"
@@ -22,9 +25,10 @@ const hostPIDNamespace = "pid:[4026531836]"
 var hostengineUnits = []string{"nvidia-dcgm.service", "dcgm.service", "cuda-dcgm.service"}
 
 // CheckOtherEngines returns an error when this process cannot see every host
-// process, or when nv-hostengine, dcgm-exporter (which embeds DCGM by default),
-// or dcgmi (whose diag can embed DCGM) is running. fsys is the root filesystem.
-// DCGM embedded in any other process stays invisible.
+// process or does not share the host network namespace, which scopes [Lock],
+// or when nv-hostengine, dcgm-exporter (which embeds DCGM by default), or dcgmi
+// (whose diag can embed DCGM) is running. fsys is the root filesystem. DCGM
+// embedded in any other process stays invisible.
 func CheckOtherEngines(fsys fs.FS) error {
 	namespace, err := fs.ReadLink(fsys, "proc/self/ns/pid")
 	if err != nil {
@@ -36,6 +40,17 @@ func CheckOtherEngines(fsys fs.FS) error {
 	reader := process.New(fsys)
 	if _, err = reader.Comm(1); err != nil {
 		return fmt.Errorf("cannot see every process (PID 1: %w), so another DCGM engine could be hidden; run as root or set HV_DCGM_ADDRESS", err)
+	}
+	network, err := fs.ReadLink(fsys, "proc/self/ns/net")
+	if err != nil {
+		return fmt.Errorf("read the network namespace: %w", err)
+	}
+	hostNetwork, err := fs.ReadLink(fsys, "proc/1/ns/net")
+	if err != nil {
+		return fmt.Errorf("read the host network namespace (PID 1: %w); run as root or set HV_DCGM_ADDRESS", err)
+	}
+	if network != hostNetwork {
+		return fmt.Errorf("running outside the host network namespace (%s), so the embedded DCGM lock would not reach other runs; set HV_DCGM_ADDRESS", network)
 	}
 	pids, err := reader.PIDs()
 	if err != nil {
@@ -63,17 +78,31 @@ func CheckOtherEngines(fsys fs.FS) error {
 
 // HostengineEnabled returns an error when systemd enables a DCGM hostengine
 // unit, because that node expects its own hostengine, which may be stopped or
-// still starting. fsys is the root filesystem. A unit file that is installed but
-// not enabled does not count: the DCGM package installs one beside libdcgm.
+// still starting, or when the unit directories cannot be read. fsys is the root
+// filesystem. A unit file that is installed but not enabled does not count: the
+// DCGM package installs one beside libdcgm.
 func HostengineEnabled(fsys fs.FS) error {
-	for _, unit := range hostengineUnits {
-		// fs.Glob skips directories it cannot read.
-		matches, err := fs.Glob(fsys, "etc/systemd/system/*.wants/"+unit)
-		if err != nil {
-			return err
+	const units = "etc/systemd/system"
+	entries, err := fs.ReadDir(fsys, units)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", units, err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".wants") {
+			continue
 		}
-		if len(matches) > 0 {
-			return fmt.Errorf("%s is enabled, so this node expects its own hostengine; start it or set HV_DCGM_ADDRESS", unit)
+		wants := path.Join(units, entry.Name())
+		enabled, err := fs.ReadDir(fsys, wants)
+		if err != nil {
+			return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", wants, err)
+		}
+		for _, unit := range enabled {
+			if slices.Contains(hostengineUnits, unit.Name()) {
+				return fmt.Errorf("%s is enabled, so this node expects its own hostengine; start it or set HV_DCGM_ADDRESS", unit.Name())
+			}
 		}
 	}
 	return nil

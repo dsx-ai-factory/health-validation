@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
@@ -20,6 +21,11 @@ import (
 const connectionNotValid = "DCGM_ST_CONNECTION_NOT_VALID"
 
 const dcgmModeEmbedded = "embedded"
+
+// embeddedDCGMStarted is set once this process starts embedded DCGM. DCGM keeps
+// that mode for the life of the process, so later sessions, in any App, cannot
+// use a hostengine.
+var embeddedDCGMStarted atomic.Bool
 
 // dcgmOpened is one DCGM source and the sensor that reads it.
 type dcgmOpened struct {
@@ -46,17 +52,24 @@ type dcgmChoice struct {
 	checkOtherEngines func() error
 	hostengineEnabled func() error
 	lock              func() (release func() error, err error)
-	allowEmbedded     bool
-	addressSet        bool
-	debugToStdout     bool
+	// started records that this process started embedded DCGM; production
+	// passes &embeddedDCGMStarted.
+	started       *atomic.Bool
+	allowEmbedded bool
+	addressSet    bool
+	debugToStdout bool
 }
 
 // chooseDCGMSession opens the hostengine and, when none answers and the node
 // allows it, starts DCGM inside this process instead. A refused start keeps
 // the failed standalone session, so its checks fail as they would without the
-// fallback. sticky skips the hostengine once this process has run embedded
-// DCGM, because DCGM keeps the first mode for the life of the process.
-func chooseDCGMSession(ctx context.Context, cycle *collect.Cycle, choice dcgmChoice, sticky bool) (dcgmSession, error) {
+// fallback. Once this process has started embedded DCGM it skips the
+// hostengine, because DCGM keeps the first mode for the life of the process.
+func chooseDCGMSession(ctx context.Context, cycle *collect.Cycle, choice dcgmChoice) (dcgmSession, error) {
+	sticky := choice.started.Load()
+	if sticky && (!choice.allowEmbedded || choice.addressSet) {
+		return dcgmSession{}, errors.New("this process already started embedded DCGM, which DCGM keeps until the process exits, so it cannot use a DCGM hostengine")
+	}
 	var standalone dcgmSession
 	if !sticky {
 		opened, err := choice.openStandalone()
@@ -72,20 +85,26 @@ func chooseDCGMSession(ctx context.Context, cycle *collect.Cycle, choice dcgmCho
 		}
 	}
 	embedded, err := startEmbeddedDCGM(ctx, cycle, choice)
-	if err != nil {
-		if sticky {
-			return dcgmSession{}, fmt.Errorf("embedded DCGM not started: %w", err)
-		}
+	switch {
+	case err != nil && embedded.sensor == nil && sticky:
+		return dcgmSession{}, fmt.Errorf("embedded DCGM not started: %w", err)
+	case err != nil && embedded.sensor == nil:
 		slog.Warn("no DCGM hostengine answered; embedded DCGM not started", "reason", err)
 		standalone.refusal = err.Error()
 		return standalone, nil
+	case err != nil:
+		// The engine is still in a native call and could not be stopped; keep
+		// it as the session so a later Close stops it.
+		slog.Warn("no DCGM hostengine answered; embedded DCGM did not finish starting", "reason", err)
+		embedded.refusal = err.Error()
+	default:
+		slog.Warn("no DCGM hostengine answered; started embedded DCGM for this run")
 	}
 	if !sticky {
 		if closeErr := standalone.close(); closeErr != nil {
 			slog.Debug("close the unanswered DCGM hostengine source", "error", closeErr)
 		}
 	}
-	slog.Warn("no DCGM hostengine answered; started embedded DCGM for this run")
 	return embedded, nil
 }
 
@@ -120,15 +139,27 @@ func startEmbeddedDCGM(ctx context.Context, cycle *collect.Cycle, choice dcgmCho
 		}
 		return release()
 	}
-	if failure := opened.probe(ctx, cycle); failure != nil {
-		return dcgmSession{}, errors.Join(
-			fmt.Errorf("start embedded DCGM: %s (%s)", failure.GetDetail(), failure.GetSourceError()), stop())
+	opened.close = stop
+	session := dcgmSession{dcgmOpened: opened, mode: dcgmModeEmbedded}
+	// fail stops the engine, or returns it with the cause when a native call
+	// still holds it, so its cleanup is not lost.
+	fail := func(cause error) (dcgmSession, error) {
+		if err := stop(); errors.Is(err, dcgmsource.ErrInUse) {
+			choice.started.Store(true)
+			return session, cause
+		} else if err != nil {
+			return dcgmSession{}, errors.Join(cause, err)
+		}
+		return dcgmSession{}, cause
 	}
+	if failure := opened.probe(ctx, cycle); failure != nil {
+		return fail(fmt.Errorf("start embedded DCGM: %s (%s)", failure.GetDetail(), failure.GetSourceError()))
+	}
+	choice.started.Store(true)
 	// The scan and the start are not atomic; a hostengine that came up between
 	// them would now run beside this engine.
 	if err := choice.checkOtherEngines(); err != nil {
-		return dcgmSession{}, errors.Join(err, stop())
+		return fail(err)
 	}
-	opened.close = stop
-	return dcgmSession{dcgmOpened: opened, mode: dcgmModeEmbedded}, nil
+	return session, nil
 }

@@ -25,6 +25,20 @@ func (fsys readErrorFS) ReadFile(name string) ([]byte, error) {
 	return fsys.MapFS.ReadFile(name)
 }
 
+// readLinkErrorFS fails ReadLink for path.
+type readLinkErrorFS struct {
+	err error
+	fstest.MapFS
+	path string
+}
+
+func (fsys readLinkErrorFS) ReadLink(name string) (string, error) {
+	if name == fsys.path {
+		return "", fsys.err
+	}
+	return fsys.MapFS.ReadLink(name)
+}
+
 // readDirErrorFS fails ReadDir for path. It does not embed MapFS, whose Glob
 // would bypass ReadDir; os.DirFS has no Glob either.
 type readDirErrorFS struct {
@@ -42,10 +56,14 @@ func (f readDirErrorFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return f.fsys.ReadDir(name)
 }
 
+const hostNetwork = "net:[4026531840]"
+
 // hostProc returns a host-namespace /proc with PID 1 visible plus extra entries.
 func hostProc(extra fstest.MapFS) fstest.MapFS {
 	fsys := fstest.MapFS{
 		"proc/self/ns/pid": {Mode: fs.ModeSymlink, Data: []byte(hostPIDNamespace)},
+		"proc/self/ns/net": {Mode: fs.ModeSymlink, Data: []byte(hostNetwork)},
+		"proc/1/ns/net":    {Mode: fs.ModeSymlink, Data: []byte(hostNetwork)},
 		"proc/1/comm":      {Data: []byte("systemd\n")},
 	}
 	maps.Copy(fsys, extra)
@@ -88,6 +106,8 @@ func TestCheckOtherEngines(t *testing.T) {
 		{name: "process exited during scan", fsys: hostProc(fstest.MapFS{"proc/9": {Mode: fs.ModeDir}})},
 		{name: "process gone during read", fsys: readErrorFS{err: syscall.ESRCH, path: "proc/9/comm", MapFS: hostProc(fstest.MapFS{"proc/9/comm": {Data: []byte("x\n")}})}},
 		{name: "malformed comm", fsys: hostProc(fstest.MapFS{"proc/9/comm": {Data: []byte("\xffab\n")}})},
+		{name: "own network namespace", fsys: hostProc(fstest.MapFS{"proc/self/ns/net": {Mode: fs.ModeSymlink, Data: []byte("net:[4026532600]")}}), wantErr: "outside the host network namespace (net:[4026532600])"},
+		{name: "host network namespace unreadable", fsys: readLinkErrorFS{err: fs.ErrPermission, path: "proc/1/ns/net", MapFS: hostProc(nil)}, wantErr: "read the host network namespace"},
 		{name: "comm not readable", fsys: readErrorFS{err: fs.ErrPermission, path: "proc/9/comm", MapFS: hostProc(fstest.MapFS{"proc/9/comm": {Data: []byte("x\n")}})}, wantErr: "read process 9"},
 	}
 	for _, test := range tests {
@@ -112,7 +132,8 @@ func TestHostengineEnabled(t *testing.T) {
 		{name: "dcgm enabled", fsys: wanted("dcgm.service"), wantErr: "dcgm.service is enabled"},
 		{name: "cuda-dcgm enabled", fsys: wanted("cuda-dcgm.service"), wantErr: "cuda-dcgm.service is enabled"},
 		{name: "unrelated unit enabled", fsys: wanted("sshd.service")},
-		{name: "systemd directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "etc/systemd/system", fsys: wanted("nvidia-dcgm.service")}},
+		{name: "systemd directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "etc/systemd/system", fsys: wanted("nvidia-dcgm.service")}, wantErr: "read etc/systemd/system"},
+		{name: "wants directory unreadable", fsys: readDirErrorFS{err: fs.ErrPermission, path: "etc/systemd/system/multi-user.target.wants", fsys: wanted("sshd.service")}, wantErr: "read etc/systemd/system/multi-user.target.wants"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
