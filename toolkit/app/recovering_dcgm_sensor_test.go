@@ -57,9 +57,13 @@ func TestDCGMSessionInfoReadableWhileBusy(t *testing.T) {
 	}
 }
 
-func TestDCGMCloseEmbeddedLeavesStandaloneOpen(t *testing.T) {
-	for _, mode := range []string{dcgmModeStandalone, dcgmModeEmbedded} {
-		t.Run(mode, func(t *testing.T) {
+func TestDCGMCloseAfterCommandKeepsOnlyPlainStandalone(t *testing.T) {
+	for _, test := range []struct{ name, mode, refusal string }{
+		{name: "standalone", mode: dcgmModeStandalone},
+		{name: "embedded", mode: dcgmModeEmbedded},
+		{name: "standalone with refused fallback", mode: dcgmModeStandalone, refusal: "embedded DCGM not started: nvidia-dcgm.service is enabled"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			closes, opens := 0, 0
 			sensor := &recoveringDCGMSensor{open: func(context.Context, *collect.Cycle) (dcgmSession, error) {
 				opens++
@@ -69,22 +73,71 @@ func TestDCGMCloseEmbeddedLeavesStandaloneOpen(t *testing.T) {
 					}),
 					close:  func() error { closes++; return nil },
 					closed: func() bool { return false },
-				}, mode: mode}, nil
+				}, mode: test.mode, refusal: test.refusal}, nil
 			}}
 			for range 2 {
 				if _, err := sensor.Measure(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if err := sensor.closeEmbedded(); err != nil {
+				if err := sensor.closeAfterCommand(); err != nil {
 					t.Fatal(err)
 				}
 			}
 			wantCloses, wantOpens := 0, 1
-			if mode == dcgmModeEmbedded {
+			if test.mode == dcgmModeEmbedded || test.refusal != "" {
 				wantCloses, wantOpens = 2, 2
 			}
 			if closes != wantCloses || opens != wantOpens {
 				t.Fatalf("closes=%d opens=%d; want %d, %d", closes, opens, wantCloses, wantOpens)
+			}
+		})
+	}
+}
+
+func TestDCGMBusySessionClosesBeforeNextCommand(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		held bool
+	}{
+		{name: "measure still running", held: true},
+		{name: "engine still busy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opens, closes, busy := 0, 0, !test.held
+			sensor := &recoveringDCGMSensor{open: func(context.Context, *collect.Cycle) (dcgmSession, error) {
+				opens++
+				return dcgmSession{dcgmOpened: dcgmOpened{
+					sensor: dcgmSensorFunc(func(context.Context, ...collect.OpOption) (*observation.ObservationBatch, error) {
+						return &observation.ObservationBatch{}, nil
+					}),
+					close: func() error {
+						if busy {
+							return dcgmsource.ErrInUse
+						}
+						closes++
+						return nil
+					},
+					closed: func() bool { return false },
+				}, mode: dcgmModeEmbedded}, nil
+			}}
+			if _, err := sensor.Measure(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if test.held {
+				sensor.mu.Lock()
+			}
+			if err := sensor.closeAfterCommand(); !errors.Is(err, dcgmsource.ErrInUse) {
+				t.Fatalf("closeAfterCommand() = %v, want ErrInUse", err)
+			}
+			if test.held {
+				sensor.mu.Unlock()
+			}
+			busy = false
+			if _, err := sensor.Measure(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if closes != 1 || opens != 2 {
+				t.Fatalf("closes=%d opens=%d after a busy release; want 1, 2", closes, opens)
 			}
 		})
 	}

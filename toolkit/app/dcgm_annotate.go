@@ -9,36 +9,47 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	dcgmhealthsignals "github.com/dsx-ai-factory/health-validation/collect/signals/dcgmhealth"
 	"github.com/dsx-ai-factory/health-validation/toolkit/observations"
 )
 
 // annotateDCGMMode adds a message to every result of a check that reads DCGM,
-// saying the run used embedded DCGM or why it did not. The verdict carries no
+// saying the run used embedded DCGM or what happened when it tried. The verdict carries no
 // node-level field for this, and consumers read check messages, not stderr.
-func annotateDCGMMode(verdict *health.NodeVerdict, cat *catalog.Catalog, mode, refusal string) {
+func annotateDCGMMode(verdict *health.NodeVerdict, cat *catalog.Catalog, mode, refusal string, sources []collectSource) {
 	var message string
 	switch {
 	case refusal != "":
-		message = "embedded DCGM not started: " + refusal
+		message = refusal
 	case mode == dcgmModeEmbedded:
 		message = "collected through embedded DCGM: no DCGM hostengine answered"
 	default:
 		return
 	}
+	var claimed []string
+	for _, source := range sources {
+		claimed = append(claimed, source.claims...)
+	}
 	for i, result := range verdict.CheckResults {
 		def, err := cat.Get(result.CheckID)
-		if err == nil && readsDCGM(def) {
+		if err == nil && readsDCGM(def, claimed) {
 			verdict.CheckResults[i].Messages = append(verdict.CheckResults[i].Messages, message)
 		}
 	}
 }
 
-// readsDCGM reports whether def requires a signal the DCGM sensor feeds.
-func readsDCGM(def *health.CheckDefinition) bool {
-	fed := dcgmhealth.MeasurementSignals(def.Category)
+// readsDCGM reports whether def requires a signal the built-in DCGM sensor
+// feeds, leaving out the signals a WithCollect sensor claimed.
+func readsDCGM(def *health.CheckDefinition, claimed []string) bool {
+	var fed []string
+	if !slices.Contains(claimed, dcgmhealthsignals.Report.ID()) {
+		fed = dcgmhealth.MeasurementSignals(def.Category)
+	}
 	feeds := observations.MappedFeeds(def.Category)
 	for _, id := range slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs() {
-		fed = append(fed, feeds[id]...)
+		if !slices.Contains(claimed, id) {
+			fed = append(fed, feeds[id]...)
+		}
 	}
 	return slices.ContainsFunc(def.RequiredSignals, func(signal string) bool { return slices.Contains(fed, signal) })
 }

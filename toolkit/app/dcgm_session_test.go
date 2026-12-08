@@ -135,33 +135,42 @@ func TestDCGMSessionStartsEmbeddedWhenNoHostengineAnswers(t *testing.T) {
 	}
 }
 
+const (
+	notStartedPrefix = "embedded DCGM not started: "
+	stoppedPrefix    = "embedded DCGM started, then stopped: "
+)
+
 func TestDCGMSessionKeepsStandaloneWhenEmbeddedIsRefused(t *testing.T) {
 	engineErr := errors.New("dcgm-exporter is running (pid 13) and may run its own DCGM engine")
 	for _, test := range []struct {
 		change      func(*dcgmChoice, *choiceCalls, *fakeDCGM)
 		name        string
+		wantPrefix  string
 		wantReason  string
 		wantOpened  bool
 		wantStarted bool
 	}{
-		{name: "debug log on stdout", change: func(c *dcgmChoice, _ *choiceCalls, _ *fakeDCGM) { c.debugToStdout = true }, wantReason: "__DCGM_DBG_FILE"},
+		{name: "debug log on stdout", change: func(c *dcgmChoice, _ *choiceCalls, _ *fakeDCGM) { c.debugToStdout = true }, wantPrefix: notStartedPrefix, wantReason: "__DCGM_DBG_FILE"},
 		{name: "hostengine service enabled", change: func(c *dcgmChoice, _ *choiceCalls, _ *fakeDCGM) {
 			c.hostengineEnabled = func() error { return errors.New("nvidia-dcgm.service is enabled") }
-		}, wantReason: "nvidia-dcgm.service is enabled"},
+		}, wantPrefix: notStartedPrefix, wantReason: "nvidia-dcgm.service is enabled"},
 		{name: "another engine running", change: func(_ *dcgmChoice, calls *choiceCalls, _ *fakeDCGM) {
 			calls.otherEngineErrs = []error{engineErr}
-		}, wantReason: "dcgm-exporter is running"},
+		}, wantPrefix: notStartedPrefix, wantReason: "dcgm-exporter is running"},
 		{name: "another run holds embedded DCGM", change: func(c *dcgmChoice, _ *choiceCalls, _ *fakeDCGM) {
 			c.lock = func() (func() error, error) {
 				return nil, errors.New("another health-validation run holds embedded DCGM")
 			}
-		}, wantReason: "holds embedded DCGM"},
+		}, wantPrefix: notStartedPrefix, wantReason: "holds embedded DCGM"},
 		{name: "embedded start fails", change: func(_ *dcgmChoice, _ *choiceCalls, embedded *fakeDCGM) {
 			embedded.failure = &observation.CollectionError{SourceError: "DCGM_ST_INIT_ERROR", Detail: "error starting nv-hostengine: DCGM initialization error"}
-		}, wantReason: "DCGM_ST_INIT_ERROR", wantOpened: true},
+		}, wantPrefix: "embedded DCGM failed to start: ", wantReason: "DCGM initialization error (DCGM_ST_INIT_ERROR)", wantOpened: true},
+		{name: "GPU listing fails after the start", change: func(_ *dcgmChoice, _ *choiceCalls, embedded *fakeDCGM) {
+			embedded.failure = &observation.CollectionError{SourceError: "DCGM_ST_NVML_ERROR", Detail: "error getting entity count: NVML error"}
+		}, wantPrefix: stoppedPrefix, wantReason: "NVML error (DCGM_ST_NVML_ERROR)", wantOpened: true, wantStarted: true},
 		{name: "hostengine appeared during the start", change: func(_ *dcgmChoice, calls *choiceCalls, _ *fakeDCGM) {
 			calls.otherEngineErrs = []error{nil, errors.New("nv-hostengine is running (pid 40)")}
-		}, wantReason: "nv-hostengine is running", wantOpened: true, wantStarted: true},
+		}, wantPrefix: stoppedPrefix, wantReason: "nv-hostengine is running", wantOpened: true, wantStarted: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			standalone, embedded := &fakeDCGM{name: "standalone", failure: noHostengine}, &fakeDCGM{name: "embedded"}
@@ -169,8 +178,8 @@ func TestDCGMSessionKeepsStandaloneWhenEmbeddedIsRefused(t *testing.T) {
 			test.change(&choice, calls, embedded)
 
 			session, err := chooseDCGMSession(context.Background(), nil, choice)
-			if err != nil || session.mode != dcgmModeStandalone || !strings.Contains(session.refusal, test.wantReason) {
-				t.Fatalf("session = %+v, %v; want standalone refused for %q", session, err, test.wantReason)
+			if err != nil || session.mode != dcgmModeStandalone || !strings.HasPrefix(session.refusal, test.wantPrefix) || !strings.Contains(session.refusal, test.wantReason) {
+				t.Fatalf("session = %+v, %v; want standalone with refusal %q...%q", session, err, test.wantPrefix, test.wantReason)
 			}
 			if standalone.closes != 0 {
 				t.Fatal("closed the standalone source the run keeps")
@@ -182,7 +191,7 @@ func TestDCGMSessionKeepsStandaloneWhenEmbeddedIsRefused(t *testing.T) {
 				t.Fatalf("locks=%d releases=%d; a refused start must release the lock", calls.locks, calls.releases)
 			}
 			// An engine that initialized fixes the process mode even when it is
-			// then stopped.
+			// then stopped; one whose start failed does not.
 			if choice.started.Load() != test.wantStarted {
 				t.Fatalf("process marked embedded = %t, want %t", choice.started.Load(), test.wantStarted)
 			}
@@ -284,8 +293,9 @@ func TestDCGMSessionKeepsEmbeddedEngineItCannotStop(t *testing.T) {
 	choice, calls := newChoice(standalone, embedded)
 
 	session, err := chooseDCGMSession(context.Background(), nil, choice)
-	if err != nil || session.mode != dcgmModeEmbedded || !strings.Contains(session.refusal, "native call timed out") {
-		t.Fatalf("session = %+v, %v; want the busy embedded engine with its start failure", session, err)
+	want := "embedded DCGM is still in its first native call: native call timed out"
+	if err != nil || session.mode != dcgmModeEmbedded || session.refusal != want {
+		t.Fatalf("session = %+v, %v; want the busy embedded engine with refusal %q", session, err, want)
 	}
 	if calls.releases != 0 || !choice.started.Load() {
 		t.Fatalf("releases=%d started=%t; a busy engine keeps the lock and fixes the process mode", calls.releases, choice.started.Load())

@@ -76,32 +76,41 @@ func CheckOtherEngines(fsys fs.FS) error {
 	return nil
 }
 
-// HostengineEnabled returns an error when systemd enables a DCGM hostengine
-// unit, because that node expects its own hostengine, which may be stopped or
-// still starting, or when the unit directories cannot be read. fsys is the root
-// filesystem. A unit file that is installed but not enabled does not count: the
-// DCGM package installs one beside libdcgm.
+// unitDirs hold systemd enablement links: etc for systemctl enable, run for
+// systemctl enable --runtime, and the vendor directories for units a package or
+// image enables.
+var unitDirs = []string{"etc/systemd/system", "run/systemd/system", "usr/lib/systemd/system", "lib/systemd/system"}
+
+// HostengineEnabled returns an error when the host's systemd enables a DCGM
+// hostengine unit, because that node expects its own hostengine, which may be
+// stopped or still starting, or when a unit directory cannot be read. fsys is
+// the root filesystem; the units are read through PID 1's root, so a container
+// with its own root filesystem still sees the host's. A unit file that is
+// installed but not enabled does not count: the DCGM package installs one
+// beside libdcgm.
 func HostengineEnabled(fsys fs.FS) error {
-	const units = "etc/systemd/system"
-	entries, err := fs.ReadDir(fsys, units)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", units, err)
-	}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".wants") {
+	for _, dir := range unitDirs {
+		units := path.Join("proc/1/root", dir)
+		entries, err := fs.ReadDir(fsys, units)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		wants := path.Join(units, entry.Name())
-		enabled, err := fs.ReadDir(fsys, wants)
 		if err != nil {
-			return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", wants, err)
+			return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", units, err)
 		}
-		for _, unit := range enabled {
-			if slices.Contains(hostengineUnits, unit.Name()) {
-				return fmt.Errorf("%s is enabled, so this node expects its own hostengine; start it or set HV_DCGM_ADDRESS", unit.Name())
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".wants") {
+				continue
+			}
+			wants := path.Join(units, entry.Name())
+			enabled, err := fs.ReadDir(fsys, wants)
+			if err != nil {
+				return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", wants, err)
+			}
+			for _, unit := range enabled {
+				if slices.Contains(hostengineUnits, unit.Name()) {
+					return fmt.Errorf("%s is enabled, so this node expects its own hostengine; start it or set HV_DCGM_ADDRESS", unit.Name())
+				}
 			}
 		}
 	}

@@ -25,6 +25,9 @@ type recoveringDCGMSensor struct {
 	info    atomic.Pointer[[2]string]
 	signals collect.Signals
 	mu      sync.Mutex
+	// closePending marks a session closeAfterCommand found busy, so the next
+	// Measure closes it instead of carrying it into another command.
+	closePending atomic.Bool
 }
 
 func (*recoveringDCGMSensor) ID() string                 { return sensorids.DCGM }
@@ -38,9 +41,10 @@ func (s *recoveringDCGMSensor) Measure(ctx context.Context, opts ...collect.OpOp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.session.closed != nil && s.session.closed() {
+	if s.closePending.Swap(false) || (s.session.closed != nil && s.session.closed()) {
 		if err := s.closeLocked(); err != nil {
 			if errors.Is(err, dcgmsource.ErrInUse) {
+				s.closePending.Store(true)
 				return nil, err
 			}
 			slog.Warn("DCGM source cleanup before reopening failed", "error", err)
@@ -73,18 +77,25 @@ func (s *recoveringDCGMSensor) sessionInfo() (mode, refusal string) {
 	return "", ""
 }
 
-// closeEmbedded ends an embedded session, so a process that keeps the App does
-// not keep a DCGM engine running between commands. A standalone session stays
-// open for the next command.
-func (s *recoveringDCGMSensor) closeEmbedded() error {
+// closeAfterCommand ends an embedded session, so a process that keeps the App
+// does not keep a DCGM engine running between commands, and a session whose
+// embedded start was refused, so the next command chooses again. Any other
+// standalone session stays open for the next command. A session still busy
+// with a native call is closed by the next Measure instead.
+func (s *recoveringDCGMSensor) closeAfterCommand() error {
 	if !s.mu.TryLock() {
+		s.closePending.Store(true)
 		return dcgmsource.ErrInUse
 	}
 	defer s.mu.Unlock()
-	if s.session.mode != dcgmModeEmbedded {
+	if s.session.mode != dcgmModeEmbedded && s.session.refusal == "" {
 		return nil
 	}
-	return s.closeLocked()
+	err := s.closeLocked()
+	if errors.Is(err, dcgmsource.ErrInUse) {
+		s.closePending.Store(true)
+	}
+	return err
 }
 
 // Keep a busy source until its native calls and final cleanup have finished.

@@ -169,9 +169,10 @@ func (h *nvmlHost) setDCGMEmbedded(allowed bool) {
 }
 
 // releaseEmbeddedDCGM stops embedded DCGM after a one-shot command. A native
-// call that outlived its timeout keeps the engine until close.
+// call that outlived its timeout keeps the engine until the next collection
+// closes it.
 func (h *nvmlHost) releaseEmbeddedDCGM() error {
-	if err := h.dcgm.closeEmbedded(); err != nil && !errors.Is(err, dcgmsource.ErrInUse) {
+	if err := h.dcgm.closeAfterCommand(); err != nil && !errors.Is(err, dcgmsource.ErrInUse) {
 		return err
 	}
 	return nil
