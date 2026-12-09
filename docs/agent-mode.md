@@ -383,8 +383,8 @@ The operator `serve` command registers the verdict API. The separate
 experimental raw `server.New` / `Register` / `Serve` library path retains
 `CheckService.Check` and `GET /check`; raw observations also remain available
 through `health-validation collect` and the `collect` library. Regenerate checked-in verdict Go code with
-`bash proto/hack/genproto.sh`; the script requires buf and installs pinned Go
-protoc plugins.
+`bash proto/hack/genproto.sh`; the script installs pinned buf, gofumpt, and Go
+protoc plugins, and CI fails if the checked-in code differs from its output.
 
 ## Verification matrix
 

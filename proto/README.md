@@ -57,13 +57,15 @@ the required empty `severity_by_domain` object, null `check_results`, and empty
 component `checks` that standard protojson otherwise omits. Optional empty
 collections stay omitted.
 
-With [Buf](https://buf.build/docs/cli/) and the repository's Go toolchain installed,
-regenerate the checked-in Go files from the repository root:
+With the repository's Go toolchain installed, regenerate the checked-in Go files
+from the repository root:
 
 ```sh
 bash proto/hack/genproto.sh
 ```
 
-The script installs pinned Go and gRPC generators in a temporary directory. The
-contract is usable by any protobuf toolchain; it does not require catalog or
-collector implementation code.
+The script installs pinned Buf, gofumpt, and Go and gRPC generators in a
+temporary directory, and formats the output as committed. CI regenerates the
+verdict and collection protobufs (`bash tools/check_proto_generated.sh`) and
+fails if the checked-in files differ. The contract is usable by any protobuf
+toolchain; it does not require catalog or collector implementation code.
