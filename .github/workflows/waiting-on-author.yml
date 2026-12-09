@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Waiting on author
+
+# Maintainers add the "waiting on author" label to an issue when they ask its
+# reporter for information.
+#
+# Daily, an issue that has had the label for 30 days without a reply from the
+# reporter is closed as not planned (tools/waiting_on_author). The
+# lifecycle/frozen label keeps an issue open.
+#
+# When the reporter comments or reopens the issue, the label comes off. A
+# comment on an issue closed as not planned also reopens it, because outside
+# reporters cannot reopen an issue someone else closed.
+#
+# A manual run is a dry run by default, and only a run from main changes issues.
+#
+# This is not part of stale.yaml: that workflow's concurrency group would
+# cancel queued runs when several comments arrive together.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would change without changing any issue
+        type: boolean
+        default: true
+  # The reply job skips pull requests, checks out nothing, and passes event
+  # fields through env only, so a comment cannot run code with its token.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+  issues:
+    types: [reopened]
+
+permissions: {}
+
+jobs:
+  close:
+    name: Close issues with no reply
+    if: >-
+      github.repository == 'dsx-ai-factory/health-validation' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: waiting-on-author-close
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # comment on and close issues, and remove the label
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The script needs Python 3.11 or newer and nothing else. ubuntu-latest
+      # ships Python 3.12, so there is no setup step.
+      - name: Close issues with no reply from the reporter
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          # A branch can carry unreviewed changes to the script.
+          if [[ "$DRY_RUN" == "true" || "$GITHUB_REF" != "refs/heads/main" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 tools/waiting_on_author/waiting_on_author.py "${args[@]}"
+
+  reply:
+    name: Reporter replied
+    if: >-
+      github.repository == 'dsx-ai-factory/health-validation' &&
+      (github.event_name == 'issue_comment' || github.event_name == 'issues') &&
+      !github.event.issue.pull_request &&
+      contains(github.event.issue.labels.*.name, 'waiting on author') &&
+      github.event.sender.login == github.event.issue.user.login
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: waiting-on-author-reply-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      issues: write # reopen issues and remove the label
+    steps:
+      - name: Reopen an issue closed for no reply and remove the label
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          STATE: ${{ github.event.issue.state }}
+          STATE_REASON: ${{ github.event.issue.state_reason }}
+        run: |
+          if [[ "$STATE" == "closed" && "$STATE_REASON" == "not_planned" ]]; then
+            gh issue reopen "$NUMBER"
+          fi
+          gh issue edit "$NUMBER" --remove-label "waiting on author"

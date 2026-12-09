@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Close issues whose reporter has not answered a request for information in 30 days."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
+
+LABEL = "waiting on author"
+# Maintainers already use this label to keep an issue away from the stale
+# workflow; it keeps this job from closing the issue too.
+FROZEN_LABEL = "lifecycle/frozen"
+WAIT = timedelta(days=30)
+
+# Outside reporters cannot reopen an issue that someone else closed, so the
+# comment asks for a reply, which the waiting-on-author workflow turns into a
+# reopen.
+CLOSE_MESSAGE = (
+    "Closing this issue because it has waited 30 days for the information we "
+    "asked for. If you can still provide it, add a comment with the details "
+    "and the issue will reopen automatically."
+)
+
+CLOSE = "close"
+UNLABEL = "unlabel"
+WAITING = "waiting"
+SKIP = "skip"
+
+# What each action reads as in the log and job summary: (done, dry run).
+ACTION_TEXT = {
+    CLOSE: ("Closed", "Would close"),
+    UNLABEL: ("Removed the label", "Would remove the label"),
+    WAITING: ("Waiting", "Waiting"),
+    SKIP: ("Skipped", "Skipped"),
+}
+
+
+@dataclass(frozen=True)
+class Decision:
+    number: int
+    action: str
+    reason: str
+
+
+class Client(Protocol):
+    def paginate(self, path: str, params: dict[str, str]) -> Iterator[dict]: ...
+
+    def send(self, method: str, path: str, body: dict | None = None) -> None: ...
+
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def login_of(user: dict | None) -> str:
+    return ((user or {}).get("login") or "").lower()
+
+
+def label_applied_at(events: Sequence[dict]) -> datetime | None:
+    """When the label was last applied, which starts the reporter's 30 days."""
+    times = [
+        parse_time(e["created_at"])
+        for e in events
+        if e.get("event") == "labeled"
+        and ((e.get("label") or {}).get("name") or "").lower() == LABEL
+    ]
+    return max(times, default=None)
+
+
+def replied_since(events: Sequence[dict], reporter: str, since: datetime) -> bool:
+    """Whether the reporter commented on or reopened the issue after `since`."""
+    for e in events:
+        event = e.get("event")
+        if event == "commented":
+            who = login_of(e.get("user"))
+        elif event == "reopened":
+            who = login_of(e.get("actor"))
+        else:
+            continue
+        if who == reporter and parse_time(e["created_at"]) > since:
+            return True
+    return False
+
+
+def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
+    number = int(issue["number"])
+    applied = label_applied_at(events)
+    if applied is None:
+        return Decision(number, SKIP, "no record of when the label was applied")
+    # Normally the workflow removes the label as soon as the reporter replies.
+    # This catches replies it missed, such as a failed run, so the label
+    # stays accurate.
+    if replied_since(events, login_of(issue.get("user")), applied):
+        return Decision(number, UNLABEL, "the reporter replied")
+    due = applied + WAIT
+    if now < due:
+        return Decision(number, WAITING, f"closes on {due:%Y-%m-%d} without a reply")
+    labels = {(lb.get("name") or "").lower() for lb in issue.get("labels") or []}
+    if FROZEN_LABEL in labels:
+        return Decision(number, SKIP, f"has the {FROZEN_LABEL} label")
+    return Decision(number, CLOSE, f"no reply since {applied:%Y-%m-%d}")
+
+
+def apply(client: Client, repo: str, d: Decision) -> None:
+    path = f"/repos/{repo}/issues/{d.number}"
+    if d.action == CLOSE:
+        # Comment first: if the close then fails, the next run retries it, and a
+        # repeated comment is better than a close with no explanation.
+        client.send("POST", f"{path}/comments", {"body": CLOSE_MESSAGE})
+        client.send("PATCH", path, {"state": "closed", "state_reason": "not_planned"})
+    elif d.action == UNLABEL:
+        client.send("DELETE", f"{path}/labels/{urllib.parse.quote(LABEL, safe='')}")
+
+
+def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decision]:
+    # Read the whole list before changing anything: each close drops an issue
+    # out of the open list, which would shift later pages and skip issues.
+    issues = list(
+        client.paginate(
+            f"/repos/{repo}/issues",
+            {"state": "open", "labels": LABEL, "per_page": "100"},
+        )
+    )
+    decisions = []
+    for issue in issues:
+        if "pull_request" in issue:
+            continue
+        events = list(
+            client.paginate(
+                f"/repos/{repo}/issues/{issue['number']}/timeline", {"per_page": "100"}
+            )
+        )
+        d = decide(issue, events, now)
+        if not dry_run:
+            apply(client, repo, d)
+        print(f"#{d.number}: {action_text(d, dry_run)}: {d.reason}", flush=True)
+        decisions.append(d)
+    return decisions
+
+
+def action_text(d: Decision, dry_run: bool) -> str:
+    done, would = ACTION_TEXT[d.action]
+    return would if dry_run else done
+
+
+def summary(decisions: Sequence[Decision], dry_run: bool) -> str:
+    lines = [f"### Open issues labeled `{LABEL}`", ""]
+    if dry_run:
+        lines += ["Dry run: no issue was changed.", ""]
+    if not decisions:
+        return "\n".join([*lines, "None."]) + "\n"
+    lines += ["| Issue | Action | Reason |", "| --- | --- | --- |"]
+    lines += [
+        f"| #{d.number} | {action_text(d, dry_run)} | {d.reason} |" for d in decisions
+    ]
+    return "\n".join(lines) + "\n"
+
+
+class GitHubClient:
+    def __init__(self, api_url: str, token: str) -> None:
+        self.api_url = api_url.rstrip("/")
+        self.headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "waiting-on-author",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def _open(self, request: urllib.request.Request) -> tuple[object, str]:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read()
+            return (json.loads(body) if body else None), response.headers.get(
+                "Link", ""
+            )
+
+    def paginate(self, path: str, params: dict[str, str]) -> Iterator[dict]:
+        # %20 rather than +: the label name has spaces.
+        query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+        url: str | None = f"{self.api_url}{path}?{query}"
+        while url:
+            data, link = self._open(urllib.request.Request(url, headers=self.headers))
+            yield from data  # type: ignore[misc]
+            match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+            url = match.group(1) if match else None
+
+    def send(self, method: str, path: str, body: dict | None = None) -> None:
+        headers = dict(self.headers)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        self._open(
+            urllib.request.Request(
+                f"{self.api_url}{path}", data=data, headers=headers, method=method
+            )
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would change without changing any issue",
+    )
+    args = parser.parse_args(argv)
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not repo or not token:
+        print("GITHUB_REPOSITORY and GITHUB_TOKEN must be set.", file=sys.stderr)
+        return 2
+    client = GitHubClient(
+        os.environ.get("GITHUB_API_URL", "https://api.github.com"), token
+    )
+    decisions = run(client, repo, datetime.now(timezone.utc), args.dry_run)
+
+    text = summary(decisions, args.dry_run)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
