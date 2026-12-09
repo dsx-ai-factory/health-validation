@@ -2,7 +2,7 @@
 
 # PCIe Checks
 
-PCIe covers PCI Express bus health: link width, speed degradation, and error counters.
+PCIe groups checks related to PCI Express.
 
 ## DCGM Health: pci replay rate
 
@@ -32,7 +32,7 @@ Reports DCGM error code DCGM_FR_PCI_REPLAY_RATE (3) from the PCIe health system 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the PCIe system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: pcie code not described by the catalog
 
@@ -57,4 +57,28 @@ Reports DCGM error codes from the pcie health systems that no Health Validation 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM reported an error code Health Validation has no check for, so it recommends no action. Code and result: $\{dcgm_unknown_codes\}
 
 **Recommended action:** operational state `monitor`
+
+## rdma_topo
+
+`rdma_topo`
+
+Detects ACS and IOMMU group configuration failures reported by rdma_topo check.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`PROLOG`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`acs_failures`</nobr>, <nobr>`iommu_group_failures`</nobr>, <nobr>`evidence`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `size(acs_failures) > 0 || size(iommu_group_failures) > 0`
+  - Message: rdma_topo reported ACS or IOMMU group configuration failures. In a VM, contact your infrastructure operator. On bare metal, follow the platform guidance to verify NIC ATS settings and correct the reported configuration (administrative access is required), then rerun.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
 

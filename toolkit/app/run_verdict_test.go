@@ -63,7 +63,7 @@ func fixtureCases() []fixtureCase {
 		{name: "healthy GB200", node: healthyGB200(), exit: exitOK},
 		{
 			name: "continuous cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "CONTINUOUS"} }), exit: exitOK,
-			skips: map[string]health.SkipReason{"gpu_compute_apps": health.CadenceMismatch, "gpu_power_limit": health.CadenceMismatch, "gpu_sensor_throttle": health.CadenceMismatch},
+			skips: map[string]health.SkipReason{"gpu_compute_apps": health.CadenceMismatch, "gpu_power_limit": health.CadenceMismatch, "gpu_sensor_throttle": health.CadenceMismatch, "rdma_topo": health.CadenceMismatch},
 		},
 		{name: "prolog cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "PROLOG"} }), exit: exitOK},
 		{name: "maintenance cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "MAINTENANCE"} }), exit: exitOK},
@@ -198,6 +198,9 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			wantSkips := dcgmHealthOffByDefault(sharedFabric)
 			if sharedFabric {
 				maps.Copy(wantSkips, experimentalOffByDefault)
+			}
+			if (sharedFabric || strings.Contains(tc.node.model, "NVIDIA B300")) && !slices.Contains(tc.node.args, "OPERATOR_INFRA") {
+				wantSkips["rdma_topo"] = health.DeploymentUnsupported
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

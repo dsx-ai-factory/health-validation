@@ -33,6 +33,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Features
 
+- Add the `rdma_topo` check for GB200, GB300, B200, B300, and VR in the
+  `OPERATOR_INFRA` execution context, and the
+  `pcie.rdma_topo` collect sensor for `pcie.rdma_topo.acs_failures`,
+  `pcie.rdma_topo.iommu_group_failures`, and `pcie.rdma_topo.evidence`.
+  Requires `rdma_topo` and Python in the execution environment.
+  ([#242](https://github.com/dsx-ai-factory/health-validation/pull/242))
 - `--xid-from` and `--xid-to` accept up to six decimal places, such as
   `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
   ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
