@@ -24,6 +24,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- When no DCGM hostengine answers, `run` and `collect` start DCGM inside the process for that run, so the DCGM-backed checks, `nvlink_fabric` among them, work on a node without `nv-hostengine`. They refuse when `HV_DCGM_ADDRESS` is set, a DCGM hostengine unit is enabled, another DCGM engine may be running, or another run holds embedded DCGM. Checks that read DCGM say which way it ran in their messages, and metrics carry `health_validation.dcgm_mode`. `dcgm_mode: standalone` in the config turns it off; `serve` never does it. ([#420](https://github.com/dsx-ai-factory/health-validation/pull/420), [#398](https://github.com/dsx-ai-factory/health-validation/issues/398))
+
 - Continuous consumers can open a blocking kernel cursor with `kmsg.OpenFollower`.
   The Xid parser distinguishes link-fatal reports and recognizes multiword MSE
   units. InfiniBand counters retain their full unsigned range, and BPF JIT

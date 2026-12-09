@@ -474,6 +474,7 @@ func TestResourceCarriesIdentity(t *testing.T) {
 		NodeID:         "gpu-node-1",
 		ServiceVersion: "v1.2.3",
 		CatalogVersion: "v0.2.0",
+		DCGMMode:       "embedded",
 		ResourceAttributes: map[string]string{
 			"cluster": "dsx-east",
 			// An operator must not be able to masquerade as another service.
@@ -491,11 +492,22 @@ func TestResourceCarriesIdentity(t *testing.T) {
 		"service.instance.id":               "gpu-node-1",
 		"health_validation.catalog_version": "v0.2.0",
 		"health_validation.schema_version":  health.NodeVerdictSchemaVersion,
+		"health_validation.dcgm_mode":       "embedded",
 		"cluster":                           "dsx-east",
 	} {
 		if got[key] != want {
 			t.Errorf("resource[%q] = %q, want %q", key, got[key], want)
 		}
+	}
+}
+
+func TestResourceOmitsUnsetDCGMMode(t *testing.T) {
+	srv, cap := newCollector(t, http.StatusOK)
+	if err := publish(t, srv.URL, otelmetrics.Options{NodeID: "gpu-node-1"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got, ok := cap.resourceAttrs(t)["health_validation.dcgm_mode"]; ok {
+		t.Errorf("resource has dcgm_mode %q, want none when the run read no DCGM", got)
 	}
 }
 

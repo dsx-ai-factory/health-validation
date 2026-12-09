@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
@@ -20,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect/signals/dcgmhealth"
 	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 	nvmlsource "github.com/dsx-ai-factory/health-validation/collect/source/nvml"
+	"github.com/dsx-ai-factory/health-validation/toolkit/internal/dcgmembed"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
 )
 
@@ -34,8 +36,9 @@ import (
 // including its passive-health report when a dcgm_health_* check is enabled,
 // and NVML only for compute processes. The NVLink domain reads fabric
 // registration from DCGM, and links, P2P, and fabric health from NVML. Neither
-// falls back to the other: an unreachable hostengine fails the DCGM-backed
-// checks.
+// falls back to the other. When allowEmbedded is set and no hostengine answers,
+// DCGM may run inside this process instead (see chooseDCGMSession); otherwise
+// an unreachable hostengine fails the DCGM-backed checks.
 type nvmlHost struct {
 	// inst is the collect NVML instance, once opened; processes reads through it.
 	inst           nvmlsource.Instance
@@ -46,6 +49,7 @@ type nvmlHost struct {
 	healthWatch    *dcgmsource.HealthWatchOptions
 	gpu            []collect.Sensor
 	mu             sync.Mutex
+	allowEmbedded  bool
 }
 
 // envDCGMAddress holds an ordered, comma-separated list of DCGM hostengine
@@ -65,25 +69,55 @@ func newHostBackend() hostBackend {
 	h := &nvmlHost{}
 	h.dcgm = &recoveringDCGMSensor{
 		signals: slices.Concat(dcgmMetricSignals, dcgmhealth.All()),
-		open: func() (collect.Sensor, func() error, func() bool, error) {
-			options, err := dcgmStandaloneOptions()
-			if err != nil {
-				return nil, nil, nil, err
-			}
+		open: func(ctx context.Context, cycle *collect.Cycle) (dcgmSession, error) {
 			h.mu.Lock()
-			options.HealthWatch = h.healthWatch
+			watch, allowEmbedded := h.healthWatch, h.allowEmbedded
 			h.mu.Unlock()
-			source := dcgmsource.NewStandaloneSource(options)
-			sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, dcgmMetricSignals.IDs()...)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			return sensor, source.Close, source.Closed, nil
+			root := os.DirFS("/")
+			return chooseDCGMSession(ctx, cycle, dcgmChoice{
+				openStandalone: func() (dcgmOpened, error) {
+					options, err := dcgmStandaloneOptions()
+					if err != nil {
+						return dcgmOpened{}, err
+					}
+					options.HealthWatch = watch
+					return openDCGM(dcgmsource.NewStandaloneSource(options))
+				},
+				openEmbedded: func() (dcgmOpened, error) {
+					return openDCGM(dcgmsource.NewEmbeddedSource(dcgmsource.EmbeddedOptions{HealthWatch: watch}))
+				},
+				checkOtherEngines: func() error { return dcgmembed.CheckOtherEngines(root) },
+				hostengineEnabled: func() error { return dcgmembed.HostengineEnabled(root) },
+				lock:              dcgmembed.Lock,
+				started:           &embeddedDCGMStarted,
+				allowEmbedded:     allowEmbedded,
+				addressSet:        strings.TrimSpace(os.Getenv(envDCGMAddress)) != "",
+				debugToStdout:     os.Getenv("__DCGM_DBG_FILE") == "-",
+			})
 		},
 	}
 	h.gpu = []collect.Sensor{h.dcgm, nvmlGPUSensor{host: h}}
 	h.inventory = gpuinventory.New(gpuinventory.OpenNVML(h.instance))
 	return h
+}
+
+// openDCGM pairs a DCGM source with the sensor that reads it. Embedded DCGM has
+// no LiveMetrics option; it is the only watcher of its fields, so its cached
+// samples are as fresh as the live reads standalone needs.
+func openDCGM(source *dcgmsource.Source) (dcgmOpened, error) {
+	sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, dcgmMetricSignals.IDs()...)
+	if err != nil {
+		return dcgmOpened{}, err
+	}
+	return dcgmOpened{
+		sensor: sensor,
+		close:  source.Close,
+		closed: source.Closed,
+		probe: func(ctx context.Context, cycle *collect.Cycle) *observation.CollectionError {
+			_, failure := source.GPUIdentities(ctx, cycle)
+			return failure
+		},
+	}, nil
 }
 
 // instance opens the shared collect NVML instance once. The open runs outside
@@ -125,6 +159,26 @@ func (h *nvmlHost) sharedNVMLSensor() (collect.Sensor, error) {
 }
 
 func (h *nvmlHost) gpuSensors() []collect.Sensor { return h.gpu }
+
+var _ embeddedDCGMHost = (*nvmlHost)(nil)
+
+func (h *nvmlHost) setDCGMEmbedded(allowed bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.allowEmbedded = allowed
+}
+
+// releaseEmbeddedDCGM stops embedded DCGM after a one-shot command. A native
+// call that outlived its timeout keeps the engine until the next collection
+// closes it.
+func (h *nvmlHost) releaseEmbeddedDCGM() error {
+	if err := h.dcgm.closeAfterCommand(); err != nil && !errors.Is(err, dcgmsource.ErrInUse) {
+		return err
+	}
+	return nil
+}
+
+func (h *nvmlHost) dcgmSessionInfo() (mode, refusal string) { return h.dcgm.sessionInfo() }
 
 func (h *nvmlHost) setDCGMHealthWatch(watch *dcgmsource.HealthWatchOptions) {
 	h.mu.Lock()
