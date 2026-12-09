@@ -5,6 +5,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changes
+
+- Relicensed under the Apache License 2.0, replacing the NVIDIA Software and
+  Model Evaluation License. Backport of [#174](https://github.com/dsx-ai-factory/health-validation/pull/174). ([#425](https://github.com/dsx-ai-factory/health-validation/pull/425))
+
 ### Fixes
 
 - The Xid and RDMA link-flap journal reads no longer use `journalctl --grep`,
