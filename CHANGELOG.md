@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [catalog/v0.3.3] and [toolkit/v0.3.3] - 2026-12-09
+
+Patch release on the v0.3 line, following v0.3.2.
+
 ### Changes
 
 - Relicensed under the Apache License 2.0, replacing the NVIDIA Software and
@@ -162,6 +166,8 @@ and documentation-only changes are omitted.
 - Operator CLI (`health-validation run`) producing structured JSON verdicts.
 - CEL-based rule evaluation engine with operator-configurable threshold overrides.
 
+[catalog/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.3
+[toolkit/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.3
 [catalog/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.2
 [toolkit/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.2
 [catalog/v0.3.1]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.1
