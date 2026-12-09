@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixes
+
+- `nvlink_bandwidth_count_speed` treats `expected_speed_mbytes_per_sec` as a
+  minimum, and B200's default is 50000, so B200 nodes that report 50000 or
+  53125 MB/s both pass. Backport of
+  [#405](https://github.com/dsx-ai-factory/health-validation/pull/405).
+  ([#422](https://github.com/dsx-ai-factory/health-validation/pull/422))
+
 ## [v0.4.0] - 2026-11-25
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
