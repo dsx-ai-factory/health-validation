@@ -31,6 +31,21 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - `HV_DCGM_ADDRESS` sets the DCGM hostengine address for the CLI: an ordered, comma-separated list of `host:port` or `unix:<path>` entries. Each new connection uses the first that answers. `dcgm.StandaloneOptions` gains `Endpoints`, with `dcgm.ParseEndpoints`, and `scan-one-off-evaluate --dcgm-address` accepts the same list. ([#381](https://github.com/dsx-ai-factory/health-validation/pull/381), [#344](https://github.com/dsx-ai-factory/health-validation/issues/344), [#351](https://github.com/dsx-ai-factory/health-validation/issues/351))
 
+### Changes
+
+- `gpu_xid_144` through `gpu_xid_150` report what each occurrence resolves to in
+  NVIDIA's Xid 144-150 decode table instead of following the Fatal or Nonfatal
+  flag NVRM prints. A row that resolves to a GPU reset is CRITICAL with
+  `reset_gpu` then `service_required`, as is a Fatal occurrence the table can't
+  confirm, including when the driver version is unknown. A line that can't be
+  decoded is WARNING with `monitor`. A row that resolves to no action is INFO,
+  so most Nonfatal occurrences no longer warn. Xid 145 rows that defer to Xid
+  154 are INFO pointing to `gpu_xid_154`, or WARNING recommending `monitor` with
+  `restart_app` when the GPU logged no Xid 154. The 144-150 checks use the
+  `occurrences` threshold like every other Xid check, and a `gpu_xid_149_<hex>`
+  subtype the table resolves to no action reports INFO instead of WARNING.
+  ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
+
 ### Features
 
 - `--xid-from` and `--xid-to` accept up to six decimal places, such as
