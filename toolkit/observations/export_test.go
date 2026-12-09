@@ -86,7 +86,7 @@ func TestFromMeasurementsExportsEveryField(t *testing.T) {
 	for _, m := range []health.Measurement{
 		gpu.GPUMeasurement{GPUID: "GPU-0"},
 		nvlink.NVLinkMeasurement{GPUID: "GPU-0"},
-		pcie.PCIeMeasurement{GPUID: "GPU-0"},
+		pcie.LinkMeasurement{GPUID: "GPU-0"},
 		cpu.CPUMeasurement{},
 		node.NodeMeasurement{},
 		xid.XidMeasurement{},

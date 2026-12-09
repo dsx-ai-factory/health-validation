@@ -23,8 +23,8 @@ var linkMeasurementSignals = []string{SignalGPUID, SignalPCIeMaxLinkWidth, Signa
 // LinkMeasurementSignals returns a copy of the PCIe link measurement's signal names.
 func LinkMeasurementSignals() []string { return slices.Clone(linkMeasurementSignals) }
 
-// PCIeMeasurement describes the maximum PCIe link capabilities of one GPU.
-type PCIeMeasurement struct {
+// LinkMeasurement describes the maximum PCIe link capabilities of one GPU.
+type LinkMeasurement struct {
 	GPUID                 string `json:"gpu_id"`
 	entity                health.EntityKey
 	errors                []health.ErroredMeasurement
@@ -33,18 +33,18 @@ type PCIeMeasurement struct {
 	PCIeMaxLinkGeneration int64 `json:"max_link_generation"`
 }
 
-// ErroredPCIe marks the named signals as failed, or every signal when omitted.
-func ErroredPCIe(gpuID string, err error, failedSignals ...string) PCIeMeasurement {
+// ErroredLink marks the named signals as failed, or every signal when omitted.
+func ErroredLink(gpuID string, err error, failedSignals ...string) LinkMeasurement {
 	if len(failedSignals) == 0 {
 		failedSignals = linkMeasurementSignals
 	}
-	m := PCIeMeasurement{GPUID: gpuID}
+	m := LinkMeasurement{GPUID: gpuID}
 	m.AddError(err, failedSignals...)
 	return m
 }
 
 // AddError records a failure for the named signals.
-func (m *PCIeMeasurement) AddError(err error, failedSignals ...string) {
+func (m *LinkMeasurement) AddError(err error, failedSignals ...string) {
 	fields := slices.Clone(failedSignals)
 	if slices.Contains(failedSignals, SignalPCIeMaxLinkWidth) {
 		fields = append(fields, SignalPCIeMaxLinkWidthSupported)
@@ -56,16 +56,16 @@ func (m *PCIeMeasurement) AddError(err error, failedSignals ...string) {
 }
 
 // Category implements [health.Measurement].
-func (PCIeMeasurement) Category() health.Category { return health.PCIe }
+func (LinkMeasurement) Category() health.Category { return health.PCIe }
 
 // Errors implements [health.Measurement].
-func (m PCIeMeasurement) Errors() []health.ErroredMeasurement { return m.errors }
+func (m LinkMeasurement) Errors() []health.ErroredMeasurement { return m.errors }
 
 // EntityID implements [health.EntityIdentifier].
-func (m PCIeMeasurement) EntityID() string { return m.GPUID }
+func (m LinkMeasurement) EntityID() string { return m.GPUID }
 
 // EntityKey preserves source-local identities when a GPU UUID is unavailable.
-func (m PCIeMeasurement) EntityKey() health.EntityKey {
+func (m LinkMeasurement) EntityKey() health.EntityKey {
 	if m.entity != (health.EntityKey{}) {
 		return m.entity
 	}
@@ -76,18 +76,18 @@ func (m PCIeMeasurement) EntityKey() health.EntityKey {
 }
 
 // SetEntityKey records an identity when GPUID is not a verified UUID.
-func (m *PCIeMeasurement) SetEntityKey(key health.EntityKey) { m.entity = key }
+func (m *LinkMeasurement) SetEntityKey(key health.EntityKey) { m.entity = key }
 
 // MarkUnsupported records explicitly unsupported PCIe link capabilities.
-func (m *PCIeMeasurement) MarkUnsupported(signals ...string) {
+func (m *LinkMeasurement) MarkUnsupported(signals ...string) {
 	m.unsupported = append(m.unsupported, signals...)
 }
 
 // UnsupportedSignals implements [health.UnsupportedSignaler].
-func (m PCIeMeasurement) UnsupportedSignals() []string { return m.unsupported }
+func (m LinkMeasurement) UnsupportedSignals() []string { return m.unsupported }
 
 // DerivedSignals exposes capability support to the check rules.
-func (m PCIeMeasurement) DerivedSignals(health.Host) map[string]any {
+func (m LinkMeasurement) DerivedSignals(health.Host) map[string]any {
 	return map[string]any{
 		SignalPCIeMaxLinkWidthSupported:      !slices.Contains(m.unsupported, SignalPCIeMaxLinkWidth),
 		SignalPCIeMaxLinkGenerationSupported: !slices.Contains(m.unsupported, SignalPCIeMaxLinkGeneration),

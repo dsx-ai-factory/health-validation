@@ -35,7 +35,7 @@ func TestGPUPCIeMaxLink(t *testing.T) {
 				{"higher generation", 16, tc.generation + 1, health.Pass},
 			} {
 				t.Run(scenario.name, func(t *testing.T) {
-					v, err := cat.Evaluate("gpu_pcie_max_link", pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: scenario.width, PCIeMaxLinkGeneration: scenario.generation})
+					v, err := cat.Evaluate("gpu_pcie_max_link", pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: scenario.width, PCIeMaxLinkGeneration: scenario.generation})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -60,7 +60,7 @@ func TestGPUPCIeMaxLinkOverrideAndCollectionFailure(t *testing.T) {
 		catalog.Override{CheckID: "gpu_pcie_max_link", ThresholdName: "expected_pcie_max_link_width", Value: int64(8)},
 		catalog.Override{CheckID: "gpu_pcie_max_link", ThresholdName: "expected_pcie_max_link_generation", Value: int64(4)},
 	)))
-	m := pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: 8, PCIeMaxLinkGeneration: 4}
+	m := pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: 8, PCIeMaxLinkGeneration: 4}
 	for _, generation := range []int64{3, 4, 5} {
 		observed := m
 		observed.PCIeMaxLinkGeneration = generation
@@ -99,7 +99,7 @@ func TestGPUPCIeMaxLinkUnavailableValues(t *testing.T) {
 		{"negative generation", 16, -2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v, err := cat.Evaluate("gpu_pcie_max_link", pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation})
+			v, err := cat.Evaluate("gpu_pcie_max_link", pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +141,7 @@ func TestGPUPCIeMaxLinkUnsupported(t *testing.T) {
 		{name: "timeout", widthUnsupported: true, failure: health.ErrCollectionTimeout, want: health.Unknown, action: health.Drain(health.RemediationActionRetryCollection)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation}
+			m := pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation}
 			if tc.widthUnsupported {
 				m.MarkUnsupported(pcie.SignalPCIeMaxLinkWidth)
 			}
@@ -172,7 +172,7 @@ func TestGPUPCIeMaxLinkGuest(t *testing.T) {
 	}{
 		{16, health.Pass, false}, {8, health.Critical, false}, {0, health.Info, true},
 	} {
-		m := pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: 5}
+		m := pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: 5}
 		if tc.unsupported {
 			m.MarkUnsupported(pcie.SignalPCIeMaxLinkWidth)
 		}

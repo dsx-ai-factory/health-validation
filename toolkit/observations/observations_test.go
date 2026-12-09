@@ -629,7 +629,7 @@ func TestPCIeAvailability(t *testing.T) {
 						obs = append(obs, o)
 					}
 				}
-				m := only[pcie.PCIeMeasurement](t, ToMeasurements(obs))
+				m := only[pcie.LinkMeasurement](t, ToMeasurements(obs))
 				cat := catalog.New(catalog.WithArchitecture("H100"), catalog.WithExecutionContext(context))
 				for _, roundtrip := range []bool{false, true} {
 					if roundtrip {
@@ -637,7 +637,7 @@ func TestPCIeAvailability(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						m = only[pcie.PCIeMeasurement](t, ToMeasurements(exported))
+						m = only[pcie.LinkMeasurement](t, ToMeasurements(exported))
 					}
 					v, err := cat.Evaluate("gpu_pcie_max_link", m)
 					if err != nil {
@@ -666,7 +666,7 @@ func TestPCIeConversionRequiresGPUIdentity(t *testing.T) {
 			o.Target = target
 			o.Unit = pcisignals.MaxLinkWidth.Unit()
 		}
-		m := only[pcie.PCIeMeasurement](t, ToMeasurements(obs))
+		m := only[pcie.LinkMeasurement](t, ToMeasurements(obs))
 		if target.GetPci() != nil {
 			if len(m.Errors()) == 0 || !health.KeyOf(m).SourceLevel() || !strings.Contains(m.Errors()[0].Err().Error(), "does not identify a GPU target") {
 				t.Fatalf("unresolved PCI identity accepted: %+v", m)

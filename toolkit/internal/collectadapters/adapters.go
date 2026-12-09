@@ -112,7 +112,7 @@ func erroredGPU(err error) []health.Measurement {
 // failure fails each type's checks rather than leaving one without a
 // measurement. The link failure stays distinct from a verified GPU.
 func erroredPCIe(err error) []health.Measurement {
-	m := pcie.ErroredPCIe(health.PCIe.String(), err)
+	m := pcie.ErroredLink(health.PCIe.String(), err)
 	m.SetEntityKey(health.SourceEntity(adapterSource(health.PCIe)))
 	return []health.Measurement{m, pcie.ErroredRDMATopo(err)}
 }

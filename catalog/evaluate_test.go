@@ -1293,7 +1293,7 @@ func TestEvaluateAll_LostGPUNamesGPUCount(t *testing.T) {
 		node.NodeMeasurement{GPUCount: 3},
 		healthyGPU("GPU-0"), healthyGPU("GPU-1"), healthyGPU("GPU-2"),
 		gpu.ErroredGPU("", cause, gpu.MeasurementSignals()...),
-		pcie.ErroredPCIe("", cause),
+		pcie.ErroredLink("", cause),
 		nvlink.NVLinkMeasurement{GPUID: "GPU-0"},
 		nvlink.ErroredNVLink("", cause, nvlink.MeasurementSignals()...),
 	)

@@ -128,7 +128,7 @@ func withCanonical(out, canonical []health.Measurement, failed func(error) healt
 // <domain>.<field> signal still identifies its type.
 var measurementTypes = []health.Measurement{
 	gpu.GPUMeasurement{},
-	pcie.PCIeMeasurement{},
+	pcie.LinkMeasurement{},
 	nvlink.NVLinkMeasurement{},
 	cpu.CPUMeasurement{},
 	node.NodeMeasurement{},

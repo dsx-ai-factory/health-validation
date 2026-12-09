@@ -159,7 +159,7 @@ func roundTripFixture() []health.Measurement {
 			ComputeProcessCount: 1, ComputeProcessCmdlines: "123 'python train.py'",
 		},
 		partialGPU,
-		pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: 16, PCIeMaxLinkGeneration: 5},
+		pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: 16, PCIeMaxLinkGeneration: 5},
 		gpu.ErroredGPU("gpu", errors.New("nvml device handle failed"), gpu.MeasurementSignals()...),
 		link,
 		cpu.CPUMeasurement{PossibleCPUCount: 64, OnlineCPUCount: 63, NUMANodeCount: 2},
@@ -421,7 +421,7 @@ func TestPCIeUnsupportedRoundTrip(t *testing.T) {
 		{name: "failed generation", widthUnsupported: true, generationUnsupported: true, failed: true, want: health.Unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := pcie.PCIeMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation}
+			m := pcie.LinkMeasurement{GPUID: "GPU-0", PCIeMaxLinkWidth: tc.width, PCIeMaxLinkGeneration: tc.generation}
 			if tc.widthUnsupported {
 				m.MarkUnsupported(pcie.SignalPCIeMaxLinkWidth)
 			}
@@ -469,9 +469,9 @@ func TestPCIeUnsupportedRoundTrip(t *testing.T) {
 			if err := protojson.Unmarshal(wire, &batch); err != nil {
 				t.Fatal(err)
 			}
-			restored := only[pcie.PCIeMeasurement](t, ToMeasurements(batch.Observations))
+			restored := only[pcie.LinkMeasurement](t, ToMeasurements(batch.Observations))
 			cat := catalog.New(catalog.WithArchitecture("H100"))
-			for _, measurement := range []pcie.PCIeMeasurement{m, restored} {
+			for _, measurement := range []pcie.LinkMeasurement{m, restored} {
 				v, err := cat.Evaluate("gpu_pcie_max_link", measurement)
 				if err != nil || v.Skipped || v.Severity != tc.want {
 					t.Fatalf("verdict=%+v err=%v, want %v", v, err, tc.want)

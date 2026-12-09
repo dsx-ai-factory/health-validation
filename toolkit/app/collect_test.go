@@ -2276,7 +2276,7 @@ func TestPCICollectionLoadsInventoryWithoutPowerDraw(t *testing.T) {
 	var measurements []health.Measurement
 	for _, group := range toolkit.CollectMeasurementsWithTimeout(time.Second, sensors...) {
 		for _, measurement := range group.Measurements {
-			m, ok := measurement.(pcie.PCIeMeasurement)
+			m, ok := measurement.(pcie.LinkMeasurement)
 			if !ok {
 				continue
 			}
@@ -2342,7 +2342,7 @@ func pciVerdicts(t *testing.T, measurements []health.Measurement) map[string]hea
 	results := make(map[string]health.Severity)
 	for _, measurement := range measurements {
 		// The PCIe adapter also builds the rdma_topo measurement.
-		m, ok := measurement.(pcie.PCIeMeasurement)
+		m, ok := measurement.(pcie.LinkMeasurement)
 		if !ok {
 			continue
 		}
@@ -2425,7 +2425,7 @@ func TestPCIePartialClaims(t *testing.T) {
 		if err != nil || len(ms) != 1 {
 			t.Fatalf("measurements=%v err=%v", ms, err)
 		}
-		m := ms[0].(pcie.PCIeMeasurement)
+		m := ms[0].(pcie.LinkMeasurement)
 		width, generation := int64(16), int64(4)
 		if claim == "pci.link.generation.max" {
 			width, generation = 8, 5
@@ -2470,7 +2470,7 @@ func TestPCIePartialClaimTimeoutKeepsStockReading(t *testing.T) {
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("measurements=%v err=%v", ms, err)
 	}
-	m := ms[0].(pcie.PCIeMeasurement)
+	m := ms[0].(pcie.LinkMeasurement)
 	if m.GPUID != "GPU-0" || m.PCIeMaxLinkGeneration != 5 {
 		t.Fatalf("stock generation lost: %+v", m)
 	}
@@ -2547,7 +2547,7 @@ func TestPCIePartialReadPreservesSourceTimeout(t *testing.T) {
 		t.Fatalf("verdicts=%v, want %v", got, want)
 	}
 	for _, m := range ms {
-		if p := m.(pcie.PCIeMeasurement); p.GPUID == "GPU-1" {
+		if p := m.(pcie.LinkMeasurement); p.GPUID == "GPU-1" {
 			if p.PCIeMaxLinkGeneration != 5 {
 				t.Fatalf("stock generation lost: %+v", p)
 			}
@@ -2709,7 +2709,7 @@ func TestPCIGPUAdapterMissingBusID(t *testing.T) {
 				}
 				var verdicts []health.CheckVerdict
 				for _, measurement := range ms {
-					m := measurement.(pcie.PCIeMeasurement)
+					m := measurement.(pcie.LinkMeasurement)
 					v, err := catalog.New(catalog.WithArchitecture("GB200")).Evaluate("gpu_pcie_max_link", m)
 					if err != nil {
 						t.Fatal(err)

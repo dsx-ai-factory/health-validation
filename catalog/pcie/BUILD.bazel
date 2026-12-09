@@ -5,8 +5,8 @@ go_library(
     srcs = [
         "doc.go",
         "gpu_pcie_max_link.go",
-        "measurement.go",
         "measurement_link.go",
+        "measurement_rdma_topo.go",
         "rdma_topo.go",
     ],
     importpath = "github.com/dsx-ai-factory/health-validation/catalog/pcie",

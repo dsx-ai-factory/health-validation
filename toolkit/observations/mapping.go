@@ -69,8 +69,8 @@ var mappings = []mapping{
 	{signal: cpusignals.OnlineCount, measurement: cpu.CPUMeasurement{}, catalog: []string{cpu.SignalOnlineCPUCount}, unit: "1"},
 	{signal: cpusignals.NUMANodeOnlineCount, measurement: cpu.CPUMeasurement{}, catalog: []string{cpu.SignalNUMANodeCount}, unit: "1"},
 	{signal: gpuinventory.GPUCount, measurement: node.NodeMeasurement{}, catalog: []string{node.SignalGPUCount}, unit: "1"},
-	{signal: pcisignals.MaxLinkWidth, unsupportedIsNeutral: true, measurement: pcie.PCIeMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkWidth}, derived: []string{pcie.SignalPCIeMaxLinkWidthSupported}, unit: "1"},
-	{signal: pcisignals.MaxLinkGeneration, unsupportedIsNeutral: true, measurement: pcie.PCIeMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkGeneration}, derived: []string{pcie.SignalPCIeMaxLinkGenerationSupported}, unit: "1"},
+	{signal: pcisignals.MaxLinkWidth, unsupportedIsNeutral: true, measurement: pcie.LinkMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkWidth}, derived: []string{pcie.SignalPCIeMaxLinkWidthSupported}, unit: "1"},
+	{signal: pcisignals.MaxLinkGeneration, unsupportedIsNeutral: true, measurement: pcie.LinkMeasurement{}, catalog: []string{pcie.SignalPCIeMaxLinkGeneration}, derived: []string{pcie.SignalPCIeMaxLinkGenerationSupported}, unit: "1"},
 	// An average only on some architectures (instantaneous on GA100 and
 	// older); the CLI's GPU adapter turns other readings into NOT_SUPPORTED.
 	{signal: gpusignals.PowerDraw, measurement: gpu.GPUMeasurement{}, catalog: []string{gpu.SignalAveragePowerDrawW}, unit: "watts"},
@@ -145,7 +145,7 @@ var canonicalFamilies = []struct {
 }{
 	{signals: xidsignals.All, catalog: xid.MeasurementSignals, category: health.Xid},
 	{signals: ibsignals.LinkFlapSignals, catalog: infiniband.MeasurementSignals, category: health.InfiniBand},
-	{signals: rdmatoposignals.All, catalog: pcie.MeasurementSignals, category: health.PCIe},
+	{signals: rdmatoposignals.All, catalog: pcie.RDMATopoMeasurementSignals, category: health.PCIe},
 }
 
 // MappedSignals returns the mapped collect signal IDs [ToMeasurements]
