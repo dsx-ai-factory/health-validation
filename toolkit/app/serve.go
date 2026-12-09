@@ -92,7 +92,7 @@ func (a *App) serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if *stuckCallDeadline <= *requestTimeout {
 		return fail(fmt.Errorf("--stuck-call-deadline (%s) must exceed --request-timeout (%s)", *stuckCallDeadline, *requestTimeout))
 	}
-	cat, _, err := buildCatalog(cfg, a.customChecks, "", health.DriverVersion{}, defaults.ExecutionContext)
+	cat, _, err := buildCatalog(cfg, a.customChecks, "", defaults.ExecutionContext)
 	if err != nil {
 		return fail(err)
 	}

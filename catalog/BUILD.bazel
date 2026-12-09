@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "catalog",
     srcs = [
+        "accumulator.go",
         "catalog.go",
         "checks.go",
         "clone.go",
@@ -29,6 +30,7 @@ go_library(
 go_test(
     name = "catalog_test",
     srcs = [
+        "accumulator_test.go",
         "catalog_test.go",
         "checks_test.go",
         "clone_test.go",
@@ -38,7 +40,6 @@ go_test(
         "evaluate_test.go",
         "experimental_test.go",
         "filter_test.go",
-        "host_test.go",
         "override_test.go",
         "runnable_test.go",
         "signals_test.go",

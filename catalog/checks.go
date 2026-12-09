@@ -40,3 +40,9 @@ func builtinChecks() []health.CheckDefinition {
 	checks = append(checks, dcgmhealth.Checks()...)
 	return checks
 }
+
+// builtinAccumulators returns the accumulators shipped with the catalog.
+// Their outputs are evaluated alongside collected measurements.
+func builtinAccumulators() []health.Accumulator {
+	return []health.Accumulator{xid.Accumulator{}}
+}

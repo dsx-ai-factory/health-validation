@@ -92,7 +92,6 @@ The bridge is the production adapter layer between `collect` and the catalog. Ex
 | Option | Effect |
 |---|---|
 | <nobr>`catalog.WithArchitecture("GB200")`</nobr> | Checks that don't list this architecture are skipped with `SIGNAL_UNAVAILABLE_ARCHITECTURE`. |
-| <nobr>`catalog.WithDriverVersion(v)`</nobr> | Records the host's NVIDIA driver version (a `health.DriverVersion`) for derived signals that depend on it. Leave it unset when the version is unknown. |
 | <nobr>`catalog.WithExecutionContext(health.OperatorInfra)`</nobr> | Checks that don't list this context are skipped with `SIGNAL_UNAVAILABLE_DEPLOYMENT_MODEL`. |
 | <nobr>`catalog.WithDisabledChecks("check_id", ...)`</nobr> | Named checks are skipped with `CHECK_DISABLED`. Built from a config file's `disabled_checks:` via `Config.DisabledCheckIDs()`. |
 | <nobr>`catalog.WithExperimentalChecks("check_id", ...)`</nobr> | Enables the named experimental checks. An experimental check is otherwise skipped with `CHECK_DISABLED`; naming a stable check has no effect. Built from a config file's `experimental.checks:` via `Config.ExperimentalCheckIDs()`. |
