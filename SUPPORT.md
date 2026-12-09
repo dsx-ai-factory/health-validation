@@ -96,9 +96,9 @@ not promises to fix a reported problem:
   Acknowledging the report, requesting details, or confirming a defect may
   happen in that window; those actions do not replace setting priority.
 - When maintainers need more information to act on an issue, they add the
-  `waiting on author` label. If the reporter has not replied 30 days later, the
-  issue is closed automatically. A comment from the reporter removes the label
-  and reopens an issue that was closed this way.
+  `waiting on author` label. If the reporter has not commented within 30 days,
+  the issue is closed automatically. A comment from the reporter removes the
+  label and reopens an issue that was closed this way.
 - Pull requests aim to receive an initial response within **5 business days**.
   An initial response is not necessarily a full review.
 - Unanswered questions, documentation requests, and feature proposals are
