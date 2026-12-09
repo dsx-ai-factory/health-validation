@@ -42,6 +42,17 @@ func TestEveryListedCommandDispatches(t *testing.T) {
 	}
 }
 
+func TestNoCommandShowsTopLevelHelp(t *testing.T) {
+	var stdout, stderr, help bytes.Buffer
+	if code := New().WithProgramName("test").Run(nil, &stdout, &stderr); code != exitError {
+		t.Fatalf("Run() = %d, want %d", code, exitError)
+	}
+	New().WithProgramName("test").Run([]string{"-help"}, &stdout, &help)
+	if stderr.String() != help.String() {
+		t.Errorf("no-command output differs from -help:\n%s\nwant:\n%s", stderr.String(), help.String())
+	}
+}
+
 func TestUnknownCommandShowsUsage(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := New().WithProgramName("test").Run([]string{"bogus"}, &stdout, &stderr); code != exitError {

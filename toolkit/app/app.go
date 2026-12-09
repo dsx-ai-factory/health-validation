@@ -223,7 +223,11 @@ func (a *App) run(args []string, stdout, stderr io.Writer, closeAfter bool) int 
 	a.initLogger(*verbose, stderr)
 
 	command := fs.Args()
-	if len(command) > 0 && command[0] == "serve" {
+	if len(command) == 0 {
+		fs.Usage()
+		return exitError
+	}
+	if command[0] == "serve" {
 		closeAfter = false
 	}
 	return a.dispatch(command, stdout, stderr)
@@ -245,11 +249,6 @@ func (a *App) initLogger(verbose bool, stderr io.Writer) {
 
 // dispatch routes the top-level subcommand.
 func (a *App) dispatch(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage(a.prog))
-		return exitError
-	}
-
 	for _, c := range commands {
 		if c.name == args[0] {
 			return c.run(a, args[1:], stdout, stderr)
