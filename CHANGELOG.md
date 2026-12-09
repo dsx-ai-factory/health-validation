@@ -119,11 +119,6 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixes
 
-- `nvlink_bandwidth_count_speed` treats `expected_speed_mbytes_per_sec` as a
-  minimum per-link speed, and B200's default is 50000. Healthy B200 nodes
-  report 50000 or 53125 MB/s depending on the system, and both now pass. A
-  configured value is now a minimum too.
-  ([#405](https://github.com/dsx-ai-factory/health-validation/pull/405))
 - A grouped Xid event in `observed_values.events` keeps where its lines end:
   `last_sequence` is the latest line's `sequence`, and `sequence` the
   earliest. Before, a group kept only its first line's `sequence`, so a
@@ -164,7 +159,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
 
-## [v0.4.0] - 2026-11-25
+## [v0.4.0] - 2026-12-09
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
 test, and documentation-only changes are omitted.
@@ -674,6 +669,12 @@ Changes to behavior and APIs outside the
 
 ### Fixes
 
+- `nvlink_bandwidth_count_speed` treats `expected_speed_mbytes_per_sec` as a
+  minimum per-link speed, and B200's default is 50000. Healthy B200 nodes
+  report 50000 or 53125 MB/s depending on the system, and both now pass. A
+  configured value is now a minimum too.
+  ([#405](https://github.com/dsx-ai-factory/health-validation/pull/405),
+  [#422](https://github.com/dsx-ai-factory/health-validation/pull/422))
 - Collect sources log a warning to stderr when they time out or fail as a
   whole, including failures a sensor reports inside its batch, as the legacy
   sensors did. Each line names the collect sensor (`sensor`) and the failing
