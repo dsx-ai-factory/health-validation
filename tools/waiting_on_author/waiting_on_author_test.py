@@ -105,7 +105,7 @@ class DecideTest(unittest.TestCase):
                 "someone else reopening the issue is not a reply",
                 issue(),
                 [labeled(), reopened("maintainer", later)],
-                DUE,
+                later + woa.WAIT,
                 woa.CLOSE,
             ),
             (
@@ -115,7 +115,7 @@ class DecideTest(unittest.TestCase):
                     labeled(),
                     {**reopened("maintainer", later), "user": {"login": "reporter"}},
                 ],
-                DUE,
+                later + woa.WAIT,
                 woa.CLOSE,
             ),
             (
@@ -182,11 +182,53 @@ class DecideTest(unittest.TestCase):
                 woa.UNLABEL,
             ),
             (
-                "lifecycle/frozen issues still report the wait",
+                "lifecycle/frozen skips an issue before it is due too",
                 issue(labels=(woa.LABEL, woa.FROZEN_LABEL)),
                 [labeled()],
                 DUE - timedelta(days=1),
+                woa.SKIP,
+            ),
+            (
+                "a maintainer reopening a closed issue restarts the wait",
+                issue(),
+                [labeled(), reopened("maintainer", DUE + timedelta(days=5))],
+                DUE + timedelta(days=6),
                 woa.WAITING,
+            ),
+            (
+                "a reopen before the label does not shorten the wait",
+                issue(),
+                [reopened("maintainer", LABELED_AT - timedelta(days=1)), labeled()],
+                DUE - timedelta(hours=12),
+                woa.WAITING,
+            ),
+            (
+                "a reply before the due date removes the label",
+                issue(),
+                [labeled(), commented("reporter", later)],
+                later + timedelta(hours=1),
+                woa.UNLABEL,
+            ),
+            (
+                "a locked issue is not closed",
+                {**issue(), "locked": True},
+                [labeled()],
+                DUE,
+                woa.SKIP,
+            ),
+            (
+                "a locked issue still reports the wait",
+                {**issue(), "locked": True},
+                [labeled()],
+                DUE - timedelta(days=1),
+                woa.WAITING,
+            ),
+            (
+                "an issue with no reporter record still decides",
+                {**issue(), "user": None},
+                [labeled()],
+                DUE,
+                woa.CLOSE,
             ),
         ]
         for name, item, events, now, action in rows:
@@ -196,7 +238,13 @@ class DecideTest(unittest.TestCase):
     def test_reasons(self):
         rows = [
             ([labeled()], DUE, issue(), "no reply since 2026-11-01"),
-            ([labeled()], LABELED_AT, issue(), "closes on 2026-12-01 without a reply"),
+            ([labeled()], LABELED_AT, issue(), "due 2026-12-01 10:00 UTC"),
+            (
+                [labeled()],
+                DUE,
+                {**issue(), "locked": True},
+                "the conversation is locked",
+            ),
             ([], DUE, issue(), "no record of when the label was applied"),
             (
                 [labeled()],
@@ -286,7 +334,7 @@ class RunTest(unittest.TestCase):
             out,
             "#1: Closed: no reply since 2026-11-01\n"
             "#3: Removed the label: the reporter replied\n"
-            "#4: Waiting: closes on 2026-12-31 without a reply\n"
+            "#4: Waiting: due 2026-12-31 10:00 UTC\n"
             "#5: Skipped: has the lifecycle/frozen label\n",
         )
 
@@ -294,8 +342,19 @@ class RunTest(unittest.TestCase):
         decisions, out = self.run_tool(dry_run=True)
         self.assertEqual(len(decisions), 4)
         self.assertEqual(self.client.sent(), [])
-        self.assertIn("#1: Would close: no reply since 2026-11-01\n", out)
-        self.assertIn("#3: Would remove the label: the reporter replied\n", out)
+        self.assertEqual(
+            out,
+            "#1: Would close: no reply since 2026-11-01\n"
+            "#3: Would remove the label: the reporter replied\n"
+            "#4: Waiting: due 2026-12-31 10:00 UTC\n"
+            "#5: Skipped: has the lifecycle/frozen label\n",
+        )
+
+    def test_decides_at_the_time_it_is_given(self):
+        client = FakeClient(issues=[issue(1)], timelines={1: [labeled()]})
+        with contextlib.redirect_stdout(io.StringIO()):
+            decisions = woa.run(client, "o/r", DUE - timedelta(seconds=1), True)
+        self.assertEqual([d.action for d in decisions], [woa.WAITING])
 
     def test_lists_open_issues_with_the_label_and_skips_pull_requests(self):
         self.run_tool(dry_run=True)
@@ -319,6 +378,96 @@ class RunTest(unittest.TestCase):
         last_listed = max(i for i, k in enumerate(kinds) if k == "listed")
         self.assertLess(last_listed, kinds.index("timeline"))
         self.assertLess(last_listed, kinds.index("POST"))
+
+
+class FailingClient(FakeClient):
+    """Fails every write to the issues in `broken` with the given error."""
+
+    def __init__(self, issues, timelines, broken, error):
+        super().__init__(issues, timelines)
+        self.broken = broken
+        self.error = error
+
+    def send(self, method, path, body=None):
+        if int(path.split("/")[5]) in self.broken:
+            raise self.error
+        super().send(method, path, body)
+
+
+def http_error(code: int) -> woa.urllib.error.HTTPError:
+    return woa.urllib.error.HTTPError("u", code, "err", {}, None)
+
+
+class FailureTest(unittest.TestCase):
+    def run_tool(self, client):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            decisions = woa.run(client, "o/r", DUE, False)
+        return decisions, out.getvalue()
+
+    def test_a_failed_issue_is_reported_and_the_rest_still_run(self):
+        client = FailingClient(
+            issues=[issue(1), issue(2)],
+            timelines={1: [labeled()], 2: [labeled()]},
+            broken={1},
+            error=http_error(403),
+        )
+        decisions, out = self.run_tool(client)
+        self.assertEqual(
+            [(d.number, d.action) for d in decisions],
+            [(1, woa.FAILED), (2, woa.CLOSE)],
+        )
+        self.assertIn("#1: Failed: HTTP Error 403: err\n", out)
+        self.assertNotIn("#1: Closed", out)
+        self.assertEqual(
+            [c[1] for c in client.sent()],
+            ["/repos/o/r/issues/2/comments", "/repos/o/r/issues/2"],
+        )
+
+    def test_a_failed_timeline_read_is_reported(self):
+        class BrokenTimeline(FakeClient):
+            def paginate(self, path, params):
+                if path.endswith("/timeline"):
+                    raise woa.urllib.error.URLError("timed out")
+                return super().paginate(path, params)
+
+        decisions, out = self.run_tool(BrokenTimeline([issue(1)], {}))
+        self.assertEqual([d.action for d in decisions], [woa.FAILED])
+        self.assertIn("#1: Failed: <urlopen error timed out>\n", out)
+
+    def test_a_label_already_removed_counts_as_removed(self):
+        replied = [labeled(), commented("reporter", DUE)]
+        client = FailingClient([issue(1)], {1: replied}, {1}, http_error(404))
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.UNLABEL])
+
+    def test_other_errors_removing_the_label_fail_the_issue(self):
+        replied = [labeled(), commented("reporter", DUE)]
+        client = FailingClient([issue(1)], {1: replied}, {1}, http_error(500))
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.FAILED])
+
+    def test_a_404_on_close_is_a_failure(self):
+        client = FailingClient([issue(1)], {1: [labeled()]}, {1}, http_error(404))
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.FAILED])
+
+
+class HelperTest(unittest.TestCase):
+    def test_login_of_tolerates_missing_records(self):
+        for user in (None, {}, {"login": None}):
+            with self.subTest(user):
+                self.assertEqual(woa.login_of(user), "")
+        self.assertEqual(woa.login_of({"login": "Octo"}), "octo")
+
+    def test_label_applied_at_takes_the_latest_whatever_the_order(self):
+        later = LABELED_AT + timedelta(days=1)
+        self.assertEqual(woa.label_applied_at([labeled(later), labeled()]), later)
+
+    def test_close_message_invites_the_reporter_to_reply(self):
+        self.assertIn(f"{woa.WAIT.days} days", woa.CLOSE_MESSAGE)
+        self.assertIn("If you opened it", woa.CLOSE_MESSAGE)
+        self.assertIn("add a comment", woa.CLOSE_MESSAGE)
+        self.assertIn("reopen", woa.CLOSE_MESSAGE)
 
 
 class SummaryTest(unittest.TestCase):
@@ -368,7 +517,7 @@ class GitHubClientTest(unittest.TestCase):
     def setUp(self):
         self.client = woa.GitHubClient("https://api.example/", "secret")
 
-    def test_paginate_follows_next_links_and_keeps_spaces_encoded(self):
+    def test_paginate_follows_next_links(self):
         pages = [
             FakeResponse(
                 b'[{"number": 1}]',
@@ -384,12 +533,47 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(
             urls,
             [
-                "https://api.example/items?labels=waiting%20on%20author",
+                "https://api.example/items?labels=waiting+on+author",
                 "https://api.example/next?page=2",
             ],
         )
         request = op.call_args_list[0].args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
+        self.assertEqual(request.get_header("X-github-api-version"), "2022-11-28")
+        self.assertEqual(op.call_args_list[0].kwargs["timeout"], 30)
+
+    def test_paginate_reads_a_single_page_without_a_link_header(self):
+        with mock.patch.object(
+            woa.urllib.request, "urlopen", return_value=FakeResponse(b'[{"number": 1}]')
+        ) as op:
+            got = list(self.client.paginate("/i", {"per_page": "100"}))
+        self.assertEqual(got, [{"number": 1}])
+        self.assertEqual(op.call_count, 1)
+
+    def test_paginate_finds_next_among_other_links(self):
+        pages = [
+            FakeResponse(b"[1]", '<https://api.example/i?page=2>; rel="next"'),
+            FakeResponse(
+                b"[2]",
+                '<https://api.example/i?page=1>; rel="prev", '
+                '<https://api.example/i?page=3>; rel="next", '
+                '<https://api.example/i?page=3>; rel="last", '
+                '<https://api.example/i?page=1>; rel="first"',
+            ),
+            FakeResponse(b"[3]", '<https://api.example/i?page=2>; rel="prev"'),
+        ]
+        with mock.patch.object(woa.urllib.request, "urlopen", side_effect=pages) as op:
+            got = list(self.client.paginate("/i", {"per_page": "1"}))
+        self.assertEqual(got, [1, 2, 3])
+        self.assertEqual(
+            [c.args[0].full_url for c in op.call_args_list],
+            [
+                "https://api.example/i?per_page=1",
+                "https://api.example/i?page=2",
+                "https://api.example/i?page=3",
+            ],
+        )
 
     def test_send_with_a_body(self):
         with mock.patch.object(
@@ -455,9 +639,23 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         client, _, now, dry_run = run.call_args.args
         self.assertEqual(client.api_url, "https://api.github.com")
+        self.assertEqual(client.headers["Authorization"], "Bearer t")
         self.assertFalse(dry_run)
         self.assertEqual(now.tzinfo, timezone.utc)
+        self.assertLess(abs(now - datetime.now(timezone.utc)), timedelta(minutes=1))
         self.assertIn("### Open issues labeled `waiting on author`", out)
+
+    def test_a_failed_issue_fails_the_run_after_the_summary(self):
+        failed = [woa.Decision(1, woa.FAILED, "HTTP Error 502")]
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        with mock.patch.object(woa, "run", return_value=failed):
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                code = woa.main([])
+        self.assertEqual(code, 1)
+        self.assertIn("| #1 | Failed | HTTP Error 502 |", out.getvalue())
 
 
 if __name__ == "__main__":

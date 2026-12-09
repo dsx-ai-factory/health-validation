@@ -6,12 +6,12 @@ name: Waiting on author
 # Maintainers add the "waiting on author" label to an issue when they ask its
 # reporter for information.
 #
-# Daily, an issue that has had the label for 30 days without a reply from the
-# reporter is closed as not planned (tools/waiting_on_author). The
+# Daily, an issue that has had the label for 30 days without a comment from
+# the reporter is closed as not planned (tools/waiting_on_author). The
 # lifecycle/frozen label keeps an issue open.
 #
 # When the reporter comments or reopens the issue, the label comes off. A
-# comment on an issue closed as not planned also reopens it, because outside
+# comment on an issue this workflow closed also reopens it, because outside
 # reporters cannot reopen an issue someone else closed.
 #
 # A manual run is a dry run by default, and only a run from main changes issues.
@@ -55,8 +55,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The script needs Python 3.11 or newer and nothing else. ubuntu-latest
-      # ships Python 3.12, so there is no setup step.
+      # The script uses only the standard library, so the runner's python3 is
+      # enough and there is no setup step.
       - name: Close issues with no reply from the reporter
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -85,15 +85,17 @@ jobs:
     permissions:
       issues: write # reopen issues and remove the label
     steps:
-      - name: Reopen an issue closed for no reply and remove the label
+      - name: Reopen an issue this workflow closed and remove the label
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.issue.number }}
-          STATE: ${{ github.event.issue.state }}
-          STATE_REASON: ${{ github.event.issue.state_reason }}
         run: |
-          if [[ "$STATE" == "closed" && "$STATE_REASON" == "not_planned" ]]; then
+          # Read the live issue, not the event payload, so a maintainer's own
+          # not-planned close stays closed.
+          ours=$(gh api "repos/$GH_REPO/issues/$NUMBER" --jq \
+            '.state == "closed" and .state_reason == "not_planned" and (.closed_by.login // "") == "github-actions[bot]"')
+          if [[ "$ours" == "true" ]]; then
             gh issue reopen "$NUMBER"
           fi
           gh issue edit "$NUMBER" --remove-label "waiting on author"

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator, Sequence
@@ -25,17 +26,19 @@ WAIT = timedelta(days=30)
 
 # Outside reporters cannot reopen an issue that someone else closed, so the
 # comment asks for a reply, which the waiting-on-author workflow turns into a
-# reopen.
+# reopen. Only the reporter's comment does that, hence "if you opened it".
 CLOSE_MESSAGE = (
-    "Closing this issue because it has waited 30 days for the information we "
-    "asked for. If you can still provide it, add a comment with the details "
-    "and the issue will reopen automatically."
+    f"We asked for more information and have not heard back in {WAIT.days} "
+    "days, so we are closing this issue for now. If you opened it and can "
+    "still provide the details, add a comment and the issue will reopen "
+    "automatically. Thank you for the report."
 )
 
 CLOSE = "close"
 UNLABEL = "unlabel"
 WAITING = "waiting"
 SKIP = "skip"
+FAILED = "failed"
 
 # What each action reads as in the log and job summary: (done, dry run).
 ACTION_TEXT = {
@@ -43,6 +46,7 @@ ACTION_TEXT = {
     UNLABEL: ("Removed the label", "Would remove the label"),
     WAITING: ("Waiting", "Waiting"),
     SKIP: ("Skipped", "Skipped"),
+    FAILED: ("Failed", "Failed"),
 }
 
 
@@ -93,6 +97,19 @@ def replied_since(events: Sequence[dict], reporter: str, since: datetime) -> boo
     return False
 
 
+def wait_started(events: Sequence[dict], applied: datetime) -> datetime:
+    """The later of the label and any reopen after it.
+
+    A maintainer who reopens an issue this job closed, and leaves the label on,
+    gives the reporter a fresh 30 days instead of seeing it closed again the
+    next morning.
+    """
+    reopens = [
+        parse_time(e["created_at"]) for e in events if e.get("event") == "reopened"
+    ]
+    return max([applied, *reopens])
+
+
 def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
     number = int(issue["number"])
     applied = label_applied_at(events)
@@ -103,13 +120,18 @@ def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
     # stays accurate.
     if replied_since(events, login_of(issue.get("user")), applied):
         return Decision(number, UNLABEL, "the reporter replied")
-    due = applied + WAIT
-    if now < due:
-        return Decision(number, WAITING, f"closes on {due:%Y-%m-%d} without a reply")
     labels = {(lb.get("name") or "").lower() for lb in issue.get("labels") or []}
     if FROZEN_LABEL in labels:
         return Decision(number, SKIP, f"has the {FROZEN_LABEL} label")
-    return Decision(number, CLOSE, f"no reply since {applied:%Y-%m-%d}")
+    started = wait_started(events, applied)
+    due = started + WAIT
+    if now < due:
+        return Decision(number, WAITING, f"due {due:%Y-%m-%d %H:%M} UTC")
+    # Only collaborators can comment on a locked issue, and a close with no
+    # explanation is worse than leaving it for a maintainer.
+    if issue.get("locked"):
+        return Decision(number, SKIP, "the conversation is locked")
+    return Decision(number, CLOSE, f"no reply since {started:%Y-%m-%d}")
 
 
 def apply(client: Client, repo: str, d: Decision) -> None:
@@ -120,7 +142,12 @@ def apply(client: Client, repo: str, d: Decision) -> None:
         client.send("POST", f"{path}/comments", {"body": CLOSE_MESSAGE})
         client.send("PATCH", path, {"state": "closed", "state_reason": "not_planned"})
     elif d.action == UNLABEL:
-        client.send("DELETE", f"{path}/labels/{urllib.parse.quote(LABEL, safe='')}")
+        try:
+            client.send("DELETE", f"{path}/labels/{urllib.parse.quote(LABEL, safe='')}")
+        except urllib.error.HTTPError as err:
+            # The reply job removed it between our read and this request.
+            if err.code != 404:
+                raise
 
 
 def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decision]:
@@ -136,14 +163,19 @@ def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decisio
     for issue in issues:
         if "pull_request" in issue:
             continue
-        events = list(
-            client.paginate(
-                f"/repos/{repo}/issues/{issue['number']}/timeline", {"per_page": "100"}
+        number = int(issue["number"])
+        # One issue's failure must not stop the others; main reports it.
+        try:
+            events = list(
+                client.paginate(
+                    f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"}
+                )
             )
-        )
-        d = decide(issue, events, now)
-        if not dry_run:
-            apply(client, repo, d)
+            d = decide(issue, events, now)
+            if not dry_run:
+                apply(client, repo, d)
+        except OSError as err:
+            d = Decision(number, FAILED, str(err))
         print(f"#{d.number}: {action_text(d, dry_run)}: {d.reason}", flush=True)
         decisions.append(d)
     return decisions
@@ -185,9 +217,7 @@ class GitHubClient:
             )
 
     def paginate(self, path: str, params: dict[str, str]) -> Iterator[dict]:
-        # %20 rather than +: the label name has spaces.
-        query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
-        url: str | None = f"{self.api_url}{path}?{query}"
+        url: str | None = f"{self.api_url}{path}?{urllib.parse.urlencode(params)}"
         while url:
             data, link = self._open(urllib.request.Request(url, headers=self.headers))
             yield from data  # type: ignore[misc]
@@ -233,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
             f.write(text)
     else:
         print(text)
-    return 0
+    return 1 if any(d.action == FAILED for d in decisions) else 0
 
 
 if __name__ == "__main__":
