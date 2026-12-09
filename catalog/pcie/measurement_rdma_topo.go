@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package pcie defines the rdma_topo health check and its measurements.
 package pcie
 
 import (
@@ -16,14 +15,14 @@ const (
 	SignalEvidence           = "evidence"
 )
 
-var measurementSignals = []string{
+var rdmaTopoMeasurementSignals = []string{
 	SignalACSFailures,
 	SignalIOMMUGroupFailures,
 	SignalEvidence,
 }
 
-// MeasurementSignals lists every signal an RDMATopoMeasurement carries.
-func MeasurementSignals() []string { return slices.Clone(measurementSignals) }
+// RDMATopoMeasurementSignals lists every signal an RDMATopoMeasurement carries.
+func RDMATopoMeasurementSignals() []string { return slices.Clone(rdmaTopoMeasurementSignals) }
 
 // Finding preserves one confirmed rdma_topo failure and any reported PCI addresses.
 type Finding struct {
@@ -55,7 +54,7 @@ type RDMATopoMeasurement struct {
 // ErroredRDMATopo returns a measurement marked errored for the failed signals.
 func ErroredRDMATopo(err error, failedSignals ...string) RDMATopoMeasurement {
 	if len(failedSignals) == 0 {
-		failedSignals = measurementSignals
+		failedSignals = rdmaTopoMeasurementSignals
 	}
 	var m RDMATopoMeasurement
 	m.AddError(err, failedSignals...)
@@ -78,7 +77,7 @@ func (m RDMATopoMeasurement) EntityKey() health.EntityKey {
 	if len(m.ACSFailures)+len(m.IOMMUGroupFailures) > 0 {
 		return health.NodeEntity()
 	}
-	for _, signal := range measurementSignals {
+	for _, signal := range rdmaTopoMeasurementSignals {
 		if !slices.ContainsFunc(m.errors, func(err health.ErroredMeasurement) bool {
 			return slices.Contains(err.FailedSignals(), signal)
 		}) {

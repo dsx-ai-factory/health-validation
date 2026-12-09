@@ -12,7 +12,7 @@ func RDMATopo() health.CheckDefinition {
 		Name:              "rdma_topo",
 		Description:       "Detects ACS and IOMMU group configuration failures reported by rdma_topo check.",
 		Category:          health.PCIe,
-		RequiredSignals:   MeasurementSignals(),
+		RequiredSignals:   RDMATopoMeasurementSignals(),
 		ExecutionClass:    health.Passive,
 		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra},
 		SchedulingCadence: health.Prolog,

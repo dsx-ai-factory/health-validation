@@ -130,7 +130,7 @@ func canonicalRDMATopo(obs []*observation.Observation) []health.Measurement {
 	if len(failures) != 0 {
 		failure := pcie.RDMATopoMeasurement{Evidence: m.Evidence}
 		for _, err := range failures {
-			failure.AddError(err, pcie.MeasurementSignals()...)
+			failure.AddError(err, pcie.RDMATopoMeasurementSignals()...)
 		}
 		out = append(out, failure)
 	}

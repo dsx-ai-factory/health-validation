@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	cpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/cpu"
 	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
+	pcisignals "github.com/dsx-ai-factory/health-validation/collect/signals/pci"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
 	"github.com/dsx-ai-factory/health-validation/toolkit/observations"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -28,12 +29,12 @@ import (
 
 func TestDomainAdaptersPreserveExistingMappings(t *testing.T) {
 	obs := append(healthyGPUObservations(), healthyNVLinkObservations()...)
-	for _, a := range []*domainAdapter{GPU(), NVLink()} {
+	width := valueObservation(pcisignals.MaxLinkWidth.ID(), &observation.Value{Kind: &observation.Value_IntValue{IntValue: 16}})
+	width.Unit = pcisignals.MaxLinkWidth.Unit()
+	obs = append(obs, width)
+	for _, a := range []*domainAdapter{GPU(), PCIe(), NVLink()} {
 		t.Run(a.Name(), func(t *testing.T) {
-			category := health.GPU
-			if a.Name() == "nvlink" {
-				category = health.NVLink
-			}
+			category := a.Category()
 			var expected []health.Measurement
 			for _, m := range observations.ToMeasurements(obs) {
 				if m.Category() == category {
@@ -44,9 +45,19 @@ func TestDomainAdaptersPreserveExistingMappings(t *testing.T) {
 			if !reflect.DeepEqual(got, expected) {
 				t.Fatalf("wrapper changed mappings:\n got=%+v\n want=%+v", got, expected)
 			}
+			// PCIe fails both its link and rdma_topo measurements.
+			wantEmpty := 1
+			if category == health.PCIe {
+				wantEmpty = 2
+			}
 			empty := a.Build(nil)
-			if len(empty) != 1 || empty[0].Category() != category || len(empty[0].Errors()) == 0 {
+			if len(empty) != wantEmpty {
 				t.Fatalf("empty input omitted domain failure: %v", empty)
+			}
+			for _, m := range empty {
+				if m.Category() != category || len(m.Errors()) == 0 {
+					t.Fatalf("empty input omitted domain failure: %v", empty)
+				}
 			}
 		})
 	}
@@ -94,10 +105,15 @@ func TestDomainAdaptersNamespaceFailedSourceLocalSlots(t *testing.T) {
 // A whole-domain failure names no GPU, so it is keyed by its source rather
 // than taking its "gpu" label as a GPU identity.
 func TestDomainAdaptersKeyDomainFailureBySource(t *testing.T) {
-	for _, a := range []*domainAdapter{GPU(), NVLink()} {
+	for _, a := range []*domainAdapter{GPU(), NVLink(), PCIe()} {
 		got := a.Errored(errors.New("unavailable"))
-		if len(got) != 1 || health.KeyOf(got[0]) != health.SourceEntity(adapterSource(a.Category())) {
-			t.Fatalf("%s: Errored = %v keyed %v, want one source-level measurement", a.Name(), got, health.KeyOf(got[0]))
+		// PCIe's second measurement is rdma_topo's, keyed by its own source.
+		want := 1
+		if a.Category() == health.PCIe {
+			want = 2
+		}
+		if len(got) != want || health.KeyOf(got[0]) != health.SourceEntity(adapterSource(a.Category())) {
+			t.Fatalf("%s: Errored = %v keyed %v, want source-level measurements", a.Name(), got, health.KeyOf(got[0]))
 		}
 	}
 	if got := CPU().Errored(errors.New("unavailable")); health.KeyOf(got[0]) != health.NodeEntity() {
@@ -346,7 +362,7 @@ func TestCPUAdapterMergesSources(t *testing.T) {
 
 func TestAdapterRequestsMatchConverterMappings(t *testing.T) {
 	var got []string
-	for _, adapter := range []*domainAdapter{GPU(), NVLink(), CPU(), Node(), XID(nil).domainAdapter, InfiniBand(), RDMATopo()} {
+	for _, adapter := range []*domainAdapter{GPU(), NVLink(), CPU(), Node(), PCIe(), XID(nil).domainAdapter, InfiniBand()} {
 		got = slices.AppendSeq(got, maps.Keys(adapter.Signals()))
 	}
 	want := observations.MappedSignals()

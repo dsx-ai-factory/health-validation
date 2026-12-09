@@ -13,6 +13,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/node"
 	"github.com/dsx-ai-factory/health-validation/catalog/nvlink"
+	"github.com/dsx-ai-factory/health-validation/catalog/pcie"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	"github.com/dsx-ai-factory/health-validation/toolkit/observations"
 )
@@ -46,6 +47,12 @@ func Node() *domainAdapter {
 // GPU builds the stock CLI's GPU domain.
 func GPU() *domainAdapter {
 	return newDomainAdapter(health.GPU, erroredGPU)
+}
+
+// PCIe is the category's one built-in adapter. It builds the GPU link
+// measurements and the rdma_topo measurement.
+func PCIe() *domainAdapter {
+	return newDomainAdapter(health.PCIe, erroredPCIe)
 }
 
 // NVLink builds the stock CLI's NVLink domain.
@@ -99,6 +106,15 @@ func erroredGPU(err error) []health.Measurement {
 	m := gpu.ErroredGPU(sourceLevelGPU, err, gpu.MeasurementSignals()...)
 	m.SetEntityKey(health.SourceEntity(adapterSource(health.GPU)))
 	return []health.Measurement{m}
+}
+
+// erroredPCIe fails every measurement type of the category, so a domain-wide
+// failure fails each type's checks rather than leaving one without a
+// measurement. The link failure stays distinct from a verified GPU.
+func erroredPCIe(err error) []health.Measurement {
+	m := pcie.ErroredLink(health.PCIe.String(), err)
+	m.SetEntityKey(health.SourceEntity(adapterSource(health.PCIe)))
+	return []health.Measurement{m, pcie.ErroredRDMATopo(err)}
 }
 
 func erroredNVLink(err error) []health.Measurement {

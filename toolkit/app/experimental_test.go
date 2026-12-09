@@ -382,8 +382,8 @@ func TestExperimentalOffAgreesWithTheCatalog(t *testing.T) {
 	}
 }
 
-// collect cannot save DCGM health for replay, so those checks must not pick a
-// category.
+// collect cannot save DCGM health for replay, so those checks must not select
+// collection categories. Other PCIe checks can still select the PCIe category.
 func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 	for _, tc := range []struct {
 		cfg         *Config
@@ -394,9 +394,9 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 	}{
 		{
 			name:        "enabled alone",
+			wantPCIe:    true,
 			cfg:         &Config{Experimental: ExperimentalConfig{Checks: []string{"dcgm_health_pci_replay_rate"}}},
 			wantSkipped: []string{"dcgm_health_pci_replay_rate"},
-			wantPCIe:    true,
 		},
 		{
 			name: "enabled beside other checks",
@@ -441,7 +441,7 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 				t.Errorf("skipped = %v, want %v", skipped, tc.wantSkipped)
 			}
 			if wanted[health.PCIe] != tc.wantPCIe {
-				t.Errorf("wanted = %v, want PCIe = %v", wanted, tc.wantPCIe)
+				t.Errorf("wanted = %v, want PCIe selected = %v", wanted, tc.wantPCIe)
 			}
 		})
 	}

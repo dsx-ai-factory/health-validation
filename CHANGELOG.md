@@ -41,6 +41,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `pcie.rdma_topo.iommu_group_failures`, and `pcie.rdma_topo.evidence`.
   Requires `rdma_topo` and Python in the execution environment.
   ([#242](https://github.com/dsx-ai-factory/health-validation/pull/242))
+- Add `gpu_pcie_max_link` to check each GPU's maximum PCIe width and
+  minimum generation in operator and guest contexts. The CLI matches PCI
+  sysfs readings to the GPU inventory. Missing data reports UNKNOWN, and
+  explicitly unsupported capabilities retain their status when exported and
+  replayed. Consumers replacing the built-in PCI signals
+  `pci.link.width.max` and `pci.link.generation.max` claim them with
+  `WithCollect`. ([#279](https://github.com/dsx-ai-factory/health-validation/pull/279))
 - `--xid-from` and `--xid-to` accept up to six decimal places, such as
   `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
   ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
