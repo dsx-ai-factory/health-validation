@@ -215,6 +215,9 @@ Possible (the round trip proves the data survives), but:
   them.
 - Generated reference docs read the registered catalog, so they are unaffected.
 
+Whether to move them at all is weighed in
+[Decision: where built-in checks live](#decision-where-built-in-checks-live).
+
 ### H10. Shared packs
 
 If files are shared between organizations, they become a supply-chain input that
@@ -261,6 +264,117 @@ needs unscoped data.
 A template or matrix construct in the file format (one entry expanded per code)
 is possible but not recommended at first. Anchors cover the sharing, and an
 embedded template language is the part of Helm everyone regrets.
+
+## Decision: where built-in checks live
+
+Open; recommendation below. The choice is not binary: generated families are
+about three quarters of the catalog (109 Xid and 38 DCGM health checks, against
+18 hand-written ones), so "built-ins in YAML" splits into all or only the
+hand-written ones.
+
+### Option A: YAML for extensions only
+
+Built-in checks stay Go; files only add checks.
+
+Pros:
+
+- Least churn: only the loader, CLI and safety work (H1, H3, H4, H5); no
+  built-in moves.
+- Keeps compile-time safety: `Signal*` constants, typed threshold literals,
+  rename refactoring, `go vet`.
+- Generators keep their logic in one place: the sub-code checks derive from the
+  NVLink5 decode table, and Xid 74's rules come from the same group table as its
+  decoder.
+- The file schema can start small and the Go model can change without
+  migrating 165 checks.
+- No API break. The per-check factory functions are in use:
+  `agentkit/examples/scan-one-off-evaluate` selects built-ins with
+  `gpu.GPUAveragePowerDraw()` and the like, and the domain tests call them.
+
+Cons:
+
+- Two authoring paths that drift apart unnoticed. H2 is already an instance:
+  built-in Xid checks get scoping and catch-all coverage from Go tables a file
+  cannot reach. If NVIDIA never uses the format, nobody finds its gaps first.
+- The loader gets less exercise, so its bugs reach consumers. AICR's main
+  structural lesson is one reader for built-in and user files.
+- Consumers cannot read NVIDIA's checks in the format they write, as templates.
+
+### Option B: all built-ins in embedded YAML
+
+Built-in checks become files embedded in the binary (`go:embed`), loaded
+through the same path as user files.
+
+Pros:
+
+- Dogfooding: whatever NVIDIA cannot express, neither can a consumer, so gaps
+  like H2 are fixed rather than bypassed in Go.
+- Readable rules: rules and messages are visible as written (Xid 154 reads
+  better as YAML than as the Go that generates it), so domain experts can review
+  check changes without reading Go.
+- One schema to version and document, one JSON Schema.
+- NVIDIA's catalog becomes the first pack, which makes the marketplace model
+  consistent.
+
+Cons:
+
+- Errors move from compile time to test time. That is milder than it sounds:
+  `catalog.New()` calls `MustRegister`, so a bad embedded file fails every test,
+  and typed CEL with load-time coverage (H4) catches most of what the compiler
+  did.
+- The generated families do not move cleanly. Hand-maintaining them is about
+  1,300 lines whose rule keys must match Go decoders in another file, with drift
+  caught only by tests. Keeping the generators means two representations.
+- The factory-function API needs a replacement (such as `catalog.Builtin(id)`)
+  or wrappers.
+- Every model change goes through the file schema. NVIDIA loses the ability to
+  try a new `CheckDefinition` field in Go before committing to its file form.
+- `serve` builds the catalog per request (`evaluateOnce` → `buildCatalog` →
+  `catalog.New()`), so parsed definitions need caching. Minor.
+- Churn with no user-visible feature.
+
+### Option C: hybrid
+
+The 18 hand-written built-ins move to YAML; Xid and DCGM health stay Go,
+optionally with generated YAML committed beside them under a staleness test
+(like `docs/reference`). Most of B's readability and dogfooding without
+fighting the generators, at the cost of a catalog that lives in two forms by
+family.
+
+### The deciding question: do built-in checks ship separately from the binary?
+
+If built-ins are files, NVIDIA could publish updated checks (new Xid codes,
+for instance) without a binary release. That needs a pack to declare the binary
+it requires, since signals and decoders live in the binary; load-time coverage
+(H4) would enforce it. It also changes a verdict contract: `catalog_version` is
+the module version compiled into the binary, so it identifies the check set
+only while checks ship inside it. Separately shipped checks would need the
+pack version on the verdict.
+
+- If that decoupling is wanted, B or C is required.
+- If checks always ship with the binary, moving them buys mostly readability
+  and dogfooding, which a cheaper route gets most of.
+
+### Recommendation
+
+Start with A, plus two rules that capture most of B's benefit:
+
+1. **Parity gate.** A CI test that every built-in round-trips through the file
+   format to an identical definition, so a built-in the format cannot express
+   fails the build. `TestBuiltinChecksRoundTrip` already is this test.
+2. **No Go-only shortcuts.** No Go logic keyed on a check ID. This forces H2's
+   declarative coverage to exist for everyone, which is the real damage two
+   authoring paths could do.
+
+Move to C once the schema reaches beta and H2 has landed. Decide Xid and DCGM
+health then, by who maintains those tables and whether separately shipped
+packs are wanted.
+
+### Questions that settle it
+
+- Will contributors who do not write Go (hardware experts, PMs) edit built-in
+  checks or thresholds?
+- Does anyone downstream want NVIDIA check updates without a new binary?
 
 ## Override and layering: what AICR does
 
@@ -346,20 +460,21 @@ What that suggests here:
 1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
    dependency), strict decoding, safe defaults (H1), load-time coverage and typed
    CEL (H4), `--checks` (files or directories, repeatable), `check_files:` in
-   config, and `health-validation checks lint|list`. Decide on per-check error
+   config, and `health-validation checks lint|list`. Keep the round-trip test
+   as a parity gate over every built-in. Decide on per-check error
    isolation (H3) and ID namespacing (H7).
 2. **Declarative Xid and DCGM coverage (P2).** Make what a check judges a field
    on the check (H2), with or after the accumulator work.
-3. **Built-ins (P3).** Move the 18 hand-written built-ins to embedded YAML
-   (`go:embed`, loaded as trusted) if wanted; for Xid and DCGM choose X1, X2 or
-   X3.
+3. **Built-ins (P3).** Per the [decision](#decision-where-built-in-checks-live):
+   if adopted, move the 18 hand-written built-ins to embedded YAML (`go:embed`,
+   loaded as trusted); for Xid and DCGM choose X1, X2 or X3.
 4. **Packs (P4).** Distribution and integrity (H10), pack metadata on verdicts,
    override profiles.
 
 ## Open questions
 
 - Should NVHV's own checks move to YAML at all, or only the extension path?
-  This is a judgment about who maintains them, not about feasibility.
+  See [Decision: where built-in checks live](#decision-where-built-in-checks-live).
 - Per-check evaluation errors: UNKNOWN for every check, or only for non-NVIDIA
   ones? Today's fail-closed behavior is a deliberate contract.
 - ID namespace convention for non-built-in checks.
