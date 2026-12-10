@@ -2,27 +2,80 @@
 
 Health Validation reads part of its GPU domain from a DCGM hostengine and the
 rest from NVML. This page says which DCGM releases and NVIDIA driver branches
-the checks depend on, what happens on a release that is too old, and which
+the checks depend on, separates what the `health-validation` binary needs from
+what the `collect` library and a catalog extension can need, and records which
 combinations have actually been validated.
 
 The requirements below come from this repository's code and from NVIDIA's DCGM
 and datacenter-driver documentation. They are not a tested guarantee: see
 [Validated combinations](#validated-combinations).
 
-## What needs DCGM
+## Two audiences, two requirements
 
-| Check | Reads from DCGM | Everything else |
+DCGM requirements differ between the `health-validation` binary and the
+`collect` library it is built on. DCGM watches a group of fields (a "signal
+family") only when a signal in that group is requested, so the DCGM release a
+deployment needs depends on which signals the program asks for.
+
+### The `health-validation` binary
+
+The stock binary, built from this repository with the built-in catalog and no
+extensions, requests these DCGM signals and no others:
+
+| Check | DCGM signals requested | Signal family |
 |---|---|---|
-| `gpu_average_power_draw`, `gpu_power_limit`, `gpu_performance_state`, `gpu_sensor_throttle` | Board power, requested and enforced power limits, performance state, clock event reasons | |
-| `nvlink_fabric` | Fabric Manager status | NVLink links, P2P, and fabric health come from NVML |
-| `dcgm_health_*` (experimental) | DCGM's passive-health report | |
-| Every other check | Nothing | NVML, sysfs, or the system journal |
+| `gpu_average_power_draw`, `gpu_power_limit` | Board power draw, requested and enforced power limits | `power` |
+| `gpu_performance_state` | Performance state | `power` |
+| `gpu_sensor_throttle` | Hardware, thermal and power-brake slowdown (from clock event reasons) | `throttle` |
+| `nvlink_fabric` | Fabric Manager status | `fabric` |
+| `dcgm_health_*` (experimental, off by default) | DCGM's passive-health report, a separate DCGM API | not a field watch |
+
+Every other check reads NVML, sysfs, or the system journal. NVLink link, P2P
+and fabric-health state come from NVML, not DCGM.
+
+Every field in the three families above has an ID in DCGM 4.0.0 or later, so
+**the stock binary needs a DCGM 4.x hostengine and `libdcgm.so.4`**, with two
+additions:
+
+- the experimental `dcgm_health_gpu_recovery_*` checks need **4.5.0** when you
+  enable them, and
+- the GPU architecture must be known to the hostengine (see
+  [GPU architecture support](#gpu-architecture-support)).
 
 With the hostengine unreachable or `libdcgm.so.4` missing, the DCGM-backed
 checks report a collection failure (UNKNOWN), never a PASS, and the binary does
-not fall back to NVML for them. See
-[Integrating into a GPU cluster](integration.md#1-deploy-it-to-nodes) for
-installing DCGM 4.
+not fall back to NVML for them.
+
+### The `collect` library and extended catalogs
+
+`collect/sensors/dcgm` exposes more signals than the binary requests. A caller
+that adds an adapter or a check reading one of them makes DCGM watch that
+signal's family, and inherits that family's minimum release:
+
+| Signal family | Signals | Minimum DCGM release |
+|---|---|---|
+| `power`, `throttle`, `utilization`, `memory`, `inforom`, `pcie`, `nvlink`, `fabric` | Power, clocks, violation durations, copy utilization, framebuffer, ECC, row remapping, InfoROM, PCIe replays, NVLink throughput and DL error counters, Fabric Manager status | 4.0.0 |
+| `thermal` | Temperatures, slowdown threshold, margin | 4.1.1 (`DCGM_FI_DEV_GPU_TEMP_MARGIN_CELSIUS`) |
+| `nvlink_errors` | Effective and symbol BER, effective errors, and the other 12xx counters | 4.2.3 |
+| `c2c` | NVLink-C2C replay errors | 4.2.3 |
+| `fabric_health` | Fabric health mask (field 174) | 4.4.x (absent in 4.3.1, present in 4.4.2) |
+| `compute_utilization` | GPU compute utilization ratio (field 1613) | 4.7.0 |
+
+Release numbers come from comparing field IDs against NVIDIA's
+`dcgm_fields.h` at 4.0.0, 4.1.1, 4.2.3, 4.3.1, 4.4.2, 4.5.0, 4.5.3, 4.6.0 and
+4.7.0, and from DCGM's release notes. An ID being present shows the hostengine
+recognizes the field; it does not show it reports data for every GPU model.
+
+Each family is watched on its own, so an older hostengine rejecting one family
+fails only that family's signals and leaves the others intact. A library caller
+should still declare the highest minimum among the families it requests, and a
+catalog extension that needs a newer family needs that release on every node it
+runs on, even though the stock binary does not.
+
+The same applies to connecting: library callers that pass a `tcp://`,
+`unix://` or `vsock://` connection string need **4.5.0**. The binary's
+`HV_DCGM_ADDRESS` entries (`host:port` and `unix:<path>`) use the older connect
+call and work on any 4.x hostengine.
 
 ## Two versions matter
 
@@ -39,7 +92,7 @@ Field availability and health-watch behavior are properties of the
 **hostengine**. A recent client library does not make an older hostengine
 evaluate something it does not support.
 
-## Minimum DCGM release
+## Enforcement today
 
 Health Validation does not yet check either version at startup, so a release
 that is too old shows up as per-signal collection errors, not as a single clear
@@ -48,28 +101,6 @@ tracks evaluated prerequisites, including a minimum hostengine version, and
 [issue #354](https://github.com/dsx-ai-factory/health-validation/issues/354)
 tracks reporting a missing DCGM 4 installation as a skip instead of a
 collection failure.
-
-What the code requires today:
-
-| Requirement | DCGM release | Notes |
-|---|---|---|
-| DCGM 4 client library | any 4.x | `libdcgm.so.4` |
-| Field IDs read by the five stock DCGM-backed checks | 4.0.0 or later | Verified by comparing each field ID against NVIDIA's `dcgm_fields.h` at 4.0.0, 4.1.1, 4.2.3, 4.3.1, 4.4.2, 4.5.0, 4.5.3, 4.6.0 and 4.7.0. This shows the IDs exist; it does not show the hostengine populates them for every GPU model. |
-| `dcgm_health_gpu_recovery_*` checks | 4.5.0 | Earlier hostengines accept the driver health watch without evaluating it, so these checks read PASS without having looked. |
-| `HV_DCGM_ADDRESS` entries | any 4.x | `host:port` and `unix:<path>` use the older connect call. Library callers that pass a `tcp://`, `unix://` or `vsock://` connection string need 4.5.0. |
-
-Newer fields are isolated so that an older hostengine rejecting one fails only
-that group of signals, not the stock checks:
-
-| Signal group | Field | First DCGM release with the field ID |
-|---|---|---|
-| Fabric health mask | `DCGM_FI_DEV_FABRIC_HEALTH_MASK` (174) | 4.4.0 |
-| Extended NVLink error counters | `DCGM_FI_DEV_NVLINK_EFFECTIVE_*` (1218, 1219) | 4.2.3 |
-| C2C link replay errors | `DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL` (1401) | 4.2.3 |
-| Compute utilization | `DCGM_FI_DEV_GPU_UTIL_RATIO` (1613) | 4.7.0 (4.6.1 lacks it) |
-
-None of these groups feeds a stock check's verdict; they appear in `collect`
-output.
 
 ## GPU architecture support
 
