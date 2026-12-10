@@ -317,6 +317,7 @@ SkipReason provides a machine-readable code for why a check did not run.
 | <nobr>`NoApplicableMeasurement`</nobr> | <nobr>`NO_APPLICABLE_MEASUREMENT`</nobr> | No supplied measurement carries the check's required signals. |
 | <nobr>`SensorMissing`</nobr> | <nobr>`SENSOR_MISSING`</nobr> | SensorMissing marks a check whose whole category was expected but never arrived: the sensor is absent, unconfigured, or its backend was never constructed. It is distinct from NoApplicableMeasurement, which means the category was collected but no measurement carried this check's required signals, and from an Unknown errored verdict, which means the sensor ran and failed. |
 | <nobr>`CadenceMismatch`</nobr> | <nobr>`CADENCE_MISMATCH`</nobr> | Check is not scheduled for the requested cadence. |
+| <nobr>`ActiveNotRequested`</nobr> | <nobr>`ACTIVE_NOT_REQUESTED`</nobr> | Active check was not explicitly requested. |
 
 ### ThresholdCategory
 

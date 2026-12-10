@@ -40,6 +40,7 @@ The check did not execute. The `skip_reason` field says why:
 | INSUFFICIENT_HISTORY | Time-window data is not yet available. No currently registered check uses this reason. | Re-run after the window accumulates. |
 | THRESHOLD_UNCONFIGURED | A required-override threshold (one the operator must supply, with no universal default) was not configured. | Set it in the config file for this fleet; `skip_detail` names the threshold. |
 | CADENCE_MISMATCH | The check is not scheduled for the requested run window. | None. The check belongs to another cadence. |
+| ACTIVE_NOT_REQUESTED | The caller did not opt into active diagnostics. | Use `run --include-active` or set `include_active: true` in the verdict API request. |
 
 Skipped checks are excluded from `overall_severity`, so a node can look healthy while some checks never ran. Inspect `skipped_checks` as well as `overall_severity`, and investigate any node where every check was skipped.
 
@@ -59,7 +60,7 @@ The equivalent for a consumer building their own binary is `catalog.WithDisabled
 
 ## Why didn't an experimental check run?
 
-Checks with `maturity_level: experimental` are off by default: they are still under evaluation and may change or be withdrawn. One that has not been enabled appears in `skipped_checks` with `skip_reason: CHECK_DISABLED` and a `skip_detail` that says it is experimental. It never affects `overall_severity` or the exit code, and `run` and `serve` collect nothing for it. `collect` gathers whole categories, so an enabled sibling check in the same category can still pull its signals in.
+Checks with `maturity_level: experimental` are off by default: they are still under evaluation and may change or be withdrawn. One that has not been enabled appears in `skipped_checks` with `skip_reason: CHECK_DISABLED` and a `skip_detail` that says it is experimental. It never affects `overall_severity` or the exit code, and `run` and `serve` collect nothing for it. Raw `collect` captures passive signals across selected categories for replay and omits fields required exclusively by active checks.
 
 Enable them in the config file passed to `--config`, either all at once or by ID:
 
@@ -70,9 +71,9 @@ experimental:
     - ib_port_state
 ```
 
-The two settings add up: `enabled: true` runs every experimental check, so a list beside it adds nothing, and `checks` never narrows `enabled`. An ID that matches no registered check is an error whichever way it is enabled. A check listed under `disabled_checks` stays off however it is enabled. `enabled: true` also turns on experimental checks that later releases add, so leave it off and name the checks if an upgrade should never start running a new one. Library consumers use `catalog.WithExperimentalChecks()` or `catalog.WithAllExperimentalChecks()`.
+Setting `enabled: true` makes every experimental check eligible. An active experimental check also requires `run --include-active` or `include_active: true` on its verdict API request. A list beside `enabled: true` adds nothing. An ID that matches no registered check is an error whichever way it is enabled. A check listed under `disabled_checks` stays off however it is enabled. `enabled: true` also turns on experimental checks that later releases add, so leave it off and name the checks if an upgrade should never start running a new one. Library consumers use `catalog.WithExperimentalChecks()` or `catalog.WithAllExperimentalChecks()`.
 
-To select checks by scheduling cadence, use the optional `--cadence` flag. Each check declares a `SchedulingCadence` (CONTINUOUS, PROLOG, or MAINTENANCE), and the windows nest (CONTINUOUS ⊂ PROLOG ⊂ MAINTENANCE): PROLOG runs the CONTINUOUS and PROLOG checks, and MAINTENANCE runs every check. Checks outside the requested window appear in `skipped_checks` with `skip_reason: CADENCE_MISMATCH`. **Omit the flag and every registered check still runs**, including Prolog checks such as `gpu_power_limit`. Job-time integrators that must not run Prolog checks pass `--cadence=CONTINUOUS`. Cadence is not a YAML config field: one cluster config can serve every window.
+To select checks by scheduling cadence, use the optional `--cadence` flag. Each check declares a `SchedulingCadence` (CONTINUOUS, PROLOG, or MAINTENANCE), and the windows nest (CONTINUOUS ⊂ PROLOG ⊂ MAINTENANCE). Checks outside the requested window appear in `skipped_checks` with `skip_reason: CADENCE_MISMATCH`. Omit the flag to apply no cadence filter, or pass `--cadence=CONTINUOUS` to exclude Prolog checks such as `gpu_power_limit`. Active checks need a separate opt-in. The same YAML configuration can serve every window.
 
 ## Can I add custom checks?
 

@@ -79,13 +79,15 @@ type Params struct {
 	// ExperimentalEnabled lets an experimental check run. It is irrelevant to
 	// a stable check, which always runs.
 	ExperimentalEnabled bool
+	// IncludeActive lets an active check run.
+	IncludeActive bool
 }
 
 // EvaluateCheck runs a single check against one measurement.
 //
 // The measurement-independent skips apply first (disabled, cadence, architecture,
-// execution context, experimental and not enabled, unconfigured required
-// threshold).
+// execution context, experimental and not enabled, active and not requested,
+// unconfigured required threshold).
 // If the check survives those, the measurement must route to it — same
 // Category and a schema carrying every RequiredSignal (see [routes]) —
 // or the check skips with [health.NoApplicableMeasurement]. A routed
@@ -387,7 +389,8 @@ func noApplicableDetail(cd *health.CheckDefinition) string {
 
 // checkLevelSkip decides the measurement-independent skips: an operator
 // disable, cadence, architecture or execution-context mismatch, an
-// experimental check nobody enabled, or a required threshold the operator
+// experimental check nobody enabled, an active check nobody requested, or a
+// required threshold the operator
 // never supplied. A check that cannot apply to the node reports that reason
 // whether or not it is enabled. These depend only on the check and evaluation context, not on any
 // measurement, so the batch path decides them once per check rather than once
@@ -418,6 +421,11 @@ func checkLevelSkip(cd *health.CheckDefinition, p Params, now time.Time) (health
 	// with an operator disable: both are intentional, and the detail says which.
 	if cd.MaturityLevel == health.Experimental && !p.ExperimentalEnabled {
 		return skippedVerdict(cd, now, health.CheckDisabled, "experimental check, off unless enabled"), true
+	}
+
+	// Before thresholds, so an unrequested check never asks for configuration.
+	if cd.ExecutionClass == health.Active && !p.IncludeActive {
+		return skippedVerdict(cd, now, health.ActiveNotRequested, "active check requires explicit opt-in"), true
 	}
 
 	// A threshold the operator must supply has no usable catalog value, so

@@ -25,6 +25,7 @@ HTTP: `GET /verdict` accepts optional request fields as query parameters; `POST 
 | 3 | `node_id` | `string` | explicit |
 | 6 | `xid_from` | `google.protobuf.Timestamp` | explicit |
 | 7 | `xid_to` | `google.protobuf.Timestamp` | explicit |
+| 8 | `include_active` | `bool` | explicit |
 
 ### NodeVerdict
 
@@ -142,6 +143,7 @@ HTTP: `GET /verdict` accepts optional request fields as query parameters; `POST 
 | 6 | `NO_APPLICABLE_MEASUREMENT` |
 | 7 | `SENSOR_MISSING` |
 | 8 | `CADENCE_MISMATCH` |
+| 9 | `ACTIVE_NOT_REQUESTED` |
 
 ### MaturityLevel
 

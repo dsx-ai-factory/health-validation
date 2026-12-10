@@ -100,7 +100,7 @@ The bridge is the production adapter layer between `collect` and the catalog. Ex
 | <nobr>`catalog.WithAllExperimentalChecks()`</nobr> | Enables every experimental check. Built from a config file's `experimental.enabled: true`. |
 | <nobr>`catalog.WithOverrides(overrides)`</nobr> | Applies operator threshold overrides. Built from a config file via `Config.Overrides()`. |
 
-Scheduling cadence is not a construction option. Set `Cadence` in per-run `catalog.EvaluationOptions` or `toolkit.CollectionOptions`; either zero value evaluates every registered check, and zero-value collection options also use the default timeout. Checks outside the requested window are reported with `CADENCE_MISMATCH`. One catalog can serve Continuous, Prolog, and Maintenance windows.
+Set `Cadence` and `IncludeActive` per run in `catalog.EvaluationOptions` or `toolkit.CollectionOptions`. The zero value skips active checks and applies no cadence filter. Zero-value collection options use the default timeout. Checks outside the requested window are reported with `CADENCE_MISMATCH`. One catalog can serve Continuous, Prolog, and Maintenance windows.
 
 `health-validation run` and `serve` default to `TENANT_GUEST`; `--execution-context`
 selects another context. The CLI applies the selected context through
@@ -185,6 +185,7 @@ Severity is ordered PASS < INFO < WARNING < UNKNOWN < CRITICAL.
 | CHECK_DISABLED | An operator disabled this check, or it is experimental and was not enabled. |
 | INSUFFICIENT_HISTORY | Time-window data has not yet accumulated. Applies only to checks that evaluate over a window; no currently registered check uses it. |
 | CADENCE_MISMATCH | The check is not scheduled for the requested `--cadence` window. |
+| ACTIVE_NOT_REQUESTED | The check requires explicit opt-in to active diagnostics. |
 | THRESHOLD_UNCONFIGURED | A threshold the operator must supply was not configured. |
 | NO_APPLICABLE_MEASUREMENT | The category was collected, but no measurement in it carries the check's required signals. Routing is by measurement schema, so an applicable check fed by a measurement that carries the required signals but reports a collection error for one produces UNKNOWN rather than skipping. |
 | SENSOR_MISSING | The check's category supplied no measurement at all — sensor absent, unconfigured, or never constructed. Registering a check declares that its sensor is expected, so every registered check reports either a result or a skip. |
@@ -249,7 +250,7 @@ Differences between domains:
 
 1. Add any new signal fields to the measurement struct in `catalog/<domain>/measurement.go`. Add matching `Signal*` string constants.
 2. Write a `CheckDefinition` factory in `catalog/<domain>/`. Include at least one entry in `RequiredSignals` and name every measurement signal the CEL rules or messages use. Give thresholds distinct names and write rules that produce boolean results. Declare `Dependencies` when another check explains this one's *complete* failure to read an entity, as the GPU and NVLink checks do for `gpu_count`. A partial read, where only some required signals failed, is an independent fault and is not attributed.
-3. Register it in `catalog/checks.go` via `builtinChecks()` so `catalog.New()` and the stock CLI run it. Declare `SchedulingCadence` on the check. Omit `--cadence` (or use a zero-value evaluation/collection context) to evaluate every registered check; set a cadence to run checks whose cadence covers that window (Continuous ⊂ Prolog ⊂ Maintenance) and report the others as skipped.
+3. Register it in `catalog/checks.go` via `builtinChecks()` so `catalog.New()` and the stock CLI can evaluate it. Declare its `SchedulingCadence` and `ExecutionClass`. Give active diagnostics their own signals so collection only requests them when an active check is eligible to run.
 4. Add a test covering the PASS path, at least one non-PASS path, and the skipped path (errored measurement).
 
 ## Build

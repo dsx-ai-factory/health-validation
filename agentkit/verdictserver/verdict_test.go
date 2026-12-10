@@ -36,7 +36,7 @@ import (
 func testVerdict(t *testing.T) *healthv1.NodeVerdict {
 	t.Helper()
 	verdict := &healthv1.NodeVerdict{}
-	if err := protojson.Unmarshal([]byte(`{"schema_version":"0.7","catalog_version":"test","timestamp":"2026-11-02T00:00:00Z","trace_id":"trace","overall_severity":"CRITICAL","severity_by_domain":{"gpu":"CRITICAL"},"check_results":[]}`), verdict); err != nil {
+	if err := protojson.Unmarshal([]byte(`{"schema_version":"0.8","catalog_version":"test","timestamp":"2026-11-02T00:00:00Z","trace_id":"trace","overall_severity":"CRITICAL","severity_by_domain":{"gpu":"CRITICAL"},"check_results":[]}`), verdict); err != nil {
 		t.Fatal(err)
 	}
 	return verdict
@@ -59,8 +59,8 @@ func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	want := testVerdict(t)
 	wantFrom, wantTo := &timestamppb.Timestamp{}, &timestamppb.Timestamp{Seconds: 200, Nanos: 400_000_000}
 	address, cancel, stopped := startVerdictServer(t, func(_ context.Context, request *healthv1.EvaluateRequest) (*healthv1.NodeVerdict, error) {
-		if request.GetNodeId() != "node-a" || !proto.Equal(request.XidFrom, wantFrom) || !proto.Equal(request.XidTo, wantTo) {
-			return nil, status.Error(codes.InvalidArgument, "node_id must be node-a")
+		if request.GetNodeId() != "node-a" || !request.GetIncludeActive() || !proto.Equal(request.XidFrom, wantFrom) || !proto.Equal(request.XidTo, wantTo) {
+			return nil, status.Error(codes.InvalidArgument, "unexpected evaluation request")
 		}
 		return want, nil
 	})
@@ -70,7 +70,7 @@ func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	}
 	defer connection.Close()
 	request := &healthv1.EvaluateRequest{}
-	if decodeErr := protojson.Unmarshal([]byte(`{"node_id":"node-a","xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`), request); decodeErr != nil {
+	if decodeErr := protojson.Unmarshal([]byte(`{"node_id":"node-a","include_active":true,"xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`), request); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -84,9 +84,9 @@ func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		path, body := "/verdict?node_id=node-a&xid_from=1970-01-01T00:00:00Z&xid_to=1970-01-01T01:03:20.4%2B01:00", ""
+		path, body := "/verdict?node_id=node-a&include_active=true&xid_from=1970-01-01T00:00:00Z&xid_to=1970-01-01T01:03:20.4%2B01:00", ""
 		if method == http.MethodPost {
-			path, body = "/verdict", `{"node_id":"node-a","xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`
+			path, body = "/verdict", `{"node_id":"node-a","include_active":true,"xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`
 		}
 		httpRequest, requestErr := http.NewRequestWithContext(ctx, method, "http://"+address+path, strings.NewReader(body))
 		if requestErr != nil {
@@ -146,6 +146,9 @@ func TestVerdictHTTPRejectsMalformedRequestsBeforeEvaluation(t *testing.T) {
 		{http.MethodGet, "/verdict?node_id=a&node_id=b", ""},
 		{http.MethodGet, "/verdict?node_id=%zz", ""},
 		{http.MethodGet, "/verdict?cadence=TYPO", ""},
+		{http.MethodGet, "/verdict?include_active=yes", ""},
+		{http.MethodGet, "/verdict?include_active=true&include_active=false", ""},
+		{http.MethodPost, "/verdict", `{"include_active":"true"}`},
 		{http.MethodPost, "/verdict", `{"unknown":1}`},
 		{http.MethodPost, "/verdict", `{} {}`},
 		{http.MethodPost, "/verdict?node_id=a", `{}`},
