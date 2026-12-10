@@ -347,7 +347,8 @@ const (
 	// but no measurement carried this check's required signals, and from
 	// an Unknown errored verdict, which means the sensor ran and failed.
 	SensorMissing
-	CadenceMismatch // Check is not scheduled for the requested cadence.
+	CadenceMismatch    // Check is not scheduled for the requested cadence.
+	ActiveNotRequested // Active check was not explicitly requested.
 )
 
 var skipReasonNames = map[SkipReason]string{
@@ -356,6 +357,7 @@ var skipReasonNames = map[SkipReason]string{
 	InsufficientHistory:   "INSUFFICIENT_HISTORY",
 	ThresholdUnconfigured: "THRESHOLD_UNCONFIGURED", NoApplicableMeasurement: "NO_APPLICABLE_MEASUREMENT",
 	CadenceMismatch: "CADENCE_MISMATCH", SensorMissing: "SENSOR_MISSING",
+	ActiveNotRequested: "ACTIVE_NOT_REQUESTED",
 }
 
 var skipReasonFromName = map[string]SkipReason{
@@ -364,6 +366,7 @@ var skipReasonFromName = map[string]SkipReason{
 	"INSUFFICIENT_HISTORY":   InsufficientHistory,
 	"THRESHOLD_UNCONFIGURED": ThresholdUnconfigured, "NO_APPLICABLE_MEASUREMENT": NoApplicableMeasurement,
 	"CADENCE_MISMATCH": CadenceMismatch, "SENSOR_MISSING": SensorMissing,
+	"ACTIVE_NOT_REQUESTED": ActiveNotRequested,
 }
 
 func (sr SkipReason) String() string {

@@ -10,13 +10,14 @@ Each request evaluates one node. Optional request fields select the scheduling
 cadence, execution context, node identifier, and Xid time bounds (`xid_from` /
 `xid_to`, `google.protobuf.Timestamp` with at most microsecond precision, window
 `(from, to]`); omission uses the server's
-defaults. All verdict severities are successful responses. An inability to
+defaults. Set `include_active` to `true` to allow eligible active diagnostics
+for that request. All verdict severities are successful responses. An inability to
 produce a verdict is a transport error. HTTP clients use `GET /verdict` with
 optional query parameters or `POST /verdict` with an `EvaluateRequest` JSON body.
 See [agent operation](../docs/agent-mode.md) for request examples and error codes.
 
 The fields follow the current catalog
-[`NodeVerdict` schema](../catalog/health/node-verdict.schema.json), version **0.7**.
+[`NodeVerdict` schema](../catalog/health/node-verdict.schema.json), version **0.8**.
 `schema_version` describes the verdict JSON contract; the `v1` protobuf namespace
 versions the RPC and field-number contract. Clients must check `schema_version`
 before acting. Preserve protobuf field numbers on additive changes; reserve

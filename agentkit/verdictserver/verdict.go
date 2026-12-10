@@ -412,20 +412,31 @@ func invalidRequestError(message string) error {
 	return status.Error(codes.InvalidArgument, message)
 }
 
-func urlQuery(request *http.Request) (map[string]string, error) {
+func urlQuery(request *http.Request) (map[string]any, error) {
 	query, err := url.ParseQuery(request.URL.RawQuery)
 	if err != nil {
 		return nil, fmt.Errorf("invalid request query: %w", err)
 	}
-	values := make(map[string]string, len(query))
+	values := make(map[string]any, len(query))
 	for name, entries := range query {
-		if name != "cadence" && name != "execution_context" && name != "node_id" && name != "xid_from" && name != "xid_to" {
-			return nil, fmt.Errorf("unknown request parameter %q", name)
-		}
 		if len(entries) != 1 {
 			return nil, fmt.Errorf("request parameter %q must occur once", name)
 		}
-		values[name] = entries[0]
+		switch name {
+		case "cadence", "execution_context", "node_id", "xid_from", "xid_to":
+			values[name] = entries[0]
+		case "include_active":
+			switch entries[0] {
+			case "true":
+				values[name] = true
+			case "false":
+				values[name] = false
+			default:
+				return nil, fmt.Errorf("request parameter %q must be true or false", name)
+			}
+		default:
+			return nil, fmt.Errorf("unknown request parameter %q", name)
+		}
 	}
 	return values, err
 }

@@ -29,9 +29,10 @@
 // CheckVerdict is produced per (measurement, matching check) pair, and
 // [health.AggregateNodeVerdict] rolls them into the node verdict.
 //
-// [Catalog.EvaluateAll] evaluates every registered check. Use
-// [Catalog.EvaluateAllWithOptions] with [EvaluationOptions] to request a
-// cadence; checks outside that window are reported as skipped.
+// [Catalog.EvaluateAll] evaluates eligible passive checks. Use
+// [Catalog.EvaluateAllWithOptions] with [EvaluationOptions] to include active
+// checks or request a cadence window. Checks excluded by either option
+// appear in the skipped checks.
 //
 // For checks that remain, registration means a sensor is expected: each
 // yields a result or a skip. A category with no measurement is skipped

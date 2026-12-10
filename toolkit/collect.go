@@ -23,12 +23,15 @@ import (
 const DefaultSensorTimeout = 60 * time.Second
 
 // CollectionOptions configures one collection and evaluation run. Its zero
-// value uses DefaultSensorTimeout and requests no cadence window.
+// value uses DefaultSensorTimeout, skips active checks, and applies no cadence filter.
 type CollectionOptions struct {
-	// Cadence selects the run window; nil evaluates every registered check.
+	// Cadence selects the run window; nil applies no cadence filter.
 	Cadence *health.SchedulingCadence
 	// Timeout bounds each sensor; zero uses DefaultSensorTimeout.
 	Timeout time.Duration
+	// IncludeActive enables evaluation of eligible active checks. Callers
+	// select which sensors to supply, for example with Catalog.RunnableChecks.
+	IncludeActive bool
 }
 
 // Collect runs the provided sensors with the default per-sensor timeout,
@@ -41,7 +44,7 @@ func Collect(cat *catalog.Catalog, sensors ...Sensor) (health.NodeVerdict, error
 
 // CollectWithOptions is [Collect] with per-run collection and evaluation
 // configuration. A zero timeout uses DefaultSensorTimeout; a nil cadence
-// evaluates every registered check. Each sensor is bounded independently and runs sequentially:
+// applies no cadence filter. Each sensor is bounded independently and runs sequentially:
 // if a sensor's Measure does not return within timeout, or returns an
 // error, the failure is degraded into errored measurements (via
 // [Sensor.Errored]) so the catalog fails exactly the dependent checks
@@ -72,7 +75,10 @@ func CollectWithContext(ctx context.Context, cat *catalog.Catalog, opts Collecti
 		all = append(all, group.Measurements...)
 	}
 
-	nv, err := cat.EvaluateAllWithOptions(catalog.EvaluationOptions{Cadence: opts.Cadence}, all...)
+	nv, err := cat.EvaluateAllWithOptions(catalog.EvaluationOptions{
+		Cadence:       opts.Cadence,
+		IncludeActive: opts.IncludeActive,
+	}, all...)
 	if err != nil {
 		return nv, err
 	}
