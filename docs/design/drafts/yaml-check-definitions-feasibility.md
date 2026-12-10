@@ -160,10 +160,11 @@ reasonable fail-closed choice backed by tests. For a third-party file it means
 any author's mistake removes every other check's result. The most common CEL
 mistake, indexing a map without an `in` guard, cannot be caught at load time.
 
-Options: report a per-check evaluation error as an UNKNOWN verdict naming the
-check (for all checks, or only non-NVIDIA ones), and bound CEL cost
-(`cel.CostLimit`, `cel.InterruptCheckFrequency`) so a pathological
-comprehension cannot stall a run. Weighed in
+Decided: every check's evaluation error becomes an UNKNOWN verdict with
+`monitor` for that check alone, with a strict mode that keeps today's abort for
+CI. CEL cost can be bounded the same way (`cel.CostLimit`,
+`cel.InterruptCheckFrequency`) so a pathological comprehension cannot stall a
+run. See
 [Decision: per-check error isolation](#decision-per-check-error-isolation).
 
 ### H4. Static checking of rules
@@ -470,7 +471,10 @@ Bring C (or B) forward if either becomes true:
 
 ## Decision: per-check error isolation
 
-Open; recommendation below. Expands H3.
+Decided: isolate every check's evaluation error as UNKNOWN with `monitor` and
+its own remediation action, with a strict mode for CI and an evaluation-error
+metric. See [Decision](#decision-unknown-with-monitor-for-every-check). Expands
+H3.
 
 ### Today
 
@@ -544,20 +548,38 @@ These reduce how often isolation matters:
    by a `checks test` command. The strongest quality tool for shared packs; AICR
    ships Chainsaw tests for its checks, and OPA has `opa test`.
 
-### Recommendation
+### Decision: UNKNOWN with monitor for every check
 
-Isolate for every check, as UNKNOWN with `monitor` and a distinct remediation
-action (name to be decided, such as `fix_check_definition`), with a strict mode
-for CI and an evaluation-error metric. It keeps the fail-closed stance on
-health (an unassessed node never reads as healthy), stops one rule from erasing
-the verdict, never drains for a definition bug, and needs no schema change.
-The cost is a fleet-wide exit 1 while a broken pack is deployed, which lint and
+Isolate for every check, built-in or from a file, as UNKNOWN with `monitor` and
+a distinct remediation action, with a strict mode for CI and an
+evaluation-error metric. It keeps the fail-closed stance on health (an
+unassessed node never reads as healthy), stops one rule from erasing the
+verdict, never drains for a definition bug, and needs no schema change. The
+cost is a fleet-wide exit 1 while a broken pack is deployed, which lint and
 pack tests should make rare.
 
-### Question that settles it
+- **Strict mode.** An option such as `catalog.WithStrictEvaluation()` keeps
+  today's abort. The catalog's own tests and `checks lint` / `checks test` run
+  with it, so a built-in or pack bug still fails a build rather than reaching a
+  node as UNKNOWN.
+- **The action** is a new `RemediationAction` constant (name to be decided,
+  such as `fix_check_definition`). It is an unqualified NVIDIA action, which
+  fits the [proposed naming rule](#remediation-action-names-proposed).
+- **Not a rule's verdict.** The engine produces it, not a rule, so #272's
+  severity-keyed action overrides do not reach it. It follows whatever is
+  decided for collection-failure actions, the open item under
+  [operator overrides](#decision-operator-overrides-272).
+- **Grouping by author.** The metric's `check_id` attribute carries the
+  namespace (`acme.…`), so a fleet dashboard groups evaluation failures by pack
+  author without a new attribute.
+- **Behavior change.** A node whose evaluation used to abort (exit 2, no
+  verdict) now exits 1 with a partial verdict. Allowed before 1.0, with a
+  changelog line.
 
-Is a fleet-wide UNKNOWN worse, in consumers' eyes, than silently lost coverage?
-If so, choose the skip shape and accept the schema bump.
+Rejected: the skip shape (fails open, hides lost coverage, and needs a verdict
+schema bump), isolation for non-NVIDIA checks only (the same bug behaves
+differently by author), and an operator setting (config surface before anyone
+asks for it; a follow-up if both camps appear).
 
 ## Decision: check ID namespace
 
@@ -1127,7 +1149,9 @@ from the shared schema so check files reuse them later.
 ### Still open
 
 1. **Collection-failure actions.** Whether operators need to change them; if
-   so, through a separate setting for the whole node.
+   so, through a separate setting for the whole node. The evaluation-error
+   verdict follows the same answer
+   ([error isolation](#decision-per-check-error-isolation)).
 
 ## Override and layering: what AICR does
 
@@ -1228,9 +1252,10 @@ What that suggests here:
    ([signal names](#signal-names)) before files ship. Keep the round-trip test,
    through the converters, as a parity gate over every built-in, and record "no
    Go logic keyed on a check ID" as a convention in `AGENTS.md`
-   ([decision](#decision-where-built-in-checks-live)). Before third-party files are
-   supported, settle [per-check error isolation](#decision-per-check-error-isolation)
-   (H3).
+   ([decision](#decision-where-built-in-checks-live)). Before third-party files
+   are supported, isolate per-check evaluation errors as UNKNOWN with `monitor`,
+   with a strict mode, a new remediation action and an evaluation-error metric
+   ([decision](#decision-per-check-error-isolation), H3).
 2. **Signal exposure (P2).** A default `SignalSet` for scalar signals on node,
    GPU and InfiniBand-port entities; value types in collect's signal
    definitions; the remaining collect sensors wired; narrowing for the
@@ -1258,8 +1283,6 @@ config's flat layout, and the first stable schema version (`v1`).
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
-- Per-check evaluation errors: UNKNOWN or skip, and for which checks? See
-  [Decision: per-check error isolation](#decision-per-check-error-isolation).
 - Whether Go extensions must use a namespace. See
   [Decision: check ID namespace](#decision-check-id-namespace).
 - Namespacing signals that consumers expose, narrowing the `collect`
