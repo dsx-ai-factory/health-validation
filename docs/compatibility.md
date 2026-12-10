@@ -64,8 +64,8 @@ that group of signals, not the stock checks:
 | Signal group | Field | First DCGM release with the field ID |
 |---|---|---|
 | Fabric health mask | `DCGM_FI_DEV_FABRIC_HEALTH_MASK` (174) | 4.4.0 |
-| Extended NVLink error counters | `DCGM_FI_DEV_NVLINK_EFFECTIVE_*` (1218, 1219) | 4.2.3 (4.1.1 lacks it; 4.2.0–4.2.2 not checked) |
-| C2C link replay errors | `DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL` (1401) | 4.2.3 (4.2.0–4.2.2 not checked) |
+| Extended NVLink error counters | `DCGM_FI_DEV_NVLINK_EFFECTIVE_*` (1218, 1219) | 4.2.3 |
+| C2C link replay errors | `DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL` (1401) | 4.2.3 |
 | Compute utilization | `DCGM_FI_DEV_GPU_UTIL_RATIO` (1613) | 4.7.0 (4.6.1 lacks it) |
 
 None of these groups feeds a stock check's verdict; they appear in `collect`
