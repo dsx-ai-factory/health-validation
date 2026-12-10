@@ -203,6 +203,16 @@ class PRCounts:
 
 
 @dataclass(frozen=True)
+class OnCall:
+    """Who is on call in the PagerDuty schedule when the digest runs."""
+
+    name: str
+    until: datetime | None
+    email: str = ""
+    slack_id: str = ""
+
+
+@dataclass(frozen=True)
 class Report:
     title: str
     heading: str
@@ -229,6 +239,7 @@ class Report:
     priority_within: int = 0
     # Search qualifier for exactly the open P0/P1 issues, or "" if none is exact.
     priority_query: str = ""
+    on_call: OnCall | None = None
 
     @property
     def needs_attention(self) -> bool:
@@ -1396,7 +1407,22 @@ def to_slack(r: Report) -> dict:
     while limit > 1 and table_chars(tables) > SLACK_TABLE_LIMIT:
         limit -= 1
         tables = table_blocks(r, limit)
-    return {"text": r.heading, "blocks": blocks + tables}
+    blocks += tables
+    if r.on_call:
+        blocks += [{"type": "divider"}, mrkdwn(on_call_line(r, SLACK))]
+    return {"text": r.heading, "blocks": blocks}
+
+
+def on_call_line(r: Report, s: Style) -> str:
+    """For example "📟 On call: @Jane (until Mon Dec 14 08:00 PST)"."""
+    oc = r.on_call
+    assert oc is not None
+    who = f"<@{oc.slack_id}>" if s is SLACK and oc.slack_id else s.text(oc.name)
+    until = ""
+    if oc.until:
+        local = oc.until.astimezone(r.tz)
+        until = f" (until {slack_time(local)} {local:%Z})"
+    return f"📟 On call: {who}{until}"
 
 
 def to_markdown(r: Report) -> str:
@@ -1407,6 +1433,8 @@ def to_markdown(r: Report) -> str:
         out.append(f"### {heading}")
         out += [f"- {line}" for line in lines]
         out.append("")
+    if r.on_call:
+        out += [on_call_line(r, MARKDOWN), ""]
     return "\n".join(out)
 
 
@@ -1717,6 +1745,59 @@ def post_in_thread(
     return started
 
 
+def fetch_on_call(
+    key: str, schedule: str, api_url: str = "https://api.pagerduty.com"
+) -> OnCall | None:
+    """Who is on call in `schedule` now, or None if nobody is."""
+    params = urllib.parse.urlencode(
+        [("schedule_ids[]", schedule), ("earliest", "true"), ("include[]", "users")]
+    )
+    request = urllib.request.Request(
+        f"{api_url.rstrip('/')}/oncalls?{params}",
+        headers={
+            "Accept": "application/vnd.pagerduty+json;version=2",
+            "Authorization": f"Token token={key}",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        oncalls = json.load(response).get("oncalls") or []
+    if not oncalls:
+        return None
+    # One entry per escalation policy level that uses the schedule.
+    first = min(oncalls, key=lambda o: o.get("escalation_level") or 1)
+    user = first["user"]
+    end = first.get("end")
+    return OnCall(
+        name=user.get("name") or user.get("summary", ""),
+        until=parse_time(end) if end else None,
+        email=user.get("email", ""),
+    )
+
+
+def find_on_call(key: str, schedule: str, slack: SlackClient | None) -> OnCall | None:
+    """The on-call person with their Slack ID, warning rather than failing."""
+    try:
+        on_call = fetch_on_call(key, schedule)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        print(f"::warning::Couldn't read the PagerDuty on-call: {e}")
+        return None
+    if on_call and on_call.email and slack:
+        try:
+            user = slack.call(
+                "users.lookupByEmail", {"email": on_call.email}, read=True
+            )["user"]
+            on_call = replace(on_call, slack_id=user["id"])
+        except (
+            RuntimeError,
+            urllib.error.URLError,
+            OSError,
+            ValueError,
+            KeyError,
+        ) as e:
+            print(f"::warning::Couldn't find the on-call person in Slack: {e}")
+    return on_call
+
+
 def status_line(r: Report) -> str:
     """The digest's counts, without any item or login."""
     parts = [f"{len(r.queue)} need action"]
@@ -1769,14 +1850,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     report = collect(client, repo, cfg, now, server_url)
+    slack = SlackClient(bot_token) if bot_token else None
+    pd_key = os.environ.get("PAGERDUTY_API_KEY", "")
+    schedule = os.environ.get("PAGERDUTY_SCHEDULE_ID", "")
+    if pd_key and schedule:
+        report = replace(report, on_call=find_on_call(pd_key, schedule, slack))
 
     webhook = os.environ.get("SLACK_WEBHOOK_URL", "")
     if args.dry_run:
         outcome = "Dry run: not posted to Slack."
     elif not report.needs_attention and not cfg.post_when_empty:
         outcome = "Nothing needs attention: not posted to Slack."
-    elif bot_token:
-        slack = SlackClient(bot_token)
+    elif slack:
         if cfg.thread_title:
             started = post_in_thread(slack, channel, cfg, now, to_slack(report))
             title, _ = thread_title(cfg, now)

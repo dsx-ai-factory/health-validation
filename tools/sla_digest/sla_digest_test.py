@@ -1450,6 +1450,121 @@ class ThreadTest(unittest.TestCase):
         self.assertEqual(read.get_header("Authorization"), "Bearer xoxb-test")
 
 
+def pd_response(*oncalls) -> io.BytesIO:
+    return io.BytesIO(json.dumps({"oncalls": list(oncalls)}).encode())
+
+
+def pd_entry(name: str, level: int = 1, end: str = "2026-12-14T16:00:00Z") -> dict:
+    email = f"{name.split()[0].lower()}@example.com"
+    return {
+        "escalation_level": level,
+        "end": end,
+        "user": {"name": name, "summary": name, "email": email},
+    }
+
+
+class OnCallTest(unittest.TestCase):
+    def setUp(self):
+        self.on_call = sd.OnCall(
+            "Jane <Doe>", datetime(2026, 12, 14, 16, tzinfo=timezone.utc), "j@x"
+        )
+
+    def test_fetches_the_first_escalation_level(self):
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            return pd_response(pd_entry("Second Person", 2), pd_entry("Jane Doe", 1))
+
+        with mock.patch.object(sd.urllib.request, "urlopen", side_effect=urlopen):
+            on_call = sd.fetch_on_call("pd-key", "P123")
+        self.assertEqual(
+            on_call,
+            sd.OnCall(
+                "Jane Doe",
+                datetime(2026, 12, 14, 16, tzinfo=timezone.utc),
+                "jane@example.com",
+            ),
+        )
+        (request,) = requests
+        self.assertEqual(
+            request.full_url,
+            "https://api.pagerduty.com/oncalls?schedule_ids%5B%5D=P123"
+            "&earliest=true&include%5B%5D=users",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Token token=pd-key")
+
+    def test_nobody_on_call(self):
+        with mock.patch.object(
+            sd.urllib.request, "urlopen", return_value=pd_response()
+        ):
+            self.assertIsNone(sd.fetch_on_call("pd-key", "P123"))
+
+    def test_finds_the_slack_user_by_email(self):
+        slack = mock.Mock()
+        slack.call.return_value = {"ok": True, "user": {"id": "U9"}}
+        with mock.patch.object(sd, "fetch_on_call", return_value=self.on_call):
+            on_call = sd.find_on_call("pd-key", "P123", slack)
+        self.assertEqual(on_call.slack_id, "U9")
+        slack.call.assert_called_once_with(
+            "users.lookupByEmail", {"email": "j@x"}, read=True
+        )
+
+    def test_a_failed_slack_lookup_keeps_the_name(self):
+        slack = mock.Mock()
+        slack.call.side_effect = RuntimeError(
+            "Slack users.lookupByEmail failed: users_not_found"
+        )
+        with (
+            mock.patch.object(sd, "fetch_on_call", return_value=self.on_call),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            on_call = sd.find_on_call("pd-key", "P123", slack)
+        self.assertEqual(on_call, self.on_call)
+        self.assertIn(
+            "::warning::Couldn't find the on-call person in Slack", out.getvalue()
+        )
+
+    def test_a_failed_pagerduty_request_only_warns(self):
+        error = sd.urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+        with (
+            mock.patch.object(sd.urllib.request, "urlopen", side_effect=error),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertIsNone(sd.find_on_call("pd-key", "P123", None))
+        self.assertIn(
+            "::warning::Couldn't read the PagerDuty on-call: HTTP Error 401",
+            out.getvalue(),
+        )
+
+    def test_mentions_the_on_call_at_the_end(self):
+        r = dataclasses.replace(
+            report(), on_call=dataclasses.replace(self.on_call, slack_id="U9")
+        )
+        blocks = sd.to_slack(r)["blocks"]
+        self.assertEqual(blocks[-2], {"type": "divider"})
+        self.assertEqual(
+            blocks[-1], sd.mrkdwn("📟 On call: <@U9> (until Mon Dec 14 08:00 PST)")
+        )
+        self.assertTrue(
+            sd.to_markdown(r).endswith(
+                "📟 On call: Jane &lt;Doe&gt; (until Mon Dec 14 08:00 PST)\n"
+            )
+        )
+
+    def test_without_a_slack_id_shows_the_name(self):
+        r = dataclasses.replace(report(), on_call=self.on_call)
+        self.assertEqual(
+            sd.to_slack(r)["blocks"][-1],
+            sd.mrkdwn("📟 On call: Jane &lt;Doe&gt; (until Mon Dec 14 08:00 PST)"),
+        )
+
+    def test_no_on_call_line_without_pagerduty(self):
+        r = report()
+        self.assertNotIn("On call", str(sd.to_slack(r)))
+        self.assertNotIn("On call", sd.to_markdown(r))
+
+
 class MainTest(unittest.TestCase):
     def run_main(self, env: dict, *args: str) -> tuple[int, str, str, mock.Mock]:
         base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
@@ -1511,6 +1626,19 @@ class MainTest(unittest.TestCase):
         self.assertEqual(post.call_args.args[1], "C1")
         webhook.assert_not_called()
         self.assertIn("Started the Slack thread ':thread: Health Validation", out)
+
+    def test_pagerduty_needs_a_key_and_a_schedule(self):
+        base = {"SLA_TEAM_USERS": "alice", "SLACK_BOT_TOKEN": "xoxb-test"}
+        with mock.patch.object(sd, "find_on_call", return_value=None) as find:
+            self.run_main({**base, "PAGERDUTY_API_KEY": "k"}, "--dry-run")
+            find.assert_not_called()
+            self.run_main(
+                {**base, "PAGERDUTY_API_KEY": "k", "PAGERDUTY_SCHEDULE_ID": "P1"},
+                "--dry-run",
+            )
+        key, schedule, slack = find.call_args.args
+        self.assertEqual((key, schedule), ("k", "P1"))
+        self.assertEqual(slack.token, "xoxb-test")
 
     def test_bot_token_needs_a_channel(self):
         env = {"SLA_TEAM_USERS": "alice", "SLACK_BOT_TOKEN": "xoxb-test"}

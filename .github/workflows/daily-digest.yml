@@ -15,6 +15,11 @@ name: Daily Digest
 #   SLACK_DIGEST_CHANNEL_ID     variable: the channel the bot posts in.
 #   SLACK_DIGEST_WEBHOOK_URL    secret: a Slack webhook, used only without a bot
 #                               token. Without either, nothing is posted.
+#   PAGERDUTY_API_KEY           secret: a read-only PagerDuty REST API key.
+#   PAGERDUTY_SCHEDULE_ID       variable: the on-call schedule mentioned at the
+#                               end of the digest. Without both, nobody is
+#                               mentioned. The mention needs the bot scopes
+#                               users:read and users:read.email.
 #
 # The slack-digest environment must allow deployments from main only.
 on:
@@ -56,6 +61,8 @@ jobs:
           SLACK_CHANNEL_ID: ${{ vars.SLACK_DIGEST_CHANNEL_ID }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_DIGEST_WEBHOOK_URL }}
           SLA_TEAM_USERS: ${{ secrets.SLA_TEAM_USERS }}
+          PAGERDUTY_API_KEY: ${{ secrets.PAGERDUTY_API_KEY }}
+          PAGERDUTY_SCHEDULE_ID: ${{ vars.PAGERDUTY_SCHEDULE_ID }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           args=(--config .github/sla.toml)
