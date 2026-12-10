@@ -514,8 +514,8 @@ If so, choose the skip shape and accept the schema bump.
 ## Decision: check ID namespace
 
 Decided: option C, a required publisher namespace for every check that is not
-built in. Expands H7. The spike's loader enforces it; the separator and three
-smaller points are still open (below).
+built in, with `.` as the separator. Expands H7. The spike's loader enforces
+it; three smaller points are still open (below).
 
 ### Today
 
@@ -627,22 +627,44 @@ A dotted ID works end to end in the stock CLI: as a config override key, in
 - **Squatting.** Nobody owns a namespace. Two publishers on one namespace
   collide only on identical IDs, and the load error names both files.
 
+### Separator: `.`
+
+Decided. Every place health-validation itself puts a check ID (verdict JSON and
+proto, the `check_id` metric attribute, the audit's `CHECK_ID` field, YAML
+config keys) accepts either `.` or `/`, so the choice turns on what happens
+downstream:
+
+| Where | `.` | `/` |
+| --- | --- | --- |
+| Kubernetes label or taint value | Valid | Invalid |
+| Kubernetes label, annotation or taint key | Valid in the name part | Valid only as the key's one `prefix/name` |
+| File names, URL paths | Fine | Impossible in a file name; needs encoding in a URL |
+| Dotted-path tools (`helm --set`, Viper-style loaders) | Needs escaping | Fine |
+| `yq`/`jq` path expressions | Needs quoting | Needs quoting |
+| Domain-style namespaces later (`acme.com/...`) | Ambiguous | Natural |
+| Precedent | Ansible Galaxy, OpenTelemetry | Kubernetes keys, Terraform, Docker |
+
+A check ID copied into a Kubernetes label or taint value is a hard failure with
+`/`; escaping a dot is only a nuisance. `.` also keeps the 63-character cap's
+reason (the length of a Kubernetes label value). Neither character is valid in
+a Prometheus metric name or a CEL identifier, so exposed signals need their own
+rule either way ([Decision: measurements and signals](#decision-measurements-and-signals)).
+
+What follows from it:
+
+- The override audit's message text should name the threshold separately
+  rather than joining it with a dot (`acme.cpu_online_floor.min_online_cpus`
+  is hard to read). The `CHECK_ID` and `THRESHOLD_NAME` fields are unaffected.
+- Docs write a check ID in config paths as a quoted key
+  (`checks."acme.gpu_clock_floor"`) where it would otherwise read as nesting.
+
 ### Still open
 
-1. **Separator.** The spike uses `.`, which follows Ansible Galaxy and
-   OpenTelemetry naming and is valid in a Kubernetes label value. It clashes
-   with dotted paths: the audit's message text reads
-   `acme.cpu_online_floor.min_online_cpus` (the `CHECK_ID` field is
-   unaffected), docs write `checks.<id>.<param>`, and tools such as `yq` and
-   `helm --set` split keys on dots. `/` avoids those but is not valid in a
-   Kubernetes label value. Settle it by asking downstream consumers whether any
-   copies `check_id` into a restricted alphabet (labels, annotations, metric
-   names, file names); the same answer keeps or drops the 63-character cap.
-2. **Go path.** Recommend the namespace until 1.0, or require it now, while
+1. **Go path.** Recommend the namespace until 1.0, or require it now, while
    pre-1.0 breaks are cheap.
-3. **One namespace per file.** The spike's rule. Relax it only if a real pack
+2. **One namespace per file.** The spike's rule. Relax it only if a real pack
    needs several.
-4. **NVIDIA packs outside the binary.** If NVIDIA publishes checks outside the
+3. **NVIDIA packs outside the binary.** If NVIDIA publishes checks outside the
    binary, an `nvidia.` pack needs a trust mechanism such as signing, beyond
    the namespace. If not, `nvidia` stays reserved for trusted sources.
 
@@ -707,10 +729,12 @@ hold however many signals are exposed:
 Exposing a signal therefore adds an adapter feed, not a request. An exposed
 signal that no runnable check reads costs nothing. Caveats:
 
-- DCGM's watch list is fixed when the sensor is built, and the stock backend
-  registers every DCGM metric. A comment there says DCGM watches a signal's
-  family only when it is requested; verify that before exposing DCGM fields
-  broadly.
+- The stock backend registers every DCGM metric when it builds the sensor, but
+  registering only allows a metric to be watched. The hostengine watch starts
+  on first read, one family at a time, and only for families with a requested
+  signal (`ensureMetricWatch` in `collect/source/dcgm/metrics.go`). A family
+  then stays watched for the session, so in `serve` it keeps sampling after the
+  first request that needed it.
 - The `collect` subcommand reads whole categories, not required signals. With
   broad exposure it would read every exposed signal in any category with an
   enabled check, so it needs its own narrowing.
@@ -817,12 +841,10 @@ be a second config break with no gain in consistency.
    contain `.`, so the check ID rule does not carry over. A generated name
    inherits its collect ID's prefix, so a consumer sensor whose IDs start with
    a domain NVIDIA uses could collide.
-2. **DCGM watch scope.** Confirm DCGM watches only requested families before
-   exposing its fields broadly.
-3. **The `collect` subcommand.** How it narrows once categories are large, and
+2. **The `collect` subcommand.** How it narrows once categories are large, and
    whether its measurement-shaped export gives way to collect's native IDs.
-4. **Pstate:** pass-through with a declared invalid value, or computed.
-5. **Demand.** There is no list of signals consumers have asked for, so the
+3. **Pstate:** pass-through with a declared invalid value, or computed.
+4. **Demand.** There is no list of signals consumers have asked for, so the
    first version is sized by what the default `SignalSet` can expose rather
    than by requests.
 
@@ -832,9 +854,9 @@ Decided in [#272](https://github.com/dsx-ai-factory/health-validation/issues/272
 extend the config with per-architecture threshold overrides and per-check
 overrides of the operational state and ordered remediation actions. Decided
 here: an action override replaces the actions of all of a check's rules, check
-authors cannot lock their actions, and the override is keyed by severity
-(agreed at first glance; confirm when #272 is designed). Design only; the spike
-has no code for it.
+authors cannot lock their actions, an override cannot drain on WARNING or INFO,
+and the override is keyed by severity (agreed at first glance; confirm when
+#272 is designed). Design only; the spike has no code for it.
 
 ### What #272 settled
 
@@ -844,8 +866,7 @@ has no code for it.
 - Disabling checks stays. Defaults stay in code, fixed thresholds stay fixed,
   and overrides stay logged.
 - Full check definitions in YAML remain a separate decision (this document).
-- Pending with the requester: whether the proposal's `operator` field only
-  describes a rule or changes it.
+- Out of scope: the proposal's `operator` field.
 
 ### How it fits check files
 
@@ -857,11 +878,8 @@ has no code for it.
   a different ladder for `gpu_xid_79` means copying it into a file as
   `acme.gpu_xid_79` and disabling the built-in, which then misses every NVIDIA
   fix. The rule for users: override a built-in to change what it recommends;
-  write your own check to change what it judges.
-- **The `operator` question.** If `operator` only describes the rule, it is
-  documentation. If it changes pass/fail, it is rule authoring and belongs in a
-  check file (disable `gpu_power_limit`, add `acme.gpu_power_limit`), not in a
-  config setting that rewrites a built-in's CEL.
+  write your own check (disable `gpu_power_limit`, add `acme.gpu_power_limit`)
+  to change what it judges.
 
 ### Rule-level actions and drain
 
@@ -875,7 +893,9 @@ Replacing every rule's action runs into the catalog's rule that only CRITICAL
 and UNKNOWN results may recommend drain. 45 built-ins mix WARNING or INFO rules
 with CRITICAL or UNKNOWN ones (every NVLink5 Xid, 74, 154), so a whole-check
 `drain` would put drain on a WARNING rule. `gpu_xid_45` has only INFO and
-WARNING rules, so #272's `drain` example for it is invalid even today.
+WARNING rules, so #272's `drain` example for it is invalid even today. Decided:
+overrides keep the drain rule, so no override drains on a WARNING or INFO
+result.
 
 ### Shape: keyed by severity
 
@@ -914,11 +934,16 @@ checks:
 The config's per-architecture map and action object should be the check file's
 `per_architecture` and `recommended_action`, from one schema (H5), so what an
 operator reads in a check file or the generated reference is what they write.
-Precedence is defined once and applies equally to built-in and file checks,
-for example: the config's per-architecture value, then the config's value, then
-the check's per-architecture value, then the check's default. Threshold
-overrides already reach file checks (`TestConfigCheckFilesAndOverrides`);
-action overrides must too.
+Precedence is defined once and applies equally to built-in and file checks:
+the config's per-architecture value, then the config's value, then the check's
+per-architecture value, then the check's default. That is today's behavior
+with one layer added: a config override already applies on top of the check's
+per-architecture value
+([thresholds.go](../../../catalog/internal/evaluation/thresholds.go)). Each
+per-architecture entry is coerced and bounds-checked like a value, FIXED
+thresholds reject it too, and an unknown architecture key is an error rather
+than a silent no-op. Threshold overrides already reach file checks
+(`TestConfigCheckFilesAndOverrides`); action overrides must too.
 
 ### Remediation-action names (proposed)
 
@@ -939,14 +964,13 @@ from the shared schema so check files reuse them later.
 
 ### Still open
 
-1. **Config shape.** Reserve `recommended_action` under `checks.<id>` (no
-   threshold uses that name) or add a separate `actions:` block.
+1. **Config shape.** Keep `checks.<id>` a flat map of thresholds and reserve
+   `recommended_action` in it (compatible), add a separate `actions:` block, or
+   mirror the check file with `checks.<id>.thresholds` and
+   `checks.<id>.recommended_action` (breaks every config with threshold
+   overrides, loudly, since config decoding is strict).
 2. **Collection-failure actions.** Whether operators need to change them; if
    so, through a separate setting for the whole node.
-3. **Draining on WARNING.** If the requester wants it, that changes the drain
-   rule, not the override syntax.
-4. **Precedence** of threshold overrides, as proposed above.
-5. **`operator`:** the requester's answer.
 
 ## Override and layering: what AICR does
 
@@ -1065,16 +1089,13 @@ What that suggests here:
   See [Decision: where built-in checks live](#decision-where-built-in-checks-live).
 - Per-check evaluation errors: UNKNOWN or skip, and for which checks? See
   [Decision: per-check error isolation](#decision-per-check-error-isolation).
-- Check ID separator (`.` or `/`), and whether Go extensions must use a
-  namespace. See [Decision: check ID namespace](#decision-check-id-namespace).
-- Namespacing signals that consumers expose, DCGM watch scope, narrowing the
-  `collect` subcommand, and pstate's naming. See
+- Whether Go extensions must use a namespace. See
+  [Decision: check ID namespace](#decision-check-id-namespace).
+- Namespacing signals that consumers expose, narrowing the `collect`
+  subcommand, and pstate's naming. See
   [Decision: measurements and signals](#decision-measurements-and-signals).
-- The config shape for action overrides, whether collection-failure actions can
-  be overridden, whether draining on WARNING is wanted, and threshold override
-  precedence. See [Decision: operator overrides (#272)](#decision-operator-overrides-272).
-- Whether #272's `operator` field describes a rule or changes it (with the
-  requester).
+- The config shape for overrides, and whether collection-failure actions can be
+  overridden. See [Decision: operator overrides (#272)](#decision-operator-overrides-272).
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
   new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
