@@ -117,6 +117,12 @@ release may not report that hardware at all.
 | GB200 | not determined | The release notes reviewed do not name a first release |
 | Vera Rubin (VR) | 4.8.0 | PCI IDs listed in 4.8.0. 4.6.0 expanded NVLink coverage for Rubin-class link counts |
 
+Sources: [DCGM release notes](https://docs.nvidia.com/datacenter/dcgm/latest/release-notes/changelog.html)
+(per-release device and platform additions) and DCGM's
+[supported platforms](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#supported-platforms).
+NVIDIA's [CUDA and architecture matrix](https://docs.nvidia.com/datacenter/tesla/drivers/cuda-toolkit-driver-and-architecture-matrix.html)
+lists which driver branch last supports each GPU architecture.
+
 ## Driver compatibility
 
 NVIDIA does not publish a table pairing DCGM releases with driver versions. What
@@ -143,6 +149,15 @@ December 2026:
 | R580 | Long term support | June 2028 |
 | R595 | Production | March 2027 |
 | R620 | Long term support | September 2029 |
+
+Sources: DCGM's
+[Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html)
+(datacenter drivers, R450 floor, `-cuda<N>` package choice, Fabric Manager,
+NSCQ and NVSDM pairing), DCGM's
+[product lifecycle policy](https://github.com/NVIDIA/DCGM/blob/master/docs/support_EOL.md)
+(validation against active driver branches), and NVIDIA's
+[supported drivers and CUDA toolkit versions](https://docs.nvidia.com/datacenter/tesla/drivers/supported-drivers-and-cuda-toolkit-versions.html)
+(branch designations and end-of-life dates, which change over time).
 
 NVIDIA lists only long term support and production branches. The NVML-backed
 checks follow whichever driver the node runs.
