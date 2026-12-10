@@ -114,7 +114,7 @@ release may not report that hardware at all.
 | B200 | 4.1.1 | Individual SKUs were added through 4.5.3 |
 | B300 | 4.4.0 | |
 | GB300 | 4.4.0 | Some SKUs in 4.4.2 |
-| GB200 | not determined | The release notes reviewed do not name a first release |
+| GB200 | 4.2.0 | Listed as "B200 (devId 2941)"; NVIDIA's driver names device ID `0x2941` GB200. NVLink 5 monitoring starts in 4.0.0, and 4.7.0 removed NVLink bit-error-rate diagnostic thresholds that failed healthy GB200 systems |
 | Vera Rubin (VR) | 4.8.0 | PCI IDs listed in 4.8.0. 4.6.0 expanded NVLink coverage for Rubin-class link counts |
 
 Sources: [DCGM release notes](https://docs.nvidia.com/datacenter/dcgm/latest/release-notes/changelog.html)
@@ -122,6 +122,15 @@ Sources: [DCGM release notes](https://docs.nvidia.com/datacenter/dcgm/latest/rel
 [supported platforms](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#supported-platforms).
 NVIDIA's [CUDA and architecture matrix](https://docs.nvidia.com/datacenter/tesla/drivers/cuda-toolkit-driver-and-architecture-matrix.html)
 lists which driver branch last supports each GPU architecture.
+The device ID to product name mapping comes from the
+[open GPU kernel modules name table](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/nvidia/generated/g_nv_name_released.h),
+and DCGM's diagnostic SKU configuration
+([`diag-skus.yaml.in`](https://github.com/NVIDIA/DCGM/blob/master/nvvs/diag-skus.yaml.in))
+shows which device IDs a release recognizes. The 4.2.0 entry is the first
+release whose notes or SKU configuration name `0x2941`; it is absent from the
+4.1.1 SKU configuration. DCGM may enumerate and monitor a GPU through NVML
+before it lists the device in its diagnostic configuration, so treat these
+releases as when support is documented, not as a tested lower bound.
 
 ## Driver compatibility
 
