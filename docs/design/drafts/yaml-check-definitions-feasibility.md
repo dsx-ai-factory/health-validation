@@ -42,8 +42,9 @@ current design assumes checks are compiled-in Go written by NVIDIA:
 
 Each has a contained fix, listed below. Two need model changes: a declarative
 "what this check judges" field (item 2) before third-party Xid and DCGM checks
-are first-class, and a declarative way to expose collect signals to checks
-(item 5), decided in
+are first-class, designed in
+[Decision: declarative coverage](#decision-declarative-coverage), and a
+declarative way to expose collect signals to checks (item 5), decided in
 [Decision: measurements and signals](#decision-measurements-and-signals).
 Separately, operator overrides ([#272](https://github.com/dsx-ai-factory/health-validation/issues/272))
 land first and shape the config side; see
@@ -125,11 +126,12 @@ The engine itself is generic: the only Go logic keyed on a check ID is in
 `catalog/xid` (and `dcgmhealth.IsCheck` in the `collect` subcommand), and the
 [built-ins decision](#decision-where-built-in-checks-live) rules it out, so the
 fix has to remove it rather than work around it. The generated families have
-four couplings:
+five couplings:
 
 | Coupling | Where | Effect on a YAML check |
 | --- | --- | --- |
 | Catch-all coverage | `builtinCovered` (Xid), `covered(system, code)` (DCGM) from Go tables | A code a YAML check covers is also reported by `gpu_xid_unknown` / `dcgm_health_unknown_*`. |
+| DCGM per-system maps hold listed codes only | `split` in `Set`, called by the toolkit adapter during collection | A YAML check on an unlisted DCGM code never sees it in `dcgm_<system>_codes`; it lands only in `dcgm_unknown_codes`. |
 | Per-check event scoping | `checkScopes` map by check ID ([scope.go](../../../catalog/xid/scope.go)) | A YAML check's `observed_values.events` holds every code's events. The code comments this as a known shortcut. |
 | Derived value depends on check table | `subXidCodeCounts` counts only sub-components with Go sub-code checks (`hasSubXidCodeChecks`) | A YAML per-subcode check for a subtype the Go table does not list always sees zero. |
 | Rule literals mirror Go decoder keys | Xid 74 group keys (`fabric_reset`, `ecc`, ...), Xid 154 action codes (`"0x1"`), sub-code labels (`"149.4"`) | Correct only while YAML rules and Go decoders agree; drift is caught only by tests. |
@@ -148,8 +150,9 @@ rather than a Go table keyed by its ID, for example:
 Coverage, scoping, and the sub-code derivation then read the registered
 definitions. This is the same idea as `xid.Accumulator{CoveredCodes:
 map[checkID][]code}` on `spike/xid-accumulator-v2`, moved from the accumulator's
-Go configuration into the check, where a file can carry it. It should land
-with or after the accumulator work, since both change who owns coverage.
+Go configuration into the check, where a file can carry it. It works with
+today's `DerivedSignaler` or with accumulators; see
+[Decision: declarative coverage](#decision-declarative-coverage).
 
 ### H3. One bad rule takes down the node's verdict
 
@@ -316,6 +319,131 @@ needs unscoped data.
 A template or matrix construct in the file format (one entry expanded per code)
 is possible but not recommended at first. Anchors cover the sharing, and an
 embedded template language is the part of Helm everyone regrets.
+
+## Decision: declarative coverage
+
+Decided: coverage is designed to work under either derivation mechanism,
+today's `DerivedSignaler` or the accumulators that design 0002
+([#318](https://github.com/dsx-ai-factory/health-validation/pull/318),
+[#302](https://github.com/dsx-ai-factory/health-validation/pull/302)) proposes,
+so it does not wait on that choice. Open: the declaration's shape, overlap with
+built-ins, and which checks claim codes, recommended below. Expands H2.
+
+### What coverage drives
+
+| Use | Reads | Today |
+| --- | --- | --- |
+| Xid per-check scoping of `observed_values` | The check's own coverage | `checkScopes[req.CheckID]` |
+| Xid catch-all counts (`unknown_xid_counts`, `informational_xid_counts`) | Every registered check's coverage | `builtinCovered` |
+| Xid sub-code counts | Every registered check's coverage | `hasSubXidCodeChecks` over `nvlink5SubXidCodes` |
+| DCGM per-system codes and `dcgm_unknown_codes` | Every registered check's coverage | `split` → `covered(system, code)`, inside `Set` |
+
+The DCGM row is worse than double reporting. `split` keeps only listed codes in
+each `dcgm_<system>_codes` map and moves the rest to `dcgm_unknown_codes`, so a
+YAML check on an unlisted code never sees it in the system's map, the signal
+every DCGM code check indexes. It also runs inside `Set`, which the toolkit
+adapter calls during collection, before any check is known.
+
+### The declaration (recommended)
+
+A `covers` field on `CheckDefinition`, and in files: a map from a coverage key
+to a list of values, where each key belongs to a domain.
+
+```yaml
+- id: acme.gpu_xid_999
+  category: xid
+  covers:
+    xid_codes: [999]
+- id: acme.dcgm_health_pcie_999
+  category: pcie
+  covers:
+    dcgm_pcie_codes: [999]
+```
+
+- Keys: `xid_codes`, `xid_subcodes` (`"149.4"`), and one `dcgm_<system>_codes`
+  per DCGM system, named after the signal it narrows.
+- The domain that owns a key validates its values at registration (format and
+  range, not membership in a Go table, so a consumer can cover a subtype the
+  decode table does not list). A key no domain owns is a registration error.
+- Built-ins declare their coverage the same way. `checkScopes`,
+  `builtinCovered` and DCGM's `covered` then derive from registered
+  definitions, which removes the Go logic keyed on check IDs
+  ([built-ins decision](#decision-where-built-in-checks-live)). The generators
+  still use their tables to build the checks.
+- The catch-alls declare nothing.
+- The name follows `CoveredCodes` in #302 and avoids collect's "claims".
+- The Go type of the values (strings in a canonical spelling, or scalars) is
+  decided with the schema.
+
+### Which checks claim (recommended)
+
+Every registered check, whether or not it applies to the node: disabled,
+architecture-skipped and experimental checks still claim their codes, as
+today. A code outside a check's architectures is not expected on that node,
+and disabling a check should not bring its code back as "unknown".
+
+### Overlap with a built-in (recommended)
+
+Additive. A consumer's `acme.gpu_xid_79` and the built-in `gpu_xid_79` both
+report; to replace the built-in, the operator disables it, and lint warns about
+the overlap. Shadowing would be the silent replacement the
+[namespace decision](#decision-check-id-namespace) exists to prevent. This
+answers 0002's open question the way #302 behaves today.
+
+### Scoping reads the check's own declaration
+
+`scope.Request` (internal) gains the check's `covers` beside its ID, and the
+Xid scoper narrows events to them. A check without `covers` keeps seeing every
+code, as today. This needs neither `Host` nor an accumulator, so it is the same
+under both mechanisms.
+
+### DCGM keeps every code
+
+`Set` stops splitting: each `dcgm_<system>_codes` map holds every code DCGM
+reported, and `dcgm_unknown_codes` is computed at evaluation from the coverage
+index, leaving out the codes that repeat an Xid (`xidCodes`, a fixed mapping,
+not keyed on a check). Built-in rules index one code each, so they behave the
+same. A DCGM check's `observed_values` then shows the whole system's codes; a
+DCGM scoper can narrow them later if that is noise.
+
+### How the index reaches the derivation
+
+The uses that read every registered check's coverage run inside a derivation.
+The catalog builds one coverage index from the registered definitions, kept up
+to date on each `Register`, and hands it over through whichever mechanism is in
+place:
+
+| | `DerivedSignaler` + `Host` (today) | Accumulators (0002, #302) |
+| --- | --- | --- |
+| Hand-over | A field on `health.Host`, which `DerivedSignals(host)` already receives | The catalog fills the index of each accumulator that declares coverage keys, through an optional interface; accumulators still see declarations, not checks |
+| Validating keys | A separate registry of coverage keys, since nothing registers derivers | The accumulator that consumes a key is its registry |
+| A declared key with no consumer | Caught only through that registry | Registration error, extending 0002's guardrail on derived signals |
+| DCGM | DCGM measurements become `DerivedSignaler`s | A DCGM accumulator refines its three measurement types |
+| Public surface added | A `Host` field and the key registry | The optional interface; `CoveredCodes` goes |
+| Extra change | None | Replace `CoveredCodes` (below) |
+
+Either way:
+
+- The index belongs to one catalog, never a global: `serve` builds a catalog
+  per request and tests build many.
+- It changes signal values, not keys, so the derived-key stability rule and
+  collection planning are unaffected.
+- Single-check `Evaluate` receives it too, from the catalog's `Host` or from
+  the accumulator.
+
+Under the current mechanism this is the second fact on `Host`, after the
+driver version, and a second registry beside the derivations. Under 0002 it
+takes the place of `CoveredCodes`, which rule 2 removes anyway, since it is Go
+configuration keyed by check ID. If #302 merges with `CoveredCodes`, replacing
+it is a pre-1.0 Go API break; if not, it can be dropped from #302.
+
+### Still open
+
+- Confirm the three recommendations above.
+- The Go type of `covers` values.
+- Whether DCGM checks need a scoper once their maps carry every code.
+- The Xid section's idea of scoping events before rules run, so per-code
+  checks share one rule. Deferred: it changes evaluation semantics.
 
 ## Decision: where built-in checks live
 
@@ -1262,9 +1390,12 @@ What that suggests here:
    `collect` subcommand; pass-through signals moved out of the Go measurement
    structs ([decision](#decision-measurements-and-signals)). It comes before P3
    because it widens what every check file can read.
-3. **Declarative Xid and DCGM coverage (P3).** Make what a check judges a field
-   on the check (H2), with or after the accumulator work. This removes the Go
-   logic keyed on check IDs, including `dcgmhealth.IsCheck` in the `collect`
+3. **Declarative Xid and DCGM coverage (P3).** A `covers` field on the check
+   (H2), with the scoper reading the check's own declaration, DCGM keeping
+   every code, and a per-catalog coverage index handed to the derivations
+   through `Host` or accumulators, whichever is in place
+   ([decision](#decision-declarative-coverage)). This removes the Go logic
+   keyed on check IDs, including `dcgmhealth.IsCheck` in the `collect`
    subcommand.
 4. **Built-ins (P4).** Once the schema reaches beta and P3 has landed, move the
    18 hand-written built-ins to embedded YAML (`go:embed`, loaded as trusted),
@@ -1280,6 +1411,8 @@ config's flat layout, and the first stable schema version (`v1`).
 
 ## Open questions
 
+- Coverage: the `covers` shape, overlap with built-ins, and which checks claim
+  codes. See [Decision: declarative coverage](#decision-declarative-coverage).
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
