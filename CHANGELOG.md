@@ -698,6 +698,20 @@ Changes to behavior and APIs outside the
   outage. Either could turn short flaps into a long outage and a false
   CRITICAL. ([#321](https://github.com/dsx-ai-factory/health-validation/pull/321))
 
+## [catalog/v0.3.3] and [toolkit/v0.3.3] - 2026-12-09
+
+Patch release on the v0.3 line, following v0.3.2.
+
+### Changes
+
+- Relicensed under the Apache License 2.0, replacing the NVIDIA Software and
+  Model Evaluation License. Backport of [#174](https://github.com/dsx-ai-factory/health-validation/pull/174). ([#425](https://github.com/dsx-ai-factory/health-validation/pull/425))
+
+### Fixes
+
+- The Xid and RDMA link-flap journal reads no longer use `journalctl --grep`,
+  kernel journal lines are filtered in Go instead. Backport of [#154](https://github.com/dsx-ai-factory/health-validation/pull/154). ([#407](https://github.com/dsx-ai-factory/health-validation/pull/407))
+
 ## [catalog/v0.3.2] and [toolkit/v0.3.2] - 2026-11-05
 
 Patch release on the v0.3 line, following v0.3.1.
@@ -847,6 +861,8 @@ and documentation-only changes are omitted.
 
 [Unreleased]: https://github.com/dsx-ai-factory/health-validation/compare/v0.4.0...main
 [v0.4.0]: https://github.com/dsx-ai-factory/health-validation/tree/v0.4.0
+[catalog/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.3
+[toolkit/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.3
 [catalog/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.2
 [toolkit/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.2
 [catalog/v0.3.1]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.1
