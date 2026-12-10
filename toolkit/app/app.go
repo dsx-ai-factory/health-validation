@@ -321,6 +321,8 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		"evaluate checks whose scheduling cadence covers this window (CONTINUOUS, PROLOG, MAINTENANCE); omit to run every registered check")
 	executionContextFlag := fs.String("execution-context", health.TenantGuest.String(),
 		"execution context used to select checks (OPERATOR_INFRA, TENANT_GUEST, OUT_OF_BAND)")
+	var checkFiles checkFilesFlag
+	fs.Var(&checkFiles, "checks", checkFilesUsage)
 	registerXidTimeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitError
@@ -346,6 +348,9 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 	// metrics settings are in hand even on the discovery-failure path below,
 	// which is exactly the outcome worth publishing.
 	cfg, err := loadOptionalConfig(*configPath)
+	if err == nil {
+		err = cfg.loadCheckFiles(checkFiles...)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
@@ -797,6 +802,9 @@ func loadOptionalConfig(path string) (*Config, error) {
 // default is used. A nil cfg means no config file: built-ins only, default
 // timeout. arch and driverVersion are what discovery found about the node.
 func buildCatalog(cfg *Config, customChecks []health.CheckDefinition, arch string, driverVersion health.DriverVersion, executionContext health.ExecutionContext) (*catalog.Catalog, time.Duration, error) {
+	if cfg != nil {
+		customChecks = append(slices.Clone(customChecks), cfg.fileChecks...)
+	}
 	// register adds the caller-supplied checks to a freshly built catalog.
 	// Classification is passed through untouched; registration fails only on
 	// the catalog's own validation or a duplicate ID.

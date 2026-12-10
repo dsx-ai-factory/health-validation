@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -51,12 +52,18 @@ import (
 //	  enabled: true
 //	  endpoint: http://127.0.0.1:44318
 type Config struct {
-	Checks                   map[string]map[string]any `yaml:"checks"`
-	DisabledChecks           []string                  `yaml:"disabled_checks"`
-	Experimental             ExperimentalConfig        `yaml:"experimental"`
-	Metrics                  MetricsConfig             `yaml:"metrics"`
-	DCGMHealth               DCGMHealthConfig          `yaml:"dcgm_health"`
-	CollectionTimeoutSeconds int                       `yaml:"collection_timeout_seconds"`
+	Checks         map[string]map[string]any `yaml:"checks"`
+	DisabledChecks []string                  `yaml:"disabled_checks"`
+	// CheckFiles names YAML check files (see catalog/checkfile) whose
+	// definitions extend the built-in catalog. A relative path is resolved
+	// against the config file's directory. SPIKE.
+	CheckFiles []string `yaml:"check_files"`
+	// fileChecks holds the definitions CheckFiles and --checks loaded.
+	fileChecks               []health.CheckDefinition
+	Experimental             ExperimentalConfig `yaml:"experimental"`
+	Metrics                  MetricsConfig      `yaml:"metrics"`
+	DCGMHealth               DCGMHealthConfig   `yaml:"dcgm_health"`
+	CollectionTimeoutSeconds int                `yaml:"collection_timeout_seconds"`
 }
 
 // ExperimentalConfig opts in to experimental checks, which are off by default
@@ -222,6 +229,16 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if err := cfg.DCGMHealth.validate(path); err != nil {
 		return nil, err
+	}
+	paths := make([]string, len(cfg.CheckFiles))
+	for i, p := range cfg.CheckFiles {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(filepath.Dir(path), p)
+		}
+		paths[i] = p
+	}
+	if err := cfg.loadCheckFiles(paths...); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	return &cfg, nil
 }

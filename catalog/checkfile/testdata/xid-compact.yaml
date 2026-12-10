@@ -1,0 +1,107 @@
+# Four built-in Xid checks written by hand with YAML anchors, one from each
+# generated family: critical, critical with its own message, warning, and
+# NVLink5 Fatal/Nonfatal. The test asserts each matches the Go-generated
+# definition exactly. "x-" keys are ignored by the loader and exist only to
+# hold anchors.
+apiVersion: health-validation/v1alpha1
+kind: CheckSet
+metadata:
+  name: xid-compact-example
+
+x-xid:
+  base: &xid_base
+    category: xid
+    provenance: nvidia
+    maturity_level: stable
+    execution_class: PASSIVE
+    execution_contexts: [OPERATOR_INFRA, TENANT_GUEST]
+    scheduling_cadence: CONTINUOUS
+    condition_scope: NODE
+    required_signals: [gpu_id, pci_address, xid_counts, events]
+    thresholds:
+      occurrences:
+        value: 1
+        value_type: INT64
+        category: DEFAULT
+        unit: count
+        description: Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire.
+  architectures:
+    all: &all_architectures [A100, H100, H200, B200, B300, GB200, GB300, VR]
+    blackwell_rubin: &blackwell_rubin_architectures [B200, B300, GB200, GB300, VR]
+  actions:
+    reset_and_service: &reset_and_service
+      operational_state: drain
+      remediation_actions: [reset_gpu, service_required]
+    restart_os_and_service: &restart_os_and_service
+      operational_state: drain
+      remediation_actions: [restart_os, service_required]
+    restart_app: &restart_app
+      operational_state: monitor
+      remediation_actions: [restart_app]
+
+checks:
+  - <<: *xid_base
+    id: gpu_xid_46
+    name: GPU Xid 46 (GPU stopped processing)
+    description: Detects NVRM Xid 46 in the system journal within the collection window.
+    architectures: *all_architectures
+    recommended_action: *reset_and_service
+    rules:
+      - expression: 46 in xid_counts && xid_counts[46] >= occurrences
+        severity: CRITICAL
+        message: "GPU Xid 46 detected: GPU stopped processing."
+
+  - <<: *xid_base
+    id: gpu_xid_79
+    name: GPU Xid 79 (GPU has fallen off the bus)
+    description: Detects NVRM Xid 79 in the system journal within the collection window.
+    architectures: *all_architectures
+    recommended_action: *restart_os_and_service
+    rules:
+      - expression: 79 in xid_counts && xid_counts[79] >= occurrences
+        severity: CRITICAL
+        message: "GPU Xid 79 detected: GPU has fallen off the bus and is inaccessible over PCIe. Restart the host. Review system and kernel PCI event logs; contact support for further investigation."
+
+  - <<: *xid_base
+    id: gpu_xid_13
+    name: GPU Xid 13 Warning
+    description: Detects warning-class NVRM Xid 13 in the system journal within the collection window.
+    architectures: *all_architectures
+    recommended_action: *restart_app
+    rules:
+      - expression: 13 in xid_counts && xid_counts[13] >= occurrences
+        severity: WARNING
+        message: "GPU Xid 13 detected: application-level error. Restart the faulting application."
+
+  # NVLink5 codes replace the base thresholds and signals; a merge key is
+  # shallow, so the whole map is restated.
+  - <<: *xid_base
+    id: gpu_xid_145
+    name: GPU Xid 145 (NVLink RLW error)
+    description: Detects NVRM Xid 145 in the system journal within the collection window, differentiated by the Fatal/Nonfatal severity NVRM assigns each occurrence.
+    architectures: *blackwell_rubin_architectures
+    required_signals: [gpu_id, pci_address, xid_counts, fatal_xid_counts, events]
+    thresholds:
+      fatal_occurrences:
+        value: 1
+        value_type: INT64
+        category: DEFAULT
+        unit: count
+        description: Fatal occurrences on one GPU within the collection window that trigger the CRITICAL rule.
+      nonfatal_occurrences:
+        value: 1
+        value_type: INT64
+        category: DEFAULT
+        unit: count
+        description: Nonfatal occurrences on one GPU within the collection window that trigger the WARNING rule.
+    rules:
+      - expression: 145 in fatal_xid_counts && fatal_xid_counts[145] >= fatal_occurrences
+        severity: CRITICAL
+        message: "GPU Xid 145 detected: NVLink RLW error (Fatal)."
+        recommended_action: *reset_and_service
+      - expression: >-
+          145 in xid_counts
+          && xid_counts[145] > (145 in fatal_xid_counts ? fatal_xid_counts[145] : 0)
+          && xid_counts[145] - (145 in fatal_xid_counts ? fatal_xid_counts[145] : 0) >= nonfatal_occurrences
+        severity: WARNING
+        message: "GPU Xid 145 detected: NVLink RLW error (Nonfatal)."

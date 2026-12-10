@@ -1,0 +1,30 @@
+# A private Xid check on a code the built-in catalog does not know. It needs
+# no Go, but nothing tells the Xid catch-all checks that this code is now
+# covered.
+apiVersion: health-validation/v1alpha1
+kind: CheckSet
+metadata:
+  name: acme-xid
+checks:
+  - id: acme_gpu_xid_999
+    name: ACME GPU Xid 999
+    description: Detects vendor Xid 999 in the system journal within the collection window.
+    category: xid
+    maturity_level: stable
+    architectures: [GB200]
+    execution_contexts: [OPERATOR_INFRA, TENANT_GUEST]
+    required_signals: [gpu_id, pci_address, xid_counts, events]
+    thresholds:
+      occurrences:
+        value: 1
+        value_type: INT64
+        category: DEFAULT
+        unit: count
+        description: Occurrences on one GPU that fire the check.
+    recommended_action:
+      operational_state: drain
+      remediation_actions: [reset_gpu, service_required]
+    rules:
+      - expression: 999 in xid_counts && xid_counts[999] >= occurrences
+        severity: CRITICAL
+        message: "GPU ${gpu_id} logged Xid 999."

@@ -1,0 +1,40 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "checkfile",
+    srcs = [
+        "checkfile.go",
+        "marshal.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/health-validation/catalog/checkfile",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//catalog/health",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
+
+go_test(
+    name = "checkfile_test",
+    srcs = [
+        "checkfile_test.go",
+        "typedcel_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    deps = [
+        ":checkfile",
+        "//catalog",
+        "//catalog/cpu",
+        "//catalog/dcgmhealth",
+        "//catalog/gpu",
+        "//catalog/health",
+        "//catalog/infiniband",
+        "//catalog/node",
+        "//catalog/nvlink",
+        "//catalog/pcie",
+        "//catalog/xid",
+        "@com_github_google_cel_go//cel",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

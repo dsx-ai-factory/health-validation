@@ -56,6 +56,8 @@ func (a *App) serve(ctx context.Context, args []string, stderr io.Writer) int {
 	nodeID := fs.String("node-id", a.nodeID, "default node identifier")
 	cadenceFlag := fs.String("cadence", "", "default cadence window (CONTINUOUS, PROLOG, MAINTENANCE)")
 	contextFlag := fs.String("execution-context", health.TenantGuest.String(), "default execution context")
+	var checkFiles checkFilesFlag
+	fs.Var(&checkFiles, "checks", checkFilesUsage)
 	registerXidTimeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitError
@@ -83,6 +85,9 @@ func (a *App) serve(ctx context.Context, args []string, stderr io.Writer) int {
 		return fail(err)
 	}
 	cfg, err := loadOptionalConfig(*configPath)
+	if err == nil {
+		err = cfg.loadCheckFiles(checkFiles...)
+	}
 	if err != nil {
 		return fail(err)
 	}

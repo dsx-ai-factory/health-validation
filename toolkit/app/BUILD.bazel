@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "app.go",
         "backend_linux.go",
+        "checkfiles.go",
         "backend_other.go",
         "collect.go",
         "config.go",
@@ -20,6 +21,7 @@ go_library(
     deps = [
         "//agentkit/verdictserver",
         "//catalog",
+        "//catalog/checkfile",
         "//catalog/dcgmhealth",
         "//catalog/health",
         "//collect",
@@ -116,6 +118,7 @@ go_test(
         "app_test.go",
         "backend_lifecycle_linux_test.go",
         "backend_linux_test.go",
+        "checkfiles_test.go",
         "collect_test.go",
         "config_test.go",
         "dcgm_health_linux_test.go",

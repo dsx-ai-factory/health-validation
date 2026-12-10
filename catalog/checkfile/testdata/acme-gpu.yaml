@@ -1,0 +1,31 @@
+# A private extension: checks built only from signals the stock binary
+# already collects, so no Go and no custom build.
+apiVersion: health-validation/v1alpha1
+kind: CheckSet
+metadata:
+  name: acme-gpu-extras
+  description: Example private checks that read built-in GPU signals.
+checks:
+  - id: acme_gpu_power_limit_floor
+    name: ACME GPU Enforced Power Limit Floor
+    description: Warns when a GPU's enforced power limit is below the fleet's contracted floor.
+    category: gpu
+    maturity_level: stable
+    architectures: [H100, GB200]
+    execution_contexts: [OPERATOR_INFRA]
+    required_signals: [gpu_id, enforced_power_limit_w]
+    thresholds:
+      min_enforced_power_limit_w:
+        value: 600
+        value_type: FLOAT64
+        value_min: 1
+        category: DEFAULT
+        unit: W
+        description: Contracted minimum enforced power limit.
+    rules:
+      - expression: enforced_power_limit_w < min_enforced_power_limit_w
+        severity: WARNING
+        message: "GPU ${gpu_id}: enforced power limit ${enforced_power_limit_w} W is below ${min_enforced_power_limit_w} W."
+        recommended_action:
+          operational_state: monitor
+          remediation_actions: [acme_open_ticket]
