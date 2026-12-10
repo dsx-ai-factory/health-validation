@@ -48,6 +48,8 @@ are first-class, and a declarative way to expose collect signals to checks
 Separately, operator overrides ([#272](https://github.com/dsx-ai-factory/health-validation/issues/272))
 land first and shape the config side; see
 [Decision: operator overrides (#272)](#decision-operator-overrides-272).
+Built-in checks stay Go at first, held to the file format by a parity gate; see
+[Decision: where built-in checks live](#decision-where-built-in-checks-live).
 
 ## What the spike shows
 
@@ -120,8 +122,10 @@ packs are shared.
 ### H2. Xid and DCGM logic keyed on Go tables
 
 The engine itself is generic: the only Go logic keyed on a check ID is in
-`catalog/xid` (and `dcgmhealth.IsCheck` in the `collect` subcommand). But the
-generated families have four couplings:
+`catalog/xid` (and `dcgmhealth.IsCheck` in the `collect` subcommand), and the
+[built-ins decision](#decision-where-built-in-checks-live) rules it out, so the
+fix has to remove it rather than work around it. The generated families have
+four couplings:
 
 | Coupling | Where | Effect on a YAML check |
 | --- | --- | --- |
@@ -238,7 +242,9 @@ Possible (the round trip proves the data survives), but:
   them.
 - Generated reference docs read the registered catalog, so they are unaffected.
 
-Whether to move them at all is weighed in
+Decided: built-ins stay Go for now, with a parity gate and no Go logic keyed on
+a check ID, and the 18 hand-written ones move once the schema reaches beta and
+H2 has landed. See
 [Decision: where built-in checks live](#decision-where-built-in-checks-live).
 
 ### H10. Shared packs
@@ -297,6 +303,9 @@ Options for the built-in Xid set:
 - **X3. Keep the built-in Xid set in Go** and use YAML only for extensions. No
   churn. H2 still has to be fixed for custom Xid checks either way.
 
+X3 holds for now: built-ins stay Go until the move to option C, when X1 or X2 is
+chosen ([decision](#decision-where-built-in-checks-live)).
+
 A further option, independent of these: once a check declares its codes (H2),
 the engine could scope signals before evaluating rules, so every per-code check
 shares one rule (`size(events) >= occurrences`). That is more compact, but it
@@ -309,10 +318,12 @@ embedded template language is the part of Helm everyone regrets.
 
 ## Decision: where built-in checks live
 
-Open; recommendation below. The choice is not binary: generated families are
-about three quarters of the catalog (109 Xid and 38 DCGM health checks, against
-18 hand-written ones), so "built-ins in YAML" splits into all or only the
-hand-written ones.
+Decided: option A, with a parity gate and no Go logic keyed on a check ID, then
+option C once the schema reaches beta and H2 has landed. See
+[Decision](#decision-a-now-c-later). The choice is not binary: generated
+families are about three quarters of the catalog (109 Xid and 38 DCGM health
+checks, against 18 hand-written ones), so "built-ins in YAML" splits into all
+or only the hand-written ones.
 
 ### Option A: YAML for extensions only
 
@@ -397,26 +408,65 @@ pack version on the verdict.
 - If checks always ship with the binary, moving them buys mostly readability
   and dogfooding, which a cheaper route gets most of.
 
-### Recommendation
+### Decision: A now, C later
 
-Start with A, plus two rules that capture most of B's benefit:
+Built-in checks stay Go, under two rules that capture most of B's benefit:
 
 1. **Parity gate.** A CI test that every built-in round-trips through the file
    format to an identical definition, so a built-in the format cannot express
-   fails the build. `TestBuiltinChecksRoundTrip` already is this test.
-2. **No Go-only shortcuts.** No Go logic keyed on a check ID. This forces H2's
-   declarative coverage to exist for everyone, which is the real damage two
-   authoring paths could do.
+   fails the build. `TestBuiltinChecksRoundTrip` already is this test. With the
+   [dedicated schema](#a-dedicated-schema) it runs through the versioned
+   converters, so it tests them too.
+2. **No Go logic keyed on a check ID.** This forces H2's declarative coverage
+   to exist for everyone, which is the real damage two authoring paths could
+   do.
 
 Move to C once the schema reaches beta and H2 has landed. Decide Xid and DCGM
-health then, by who maintains those tables and whether separately shipped
-packs are wanted.
+health then (X1, X2 or X3 in [The Xid checks](#the-xid-checks)), by who
+maintains those tables and whether separately shipped packs are wanted.
 
-### Questions that settle it
+### What rule 2 costs today
 
-- Will contributors who do not write Go (hardware experts, PMs) edit built-in
-  checks or thresholds?
-- Does anyone downstream want NVIDIA check updates without a new binary?
+Every piece of Go keyed on a check ID belongs to the generated families, and
+all of it is H2 or next to it:
+
+- **Xid scoping.** `ScopeObservedValues` in
+  [`catalog/xid/scope.go`](../../../catalog/xid/scope.go) switches on the
+  check ID and looks it up in `checkScopes`.
+- **Catch-all coverage.** `gpu_xid_unknown`, `gpu_xid_informational` and
+  `dcgm_health_unknown_*` find what other checks cover in Go tables
+  (`builtinCovered`, `covered(system, code)`).
+- **Sub-code counts.** `subXidCodeCounts` counts only sub-components with Go
+  sub-code checks.
+- **The `collect` subcommand.** It leaves out DCGM health checks, which only
+  `run` and `serve` evaluate, through `dcgmhealth.IsCheck(id)`, a set of IDs
+  ([`toolkit/app/app.go`](../../../toolkit/app/app.go)). It can key on the
+  check's required signals instead.
+
+The IDs the app writes on its own verdicts (`architecture_discovery`,
+`collection_source_busy`) are not checks, and nothing branches on them. So
+rule 2 costs nothing beyond H2's declarative coverage plus the `collect`
+change.
+
+### How it fits the other decisions
+
+- **Compatibility after 1.0** does not bind built-ins, under A or C. They ship
+  in the binary, so each release can rewrite them to the newest schema
+  version. Only NVIDIA packs shipped outside the binary would have to keep
+  loading in older versions.
+- **Namespace.** Built-ins stay unqualified with provenance `nvidia` under any
+  option. Whether NVIDIA ships packs outside the binary is the open question
+  both decisions share.
+
+### When to revisit
+
+Bring C (or B) forward if either becomes true:
+
+- Contributors who do not write Go (hardware experts, PMs) edit built-in checks
+  or thresholds.
+- Someone downstream wants NVIDIA check updates without a new binary. That also
+  needs a pack version on the verdict, since `catalog_version` is the module
+  version compiled into the binary.
 
 ## Decision: per-check error isolation
 
@@ -1175,8 +1225,10 @@ What that suggests here:
    safe defaults (H1), load-time coverage in the app and typed CEL (H4), `--checks` (files or directories, repeatable),
    `check_files:` in config, [namespaced IDs](#decision-check-id-namespace)
    (H7), and `health-validation checks lint|list`. Rename every catalog signal
-   ([signal names](#signal-names)) before files ship. Keep the round-trip test
-   as a parity gate over every built-in. Before third-party files are
+   ([signal names](#signal-names)) before files ship. Keep the round-trip test,
+   through the converters, as a parity gate over every built-in, and record "no
+   Go logic keyed on a check ID" as a convention in `AGENTS.md`
+   ([decision](#decision-where-built-in-checks-live)). Before third-party files are
    supported, settle [per-check error isolation](#decision-per-check-error-isolation)
    (H3).
 2. **Signal exposure (P2).** A default `SignalSet` for scalar signals on node,
@@ -1186,10 +1238,14 @@ What that suggests here:
    structs ([decision](#decision-measurements-and-signals)). It comes before P3
    because it widens what every check file can read.
 3. **Declarative Xid and DCGM coverage (P3).** Make what a check judges a field
-   on the check (H2), with or after the accumulator work.
-4. **Built-ins (P4).** Per the [decision](#decision-where-built-in-checks-live):
-   if adopted, move the 18 hand-written built-ins to embedded YAML (`go:embed`,
-   loaded as trusted); for Xid and DCGM choose X1, X2 or X3.
+   on the check (H2), with or after the accumulator work. This removes the Go
+   logic keyed on check IDs, including `dcgmhealth.IsCheck` in the `collect`
+   subcommand.
+4. **Built-ins (P4).** Once the schema reaches beta and P3 has landed, move the
+   18 hand-written built-ins to embedded YAML (`go:embed`, loaded as trusted),
+   option C of the [decision](#decision-where-built-in-checks-live). The factory
+   functions become wrappers or go (H9). Choose X1, X2 or X3 for Xid and DCGM
+   health then.
 5. **Packs (P5).** Distribution and integrity (H10), pack metadata on verdicts,
    override profiles, and `SignalSet`s for consumers' own sensors.
 
@@ -1199,8 +1255,9 @@ config's flat layout, and the first stable schema version (`v1`).
 
 ## Open questions
 
-- Should NVHV's own checks move to YAML at all, or only the extension path?
-  See [Decision: where built-in checks live](#decision-where-built-in-checks-live).
+- Does anyone downstream want NVIDIA check updates without a new binary? That
+  would bring the move of built-ins to YAML forward. See
+  [Decision: where built-in checks live](#decision-where-built-in-checks-live).
 - Per-check evaluation errors: UNKNOWN or skip, and for which checks? See
   [Decision: per-check error isolation](#decision-per-check-error-isolation).
 - Whether Go extensions must use a namespace. See
