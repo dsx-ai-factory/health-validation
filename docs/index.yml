@@ -19,6 +19,9 @@ navigation:
       - page: Integrating into a GPU cluster
         path: integration.md
         slug: integration
+      - page: DCGM and driver compatibility
+        path: compatibility.md
+        slug: compatibility
       - page: Remediation Actions
         path: remediation.md
         slug: remediation
