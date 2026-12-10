@@ -96,11 +96,9 @@ evaluate something it does not support.
 
 Health Validation does not yet check either version at startup, so a release
 that is too old shows up as per-signal collection errors, not as a single clear
-message. [Issue #417](https://github.com/dsx-ai-factory/health-validation/issues/417)
-tracks evaluated prerequisites, including a minimum hostengine version, and
-[issue #354](https://github.com/dsx-ai-factory/health-validation/issues/354)
-tracks reporting a missing DCGM 4 installation as a skip instead of a
-collection failure.
+message. Likewise, a node with no DCGM 4 installed reports a collection
+failure (UNKNOWN) for the DCGM-backed checks, not a skip. Inspect each check's
+error details to tell a missing or too-old DCGM from a hardware fault.
 
 ## GPU architecture support
 
