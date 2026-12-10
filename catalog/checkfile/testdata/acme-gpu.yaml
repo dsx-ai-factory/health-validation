@@ -4,9 +4,10 @@ apiVersion: health-validation/v1alpha1
 kind: CheckSet
 metadata:
   name: acme-gpu-extras
+  namespace: acme
   description: Example private checks that read built-in GPU signals.
 checks:
-  - id: acme_gpu_power_limit_floor
+  - id: acme.gpu_power_limit_floor
     name: ACME GPU Enforced Power Limit Floor
     description: Warns when a GPU's enforced power limit is below the fleet's contracted floor.
     category: gpu

@@ -14,12 +14,17 @@
 //	kind: CheckSet
 //	metadata:
 //	  name: acme-gpu-extras
+//	  namespace: acme
 //	checks:
-//	  - id: acme_gpu_clock_capped
+//	  - id: acme.gpu_clock_capped
 //	    ...
 //
 // Top-level keys starting with "x-" are ignored, so a file can hold YAML
 // anchors that its checks merge with "<<".
+//
+// Check IDs are "<namespace>.<name>". Unqualified IDs belong to the built-in
+// catalog, which never uses the separator, so no later built-in can take an
+// ID a file already uses.
 package checkfile
 
 import (
@@ -28,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -41,10 +47,48 @@ const APIVersion = "health-validation/v1alpha1"
 // KindCheckSet is a document that carries check definitions.
 const KindCheckSet = "CheckSet"
 
+// NamespaceSeparator separates a check ID's namespace from its name.
+const NamespaceSeparator = "."
+
+// MaxIDLength caps a check ID at the length of a Kubernetes label value.
+const MaxIDLength = 63
+
+var (
+	idNamespace = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+	idName      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+// reservedNamespaces may be declared only by a [Trusted] document.
+var reservedNamespaces = map[string]bool{"nvidia": true}
+
 // Metadata describes one document.
 type Metadata struct {
-	Name        string `yaml:"name" json:"name"`
+	Name string `yaml:"name" json:"name"`
+	// Namespace qualifies every check ID in the document. Only a [Trusted]
+	// document may omit it.
+	Namespace   string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+}
+
+// SplitID returns a check ID's namespace (empty for an unqualified ID) and
+// name, or an error if the ID breaks the grammar: an optional namespace of
+// lowercase letters, digits and inner hyphens, one separator, and a
+// lowercase snake_case name.
+func SplitID(id string) (namespace, name string, err error) {
+	if len(id) > MaxIDLength {
+		return "", "", fmt.Errorf("check ID %q is longer than %d characters", id, MaxIDLength)
+	}
+	namespace, name, qualified := strings.Cut(id, NamespaceSeparator)
+	if !qualified {
+		namespace, name = "", id
+	}
+	if qualified && !idNamespace.MatchString(namespace) {
+		return "", "", fmt.Errorf("check ID %q: namespace must be lowercase letters, digits and inner hyphens", id)
+	}
+	if !idName.MatchString(name) {
+		return "", "", fmt.Errorf("check ID %q: name must be lowercase snake_case after at most one %q", id, NamespaceSeparator)
+	}
+	return namespace, name, nil
 }
 
 // Definition is one parsed check and where it came from.
@@ -67,17 +111,19 @@ type options struct {
 // Option configures [Parse].
 type Option func(*options)
 
-// Trusted lets definitions declare NVIDIA provenance. Without it, a check
-// that omits provenance is Private and one that declares NVIDIA is
-// rejected: Provenance's zero value is NVIDIA, and the verdict reports
-// nvidia_endorsed from it, so an operator's file must not be able to claim
-// it by leaving the field out.
+// Trusted marks the source as the built-in catalog: its definitions may
+// declare NVIDIA provenance, use unqualified IDs, and use a reserved
+// namespace. Without it, a check that omits provenance is Private and one
+// that declares NVIDIA is rejected: Provenance's zero value is NVIDIA, and
+// the verdict reports nvidia_endorsed from it, so an operator's file must
+// not be able to claim it by leaving the field out.
 func Trusted() Option { return func(o *options) { o.trusted = true } }
 
 // Parse decodes every document in data. source names the data in errors.
-// It rejects unknown fields, an unsupported apiVersion or kind, and any
-// definition that fails [health.CheckDefinition.Validate]. CEL compilation
-// and duplicate IDs are checked when the definitions are registered.
+// It rejects unknown fields, an unsupported apiVersion or kind, a check ID
+// outside the document's namespace, and any definition that fails
+// [health.CheckDefinition.Validate]. CEL compilation, duplicate IDs, and
+// whether dependencies name registered checks are left to registration.
 func Parse(source string, data []byte, opts ...Option) ([]Set, error) {
 	var o options
 	for _, opt := range opts {
@@ -116,6 +162,7 @@ func parseDocument(source string, doc *yaml.Node, o options) (Set, error) {
 	var set Set
 	var apiVersion, kind string
 	var checks *yaml.Node
+	metadataLine := root.Line
 	for i := 0; i < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
 		at := fmt.Sprintf("%s:%d", source, key.Line)
@@ -125,6 +172,7 @@ func parseDocument(source string, doc *yaml.Node, o options) (Set, error) {
 		case key.Value == "kind":
 			kind = value.Value
 		case key.Value == "metadata":
+			metadataLine = key.Line
 			if err := decodeStrict(value, &set.Metadata); err != nil {
 				return Set{}, fmt.Errorf("%s: metadata: %w", at, err)
 			}
@@ -145,10 +193,13 @@ func parseDocument(source string, doc *yaml.Node, o options) (Set, error) {
 	if checks == nil || checks.Kind != yaml.SequenceNode {
 		return Set{}, fmt.Errorf("%s:%d: checks must be a list", source, root.Line)
 	}
+	if err := checkNamespace(set.Metadata.Namespace, o); err != nil {
+		return Set{}, fmt.Errorf("%s:%d: metadata.namespace: %w", source, metadataLine, err)
+	}
 
 	for i, node := range checks.Content {
 		at := fmt.Sprintf("%s:%d", source, node.Line)
-		cd, err := decodeCheck(node, o)
+		cd, err := decodeCheck(node, set.Metadata.Namespace, o)
 		if err != nil {
 			return Set{}, fmt.Errorf("%s: checks[%d]: %w", at, i, err)
 		}
@@ -157,10 +208,24 @@ func parseDocument(source string, doc *yaml.Node, o options) (Set, error) {
 	return set, nil
 }
 
+func checkNamespace(namespace string, o options) error {
+	switch {
+	case namespace == "" && !o.trusted:
+		return errors.New("required: unqualified check IDs belong to the built-in catalog")
+	case namespace == "":
+		return nil
+	case !idNamespace.MatchString(namespace):
+		return fmt.Errorf("%q must be lowercase letters, digits and inner hyphens", namespace)
+	case reservedNamespaces[namespace] && !o.trusted:
+		return fmt.Errorf("%q is reserved", namespace)
+	}
+	return nil
+}
+
 // decodeCheck converts one YAML check to JSON and decodes it through the
 // definition's JSON tags and enum unmarshalers, rejecting unknown fields
 // at every level.
-func decodeCheck(node *yaml.Node, o options) (health.CheckDefinition, error) {
+func decodeCheck(node *yaml.Node, namespace string, o options) (health.CheckDefinition, error) {
 	var raw map[string]any
 	if err := node.Decode(&raw); err != nil {
 		return health.CheckDefinition{}, err
@@ -168,6 +233,16 @@ func decodeCheck(node *yaml.Node, o options) (health.CheckDefinition, error) {
 	id, _ := raw["id"].(string)
 	if id == "" {
 		return health.CheckDefinition{}, errors.New("id is required")
+	}
+	got, _, err := SplitID(id)
+	if err != nil {
+		return health.CheckDefinition{}, err
+	}
+	if got != namespace {
+		if namespace == "" {
+			return health.CheckDefinition{}, fmt.Errorf("check %q: a document without metadata.namespace holds only unqualified IDs", id)
+		}
+		return health.CheckDefinition{}, fmt.Errorf("check %q: ID must be %s%s<name>", id, namespace, NamespaceSeparator)
 	}
 
 	switch p, set := raw["provenance"]; {
@@ -189,6 +264,11 @@ func decodeCheck(node *yaml.Node, o options) (health.CheckDefinition, error) {
 	}
 	if err := cd.Validate(); err != nil {
 		return health.CheckDefinition{}, err
+	}
+	for _, dep := range cd.Dependencies {
+		if _, _, err := SplitID(dep); err != nil {
+			return health.CheckDefinition{}, fmt.Errorf("check %q: dependencies: %w", id, err)
+		}
 	}
 	return cd, nil
 }

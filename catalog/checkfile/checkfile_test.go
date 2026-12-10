@@ -5,6 +5,7 @@ package checkfile_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,16 +99,17 @@ func TestProvenance(t *testing.T) {
 	defs := parseFile(t, "acme-gpu.yaml")
 	assert.Equal(t, health.Private, defs[0].Provenance, "omitted provenance must not read as NVIDIA")
 
-	_, err := checkfile.Parse("x.yaml", mustRead(t, "xid-compact.yaml"))
+	claimed := strings.Replace(string(mustRead(t, "acme-gpu.yaml")), "category: gpu", "category: gpu\n    provenance: nvidia", 1)
+	_, err := checkfile.Parse("x.yaml", []byte(claimed))
 	assert.ErrorContains(t, err, "provenance nvidia is reserved")
 }
 
 func TestStrictErrorsNameTheLine(t *testing.T) {
 	doc := `apiVersion: health-validation/v1alpha1
 kind: CheckSet
-metadata: {name: typo}
+metadata: {name: typo, namespace: acme}
 checks:
-  - id: typo_check
+  - id: acme.typo_check
     category: gpu
     required_signals: [gpu_id]
     rules:
@@ -130,7 +132,7 @@ func TestPrivateCheckExtendsCatalog(t *testing.T) {
 	register(t, c, parseFile(t, "acme-gpu.yaml"))
 
 	m := gpu.GPUMeasurement{GPUID: "GPU-1", EnforcedPowerLimitW: 500}
-	v, err := c.Evaluate("acme_gpu_power_limit_floor", m)
+	v, err := c.Evaluate("acme.gpu_power_limit_floor", m)
 	require.NoError(t, err)
 	assert.Equal(t, health.Warning, v.Severity)
 	assert.False(t, v.NVIDIAEndorsed)
@@ -155,7 +157,7 @@ func TestCustomXidCodeIsStillReportedUnknown(t *testing.T) {
 		},
 		EventCount: 2,
 	}
-	custom, err := c.Evaluate("acme_gpu_xid_999", m)
+	custom, err := c.Evaluate("acme.gpu_xid_999", m)
 	require.NoError(t, err)
 	assert.Equal(t, health.Critical, custom.Severity)
 	assert.Len(t, custom.ObservedValues["events"], 2, "unscoped: the custom check also reports Xid 13's event")
@@ -193,7 +195,7 @@ func TestCELTypeErrorsSurfaceAtEvaluation(t *testing.T) {
 	c := catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra))
 	require.NoError(t, c.Register(sets[0].Checks[0].Check), "registration accepts double < string")
 
-	_, err = c.Evaluate("acme_gpu_power_limit_floor", gpu.GPUMeasurement{GPUID: "GPU-1", EnforcedPowerLimitW: 500})
+	_, err = c.Evaluate("acme.gpu_power_limit_floor", gpu.GPUMeasurement{GPUID: "GPU-1", EnforcedPowerLimitW: 500})
 	assert.ErrorContains(t, err, "no such overload")
 
 	// Mixed int/double comparison is fine at runtime.
@@ -203,9 +205,82 @@ func TestCELTypeErrorsSurfaceAtEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	c = catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra))
 	require.NoError(t, c.Register(sets[0].Checks[0].Check))
-	v, err := c.Evaluate("acme_gpu_power_limit_floor", gpu.GPUMeasurement{GPUID: "GPU-1", EnforcedPowerLimitW: 500})
+	v, err := c.Evaluate("acme.gpu_power_limit_floor", gpu.GPUMeasurement{GPUID: "GPU-1", EnforcedPowerLimitW: 500})
 	require.NoError(t, err)
 	assert.Equal(t, health.Warning, v.Severity)
+}
+
+// A file's check IDs carry its namespace, so a later built-in, which is
+// never qualified, cannot take an ID a file already uses.
+func TestCheckIDNamespace(t *testing.T) {
+	doc := func(namespace, id string, deps []string) []byte {
+		meta := "{name: ids}"
+		if namespace != "" {
+			meta = fmt.Sprintf("{name: ids, namespace: %s}", namespace)
+		}
+		depsYAML, err := json.Marshal(deps)
+		require.NoError(t, err)
+		return fmt.Appendf(nil, `apiVersion: health-validation/v1alpha1
+kind: CheckSet
+metadata: %s
+checks:
+  - id: %q
+    category: cpu
+    dependencies: %s
+    required_signals: [online_cpu_count]
+    rules:
+      - expression: "false"
+        severity: WARNING
+        recommended_action: {operational_state: monitor}
+`, meta, id, depsYAML)
+	}
+
+	for _, tc := range []struct {
+		name, namespace, id, wantErr string
+		deps                         []string
+		trusted                      bool
+	}{
+		{name: "qualified", namespace: "acme", id: "acme.gpu_clock_floor", deps: []string{"gpu_count", "acme-corp.other_check"}},
+		{name: "hyphenated namespace", namespace: "acme-corp", id: "acme-corp.gpu_clock_floor"},
+		{name: "longest ID", namespace: "acme", id: "acme." + strings.Repeat("x", 58)},
+		{name: "built-in file", id: "gpu_clock_floor", trusted: true},
+		{name: "reserved namespace in a trusted file", namespace: "nvidia", id: "nvidia.gpu_clock_floor", trusted: true},
+		{name: "no namespace", id: "gpu_clock_floor", wantErr: "metadata.namespace: required"},
+		{name: "unqualified ID", namespace: "acme", id: "gpu_clock_floor", wantErr: "ID must be acme.<name>"},
+		{name: "another namespace", namespace: "acme", id: "other.gpu_clock_floor", wantErr: "ID must be acme.<name>"},
+		{name: "qualified ID in a built-in file", id: "acme.gpu_clock_floor", trusted: true, wantErr: "holds only unqualified IDs"},
+		{name: "reserved namespace", namespace: "nvidia", id: "nvidia.gpu_clock_floor", wantErr: `"nvidia" is reserved`},
+		{name: "uppercase namespace", namespace: "Acme", id: "Acme.gpu_clock_floor", wantErr: "lowercase letters, digits and inner hyphens"},
+		{name: "uppercase name", namespace: "acme", id: "acme.GPU_clock_floor", wantErr: "lowercase snake_case"},
+		{name: "two separators", namespace: "acme", id: "acme.gpu.clock_floor", wantErr: "lowercase snake_case"},
+		{name: "hyphenated name", namespace: "acme", id: "acme.gpu-clock-floor", wantErr: "lowercase snake_case"},
+		{name: "too long", namespace: "acme", id: "acme." + strings.Repeat("x", 59), wantErr: "longer than 63"},
+		{name: "malformed dependency", namespace: "acme", id: "acme.gpu_clock_floor", deps: []string{"GPU Count"}, wantErr: "dependencies:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []checkfile.Option
+			if tc.trusted {
+				opts = append(opts, checkfile.Trusted())
+			}
+			sets, err := checkfile.Parse("ids.yaml", doc(tc.namespace, tc.id, tc.deps), opts...)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.id, sets[0].Checks[0].Check.ID)
+		})
+	}
+}
+
+// Built-in IDs are never qualified; that is what keeps them from colliding
+// with a file's.
+func TestBuiltinIDsAreUnqualified(t *testing.T) {
+	for _, cd := range catalog.New().List(catalog.Filter{}) {
+		namespace, _, err := checkfile.SplitID(cd.ID)
+		require.NoError(t, err)
+		assert.Empty(t, namespace, cd.ID)
+	}
 }
 
 func mustRead(t *testing.T, name string) []byte {

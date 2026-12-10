@@ -5,8 +5,9 @@ apiVersion: health-validation/v1alpha1
 kind: CheckSet
 metadata:
   name: acme-xid
+  namespace: acme
 checks:
-  - id: acme_gpu_xid_999
+  - id: acme.gpu_xid_999
     name: ACME GPU Xid 999
     description: Detects vendor Xid 999 in the system journal within the collection window.
     category: xid
