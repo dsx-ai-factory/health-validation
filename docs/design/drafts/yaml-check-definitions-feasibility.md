@@ -195,13 +195,11 @@ of the file contract, and it exposes today's enum spellings, which mix cases
 numbers through `float64` (an `int64` threshold above 2^53 would lose precision),
 and `timeout` would be nanoseconds.
 
-Recommend a dedicated versioned schema (`apiVersion: .../v1alpha1`, `kind:
-CheckSet`) converted to `health.CheckDefinition`, in the style of Kubernetes
-versioned types, so the Go struct and the file can evolve separately. AICR's
-policy is a ready model: file-format version separate from the release version,
-additive-only within a version, and unknown versions rejected (see below). It would
-accept enums case-insensitively and durations as strings, and generate a JSON
-Schema for editor completion.
+Decided: a dedicated versioned schema converted to `health.CheckDefinition`,
+enum values accepted in any case, and a config that mirrors the check file and
+gains an `apiVersion`. After 1.0, files and configs written for an older
+version keep loading. See
+[Decision: file format and compatibility](#decision-file-format-and-compatibility).
 
 ### H6. Empty and absent differ
 
@@ -848,6 +846,117 @@ be a second config break with no gain in consistency.
    first version is sized by what the default `SignalSet` can expose rather
    than by requests.
 
+## Decision: file format and compatibility
+
+Decided: check files get a dedicated versioned schema, enum values are accepted
+in any case, and the config mirrors the check file's layout and gains an
+`apiVersion`. After 1.0, files and configs written for an older version keep
+loading. Expands H5. Design only; the spike still decodes through the Go
+struct's JSON tags.
+
+### A dedicated schema
+
+The spike decodes YAML to JSON to `health.CheckDefinition` through the struct's
+JSON tags. In production that would:
+
+- tie the file format to the Go struct, so a change to either changes both;
+- turn every number into a float64 on the way: a threshold's `Value` and
+  `PerArchitecture` entries are `any`, so an `int64` above 2^53 changes before
+  validation sees it;
+- expose internal fields such as `timeout`, a `time.Duration` (nanoseconds in
+  JSON) that nothing in the catalog reads;
+- leave `apiVersion` without meaning.
+
+Instead, versioned types in `catalog/` (about five for `v1alpha1`: check set,
+check, threshold, rule, action) are decoded straight from YAML and converted to
+`health.CheckDefinition`, and back for export. Two small shared types, a
+threshold value with optional `per_architecture` and an action, are what the
+config imports; the toolkit may import the catalog. A JSON Schema generated from
+the types serves editors, and a frozen-baseline test fails on an incompatible
+change, as in AICR. `timeout` is left out. The schema keeps an empty list
+distinct from an absent value (H6).
+
+### Compatibility after 1.0
+
+Dropping support for a schema version after 1.0 needs a major release, so the
+default is that every version keeps loading:
+
+- **Each version converts straight to `CheckDefinition`**, as Kubernetes
+  versioned types do, with no chain through intermediate versions.
+- **Defaults belong to the version.** If a later version changes a default, an
+  older version's converter keeps applying the old one, so a file's meaning
+  never changes while it still loads.
+- **A frozen corpus per version.** Example files for every supported version
+  must load to identical definitions, beside that version's frozen JSON Schema.
+  The round-trip test becomes one test per version.
+- **Only the newest version is written.** Export never produces an older
+  format.
+- **Pre-1.0 versions can go.** `v1alpha1` and any betas can be dropped before
+  1.0 without a major release.
+
+A file depends on more than its structure, so its vocabulary has to stay
+compatible too: signal names, categories, architectures, remediation actions,
+CEL functions, and what the loader accepts. After 1.0 each of these only grows,
+or a rename keeps an alias (CEL can declare an old signal name as an alias of
+the new one). It follows that:
+
+- the signal rename and typed CEL (H4) land before 1.0;
+- a validation rule added after 1.0 applies only to newer schema versions, or
+  only warns on older ones; otherwise it rejects files that used to load.
+
+### Enum spelling
+
+Values are matched in any case, and stored and exported in the wire spelling,
+in check files and the config alike. Decoding is case-sensitive today
+(`unmarshalEnum` in `catalog/health/enum.go`), and the wire spelling is mixed:
+UPPERCASE for severity, cadence, execution contexts, condition scope, execution
+class and threshold types; lowercase for check category, provenance, maturity
+and operational state. Accepting any case spares authors from remembering which
+is which and costs nothing to keep forever, while the stored model and every
+export keep one spelling. Architecture keys in `per_architecture` match the
+same way, so `GB200` and `gb200` in one map is an error. A formatter can rewrite
+hand-written files to the canonical spelling.
+
+Rejected: exact spellings only (a trap for authors), a casing used only in
+files (a second vocabulary to keep compatible forever), and changing the wire
+(breaks the verdict JSON and proto for a cosmetic gain).
+
+### Config layout
+
+The config mirrors the check file and gains an `apiVersion` (names to be
+decided):
+
+```yaml
+apiVersion: health-validation/v1alpha1
+kind: Config
+checks:
+  gpu_power_limit:
+    thresholds:
+      expected_power_limit_w: {value: 1200, per_architecture: {GB300: 1400}}
+  gpu_xid_144:
+    recommended_action:
+      CRITICAL: {operational_state: drain, remediation_actions: [reset_gpu, service_required]}
+disabled_checks: [gpu_xid_13]
+```
+
+- A threshold value is a scalar or a list, or a mapping
+  `{value, per_architecture}`. No threshold type is a map, so the forms cannot
+  be confused.
+- New per-check settings go beside `thresholds` after 1.0 without colliding
+  with threshold names. A flat map with reserved keys would make every new
+  setting a possible break, and so a major release.
+- The config's `apiVersion` lets a later layout change go through per-version
+  conversion like check files rather than a major release. The config still
+  ships with the binary.
+- Until 1.0, today's flat layout keeps loading with a deprecation warning that
+  names the new path, and it is removed before 1.0. Proposed mechanism: a
+  config without `apiVersion` is read in the old layout and one with it in the
+  new layout, so no key has to be guessed.
+
+Rejected: the flat map with a reserved `recommended_action` key, and a
+separate `actions:` block, which keeps today's configs working but spreads one
+check's tuning over several blocks.
+
 ## Decision: operator overrides (#272)
 
 Decided in [#272](https://github.com/dsx-ai-factory/health-validation/issues/272):
@@ -931,9 +1040,12 @@ checks:
 
 ### One schema for files and config
 
-The config's per-architecture map and action object should be the check file's
-`per_architecture` and `recommended_action`, from one schema (H5), so what an
-operator reads in a check file or the generated reference is what they write.
+The config's per-architecture map and action object are the check file's
+`per_architecture` and `recommended_action`, from one schema, and the config's
+layout mirrors the check file
+([Decision: file format and compatibility](#decision-file-format-and-compatibility)),
+so what an operator reads in a check file or the generated reference is what
+they write.
 Precedence is defined once and applies equally to built-in and file checks:
 the config's per-architecture value, then the config's value, then the check's
 per-architecture value, then the check's default. That is today's behavior
@@ -964,12 +1076,7 @@ from the shared schema so check files reuse them later.
 
 ### Still open
 
-1. **Config shape.** Keep `checks.<id>` a flat map of thresholds and reserve
-   `recommended_action` in it (compatible), add a separate `actions:` block, or
-   mirror the check file with `checks.<id>.thresholds` and
-   `checks.<id>.recommended_action` (breaks every config with threshold
-   overrides, loudly, since config decoding is strict).
-2. **Collection-failure actions.** Whether operators need to change them; if
+1. **Collection-failure actions.** Whether operators need to change them; if
    so, through a separate setting for the whole node.
 
 ## Override and layering: what AICR does
@@ -1057,12 +1164,15 @@ What that suggests here:
 ## Suggested shape and phasing
 
 0. **Operator overrides (P0, #272).** Per-architecture threshold overrides and
-   severity-keyed action overrides in the config, audited, with shapes taken
-   from the shared schema
-   ([decision](#decision-operator-overrides-272)). Independent of check files.
+   severity-keyed action overrides, audited
+   ([decision](#decision-operator-overrides-272)), in the config's new layout
+   under a config `apiVersion`, with the flat layout deprecated
+   ([decision](#decision-file-format-and-compatibility)). Creates the shared
+   threshold-value and action types in `catalog/`. Independent of check files.
 1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
-   dependency), strict decoding, safe defaults (H1), load-time coverage in the
-   app and typed CEL (H4), `--checks` (files or directories, repeatable),
+   dependency) with converters, a frozen corpus per version, and a generated
+   JSON Schema with a frozen baseline; strict decoding with enums in any case;
+   safe defaults (H1), load-time coverage in the app and typed CEL (H4), `--checks` (files or directories, repeatable),
    `check_files:` in config, [namespaced IDs](#decision-check-id-namespace)
    (H7), and `health-validation checks lint|list`. Rename every catalog signal
    ([signal names](#signal-names)) before files ship. Keep the round-trip test
@@ -1083,6 +1193,10 @@ What that suggests here:
 5. **Packs (P5).** Distribution and integrity (H10), pack metadata on verdicts,
    override profiles, and `SignalSet`s for consumers' own sensors.
 
+**Before 1.0.** These cannot change afterwards without a major release, so they
+land first: the signal rename, typed CEL, the check ID grammar, removal of the
+config's flat layout, and the first stable schema version (`v1`).
+
 ## Open questions
 
 - Should NVHV's own checks move to YAML at all, or only the extension path?
@@ -1094,8 +1208,8 @@ What that suggests here:
 - Namespacing signals that consumers expose, narrowing the `collect`
   subcommand, and pstate's naming. See
   [Decision: measurements and signals](#decision-measurements-and-signals).
-- The config shape for overrides, and whether collection-failure actions can be
-  overridden. See [Decision: operator overrides (#272)](#decision-operator-overrides-272).
+- Whether collection-failure actions can be overridden. See
+  [Decision: operator overrides (#272)](#decision-operator-overrides-272).
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
   new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
