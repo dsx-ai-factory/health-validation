@@ -140,7 +140,8 @@ mistake, indexing a map without an `in` guard, cannot be caught at load time.
 Options: report a per-check evaluation error as an UNKNOWN verdict naming the
 check (for all checks, or only non-NVIDIA ones), and bound CEL cost
 (`cel.CostLimit`, `cel.InterruptCheckFrequency`) so a pathological
-comprehension cannot stall a run.
+comprehension cannot stall a run. Weighed in
+[Decision: per-check error isolation](#decision-per-check-error-isolation).
 
 ### H4. Static checking of rules
 
@@ -376,6 +377,97 @@ packs are wanted.
   checks or thresholds?
 - Does anyone downstream want NVIDIA check updates without a new binary?
 
+## Decision: per-check error isolation
+
+Open; recommendation below. Expands H3.
+
+### Today
+
+Two errors can escape one check's evaluation: a CEL runtime error (missing map
+key, a type mismatch not caught statically, division by zero, overflow, a
+non-boolean result) and a threshold resolution error (rare, since overrides are
+validated at config load). Either aborts the whole batch
+([evaluate.go](../../../catalog/internal/evaluation/evaluate.go),
+`check %q rule %q: %w`): `run` exits 2 with empty stdout and publishes no
+metrics, and `serve` returns a server error. Every other check's result is lost.
+
+Two batch-level errors should stay fatal whatever is decided: an ambiguous
+measurement (sensor wiring) and an accumulator fault (a Go bug).
+
+### Why YAML makes it urgent
+
+- File authors have no unit tests. Typed CEL (H4) moves type errors to load
+  time, but errors that depend on the data (missing key, index out of range,
+  division by zero) cannot be caught statically.
+- Those errors are often deterministic across a fleet. The spike's
+  `xid_counts[999] >= 1` fails on every healthy node, because healthy nodes are
+  the ones without key 999. One pack bug removes every node's verdict at once.
+
+### Question 1: what an isolated failure looks like
+
+| Shape | Severity effect | Exit | Schema change | Problem |
+| --- | --- | --- | --- | --- |
+| Status quo: abort | none (no verdict) | 2 | none | One bad rule erases every result, fleet-wide. |
+| UNKNOWN + drain (the collection-failure shape) | counts | 1 | none | Collection failures recommend `drain` because the cause is on the node. A definition bug is not, so this drains the fleet. |
+| UNKNOWN + monitor + its own remediation action | counts | 1 | none: `remediation_actions` is an open string set on the wire | Every node reads UNKNOWN and exits 1 until the pack is fixed; consumers keying on exit code see a fleet "unhealthy". |
+| Skip with a new reason (such as `EVALUATION_FAILED`) | excluded | 0 if the rest pass | new `SkipReason` value: verdict schema 0.8, proto enum, and `toolkit/verdictproto` rejects unknown enum values | Fails open: coverage silently shrinks, the "zero skipped checks means full coverage" misread. |
+
+UNKNOWN with monitor is the honest shape. The node was not assessed for that
+condition, and UNKNOWN already means "could not determine" here. It does not
+recommend draining a node not known to be faulty, and the wire format is
+unchanged. The skip avoids a fleet-wide alarm but hides lost coverage; the
+choice is between fearing false alarms and fearing false negatives.
+
+### Question 2: who gets isolation
+
+- **Every check.** A partial verdict beats none, for built-ins too. A strict mode
+  (for example `catalog.WithStrictEvaluation()`) keeps today's abort for CI and
+  the catalog's own tests, so a built-in bug still fails the build. For
+  consumers it is a behavior change: a node that exited 2 exits 1 with a partial
+  verdict. Allowed pre-1.0; needs a changelog line.
+- **Non-NVIDIA checks only.** Keeps today's behavior for the shipped catalog,
+  but the same bug then behaves differently by author.
+- **An operator setting** (`on_evaluation_error: unknown | skip`). Flexible, but
+  config surface added early; a follow-up if both camps exist.
+
+### Details for any shape
+
+- Isolate per check and entity, matching `evaluateAgainst`: a rule that fails
+  on one GPU must not hide the other GPUs' results.
+- Do not count it as a dependency failure. Leaving `ObservedValues` nil does
+  this already; a definition bug explains nothing about another check.
+- The message names the rule, the CEL error, and ideally the source file and
+  pack.
+- Log a warning once per check per run and add a metric, so a deterministic
+  bug shows as one check ID failing on every node.
+- A CEL cost limit (`cel.CostLimit`), if added, takes the same path.
+
+### Prevention
+
+These reduce how often isolation matters:
+
+1. Typed CEL (H4): type errors fail at load.
+2. A lint rule flagging an unguarded map index (`m[k]` with no `k in m` or
+   `has()` guard), found by walking the expression's AST.
+3. Test cases shipped in a pack: sample measurements and expected verdicts, run
+   by a `checks test` command. The strongest quality tool for shared packs; AICR
+   ships Chainsaw tests for its checks, and OPA has `opa test`.
+
+### Recommendation
+
+Isolate for every check, as UNKNOWN with `monitor` and a distinct remediation
+action (name to be decided, such as `fix_check_definition`), with a strict mode
+for CI and an evaluation-error metric. It keeps the fail-closed stance on
+health (an unassessed node never reads as healthy), stops one rule from erasing
+the verdict, never drains for a definition bug, and needs no schema change.
+The cost is a fleet-wide exit 1 while a broken pack is deployed, which lint and
+pack tests should make rare.
+
+### Question that settles it
+
+Is a fleet-wide UNKNOWN worse, in consumers' eyes, than silently lost coverage?
+If so, choose the skip shape and accept the schema bump.
+
 ## Override and layering: what AICR does
 
 [AICR](https://github.com/NVIDIA/aicr) (NVIDIA AI Cluster Runtime, Apache-2.0,
@@ -461,8 +553,9 @@ What that suggests here:
    dependency), strict decoding, safe defaults (H1), load-time coverage and typed
    CEL (H4), `--checks` (files or directories, repeatable), `check_files:` in
    config, and `health-validation checks lint|list`. Keep the round-trip test
-   as a parity gate over every built-in. Decide on per-check error
-   isolation (H3) and ID namespacing (H7).
+   as a parity gate over every built-in. Before third-party files are
+   supported, settle [per-check error isolation](#decision-per-check-error-isolation)
+   (H3) and ID namespacing (H7).
 2. **Declarative Xid and DCGM coverage (P2).** Make what a check judges a field
    on the check (H2), with or after the accumulator work.
 3. **Built-ins (P3).** Per the [decision](#decision-where-built-in-checks-live):
@@ -475,8 +568,8 @@ What that suggests here:
 
 - Should NVHV's own checks move to YAML at all, or only the extension path?
   See [Decision: where built-in checks live](#decision-where-built-in-checks-live).
-- Per-check evaluation errors: UNKNOWN for every check, or only for non-NVIDIA
-  ones? Today's fail-closed behavior is a deliberate contract.
+- Per-check evaluation errors: UNKNOWN or skip, and for which checks? See
+  [Decision: per-check error isolation](#decision-per-check-error-isolation).
 - ID namespace convention for non-built-in checks.
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
