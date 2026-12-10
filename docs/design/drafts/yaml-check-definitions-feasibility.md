@@ -1,7 +1,7 @@
 # Feasibility: check definitions in YAML
 
 Working notes from a spike, to feed a numbered design proposal. Not a
-proposal; nothing here is decided.
+proposal; each decision section says whether it is open or decided.
 
 | Field | Value |
 | --- | --- |
@@ -58,7 +58,10 @@ pass was not run).
 | `TestBuiltinRulesTypeCheck` | With CEL variables typed from the measurement structs (by reflection) and from each threshold's `ValueType`, all 265 built-in rules still type-check: typing would reject none of today's rules. |
 | `TestTypedCELCatchesMistakesAtLoad` | The same typed environment rejects `double < string` and `string + int` at load, and still accepts `double < 600`. |
 | `toolkit/app` `TestRunLoadsChecksFlag` | `health-validation run --checks acme.yaml` evaluates the file's checks in the stock binary. |
-| `toolkit/app` `TestConfigCheckFilesAndOverrides` | `check_files:` in the config loads files relative to it, and `checks.<id>.<param>` overrides apply to them like any other check. |
+| `TestCheckIDNamespace` | A file must declare `metadata.namespace` and qualify every ID with it. The ID grammar, the 63-character cap, the reserved `nvidia` namespace, and dependency syntax are enforced at load. |
+| `TestBuiltinIDsAreUnqualified` | No built-in ID carries a namespace, so no built-in can take a file check's ID. |
+| `toolkit/app` `TestConfigCheckFilesAndOverrides` | `check_files:` in the config loads files relative to it, and `checks.<id>.<param>` overrides apply to them like any other check. The namespaced ID works as the config key and reaches the override audit's `CHECK_ID` whole. |
+| `toolkit/app` `TestConfigDisablesNamespacedCheck` | `disabled_checks` accepts a namespaced ID. |
 
 The CLI change is small because the seam already exists: `App.WithChecks`
 queues definitions that `buildCatalog` registers after the built-ins, and
@@ -115,7 +118,7 @@ The fix is to make "what this check judges" a declared property of the check
 rather than a Go table keyed by its ID, for example:
 
 ```yaml
-- id: acme_gpu_xid_999
+- id: acme.gpu_xid_999
   category: xid
   covers:            # name to be decided
     xid_codes: [999]
@@ -190,12 +193,11 @@ schema and any exporter must keep `value: []` distinct from no `value`.
 ### H7. Check ID namespace
 
 `Register` rejects a duplicate ID, which is the right fail-fast default (AICR
-lets the later of two same-named files win silently and regrets it), but two
-independently written packs can then not be loaded together if they pick the
-same ID. Check IDs are user-facing (verdict JSON, metrics labels, config keys),
-so the convention must be fixed before packs are shared, for example a required
-`<publisher>.` or `<publisher>_` prefix for anything not built-in, and reserving
-the built-in prefixes (`gpu_`, `nvlink_`, `xid`, `dcgm_health_`, ...).
+lets the later of two same-named files win silently and regrets it). But a
+built-in that NVIDIA adds later can then take an ID a deployed file already
+uses, and after the upgrade every node carrying that file fails to start.
+Decided: files namespace their IDs (`acme.gpu_clock_floor`) and built-ins never
+do. See [Decision: check ID namespace](#decision-check-id-namespace).
 
 ### H8. Signal reference for authors
 
@@ -468,6 +470,141 @@ pack tests should make rare.
 Is a fleet-wide UNKNOWN worse, in consumers' eyes, than silently lost coverage?
 If so, choose the skip shape and accept the schema bump.
 
+## Decision: check ID namespace
+
+Decided: option C, a required publisher namespace for every check that is not
+built in. Expands H7. The spike's loader enforces it; the separator and three
+smaller points are still open (below).
+
+### Today
+
+- No ID grammar. `Register` rejects an empty ID, a duplicate, and a check that
+  lists itself as a dependency. Other dependency IDs are not resolved, so a
+  misspelled one is accepted silently.
+- All 165 built-in IDs are lowercase snake_case, at most 56 characters. By first
+  word: `gpu` 116, `dcgm` 38, `nvlink` 6, `rdma` 2, and `cpu`, `ib`, `numa` one
+  each.
+- No code reads meaning from an ID's shape. Xid scoping and coverage and
+  `dcgmhealth.IsCheck` are exact-ID lookups, so a namespace breaks no hidden
+  prefix rule.
+- An ID is user-facing in the verdict JSON and proto (`check_id`), the
+  `check_id` metric attribute, config keys (`checks.<id>`, `disabled_checks`,
+  `experimental.checks`), the override audit (`CHECK_ID` and the message text),
+  and `dependencies`. Renaming one after release breaks dashboards, alerts,
+  configs and downstream systems keyed on it, so the scheme has to be fixed
+  before packs are shared.
+
+### Collisions, worst first
+
+1. **NVIDIA adds a built-in with an ID a file already uses.** Only the binary
+   changed, and every node carrying that file fails to start. It is
+   fleet-wide, at upgrade, and the file's author is not the one paged.
+2. **Two independently written packs pick the same ID.** Neither can be loaded
+   with the other without editing one.
+3. **A file reuses a current built-in ID.** Its author sees the error on the
+   first run.
+4. **The same pack is loaded twice.** The error is correct.
+
+A Go extension can hit case 1 too, but its author meets it in CI when bumping
+the module. A file's author meets it on nodes, after an upgrade they did not
+make. That is why the namespace matters most for files.
+
+### Options
+
+| | Scheme | Stops case 1 | Stops case 2 | Cost |
+| --- | --- | --- | --- | --- |
+| A | Flat; a duplicate is a load error (today) | No | No | None |
+| B | Reserve built-in prefixes (`gpu_`, `nvlink_`, `dcgm_`, ...) | Only for today's domains; a new one (`nvme_`) still collides | No | Users lose the natural names, and the list grows with every domain. |
+| **C** | **Required publisher namespace, with a separator built-ins never use** | **Yes, by construction** | **Unless namespace and name both match** | Longer IDs; a separator to choose. |
+| D | Rename namespaces at import (`--checks acme2=path`) | No | Yes | Config and metrics use a name the file does not contain. |
+| E | Domain-name namespaces (`acme.com/gpu_x`) | Yes | Yes, globally | Long IDs. |
+
+C works because built-in IDs never contain the separator. An ID with one is
+never built-in, so no future built-in can collide with a file, and nothing but
+NVIDIA's own namespace needs reserving. A `_` prefix (`acme_gpu_x`) looks like
+C but behaves like B: a publisher namespace `nvme` and a later NVIDIA `nvme`
+domain produce the same IDs.
+
+D and E are deferred. D is an escape hatch for two packs that share a
+namespace. E suits a marketplace with many publishers, but such a marketplace
+can assign namespaces instead (Ansible Galaxy's model).
+
+### The rules
+
+As implemented in the spike (`checkfile.SplitID`, `TestCheckIDNamespace`):
+
+- **Grammar.** `[<namespace>.]<name>`. The namespace is lowercase letters,
+  digits and inner hyphens (`acme-corp`); the name is lowercase snake_case; at
+  most one separator; at most 63 characters, the length of a Kubernetes label
+  value (the longest built-in is 56).
+- **One namespace per file.** A file declares `metadata.namespace`, and every
+  check ID in it must be `<namespace>.<name>`. The full ID is written on each
+  check, so the file, the verdict, the config and the metrics all show the same
+  string. Several files may share a namespace.
+- **Unqualified means built-in.** Only a trusted source (the binary's embedded
+  files) may omit the namespace. `TestBuiltinIDsAreUnqualified` keeps every
+  built-in unqualified, and the round-trip parity test now also runs the
+  grammar over every built-in.
+- **Reserved.** `nvidia` is accepted only from a trusted source.
+- **Dependencies** use full IDs; an unqualified one names a built-in. The spike
+  checks their grammar. Production should also resolve them once every file has
+  loaded and reject an unknown ID, which closes today's silent misspelling.
+
+```yaml
+apiVersion: health-validation/v1alpha1
+kind: CheckSet
+metadata:
+  name: acme-gpu-extras
+  namespace: acme
+checks:
+  - id: acme.gpu_power_limit_floor
+    dependencies: [gpu_count]
+    ...
+```
+
+A dotted ID works end to end in the stock CLI: as a config override key, in
+`disabled_checks`, and as the audit's `CHECK_ID`
+(`TestConfigCheckFilesAndOverrides`, `TestConfigDisablesNamespacedCheck`).
+
+### How it fits the other decisions
+
+- **Provenance (H1).** An unqualified ID is a built-in and so NVIDIA's. A file
+  cannot register one, so it cannot claim `nvidia_endorsed`. A file's
+  `provenance` could then be derived from the namespace rather than written.
+- **Where built-ins live.** Embedded files are trusted and keep unqualified IDs.
+- **Go `WithChecks`.** The grammar should apply at `Register` to every check.
+  Every built-in passes it, and of the 131 ID literals in the repo's Go code
+  the six that fail are verdict-aggregation fixtures and the audit's newline
+  test, none of them registered. The namespace should be recommended for Go
+  extensions, not required: the extension guide's `gpu_clock_capped` becomes
+  `acme.gpu_clock_capped`. Go authors already meet a collision in CI.
+- **Config.** Overrides and disables name the full ID. A namespace also allows
+  an optional pack-wide switch (`disabled_checks: [acme.*]`).
+- **Promotion.** If NVIDIA adopts a pack check as a built-in, its ID changes
+  (`acme.gpu_clock_floor` → `gpu_clock_floor`), a breaking rename for anyone
+  keyed on it. An `aliases:` field could cover that later.
+- **Squatting.** Nobody owns a namespace. Two publishers on one namespace
+  collide only on identical IDs, and the load error names both files.
+
+### Still open
+
+1. **Separator.** The spike uses `.`, which follows Ansible Galaxy and
+   OpenTelemetry naming and is valid in a Kubernetes label value. It clashes
+   with dotted paths: the audit's message text reads
+   `acme.cpu_online_floor.min_online_cpus` (the `CHECK_ID` field is
+   unaffected), docs write `checks.<id>.<param>`, and tools such as `yq` and
+   `helm --set` split keys on dots. `/` avoids those but is not valid in a
+   Kubernetes label value. Settle it by asking downstream consumers whether any
+   copies `check_id` into a restricted alphabet (labels, annotations, metric
+   names, file names); the same answer keeps or drops the 63-character cap.
+2. **Go path.** Recommend the namespace until 1.0, or require it now, while
+   pre-1.0 breaks are cheap.
+3. **One namespace per file.** The spike's rule. Relax it only if a real pack
+   needs several.
+4. **NVIDIA packs outside the binary.** If NVIDIA publishes checks outside the
+   binary, an `nvidia.` pack needs a trust mechanism such as signing, beyond
+   the namespace. If not, `nvidia` stays reserved for trusted sources.
+
 ## Override and layering: what AICR does
 
 [AICR](https://github.com/NVIDIA/aicr) (NVIDIA AI Cluster Runtime, Apache-2.0,
@@ -552,10 +689,10 @@ What that suggests here:
 1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
    dependency), strict decoding, safe defaults (H1), load-time coverage and typed
    CEL (H4), `--checks` (files or directories, repeatable), `check_files:` in
-   config, and `health-validation checks lint|list`. Keep the round-trip test
-   as a parity gate over every built-in. Before third-party files are
-   supported, settle [per-check error isolation](#decision-per-check-error-isolation)
-   (H3) and ID namespacing (H7).
+   config, [namespaced IDs](#decision-check-id-namespace) (H7), and
+   `health-validation checks lint|list`. Keep the round-trip test as a parity
+   gate over every built-in. Before third-party files are supported, settle
+   [per-check error isolation](#decision-per-check-error-isolation) (H3).
 2. **Declarative Xid and DCGM coverage (P2).** Make what a check judges a field
    on the check (H2), with or after the accumulator work.
 3. **Built-ins (P3).** Per the [decision](#decision-where-built-in-checks-live):
@@ -570,7 +707,8 @@ What that suggests here:
   See [Decision: where built-in checks live](#decision-where-built-in-checks-live).
 - Per-check evaluation errors: UNKNOWN or skip, and for which checks? See
   [Decision: per-check error isolation](#decision-per-check-error-isolation).
-- ID namespace convention for non-built-in checks.
+- Check ID separator (`.` or `/`), and whether Go extensions must use a
+  namespace. See [Decision: check ID namespace](#decision-check-id-namespace).
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
   new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
