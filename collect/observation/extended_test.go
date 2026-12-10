@@ -72,6 +72,32 @@ func TestExtendedTargetsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEthernetUplinksRoundTrip(t *testing.T) {
+	value := &Value{Kind: &Value_EthernetUplinks{EthernetUplinks: &EthernetUplinks{
+		Ports: []*EthernetUplink{
+			{PhysPortName: "p0", Netdev: "uplink0", PciAddress: "0000:01:00.0", RdmaPort: 11},
+			{PhysPortName: "p1", Netdev: "uplink1", PciAddress: "0000:01:00.1", Carrier: new(false)},
+			{PhysPortName: "p2", Netdev: "uplink2", PciAddress: "0000:01:00.2", Carrier: new(true), SpeedMbps: new(uint32(200000))},
+		},
+	}}}
+	for _, codec := range []struct {
+		marshal   func(proto.Message) ([]byte, error)
+		unmarshal func([]byte, proto.Message) error
+	}{{proto.Marshal, proto.Unmarshal}, {protojson.Marshal, protojson.Unmarshal}} {
+		wire, err := codec.marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored Value
+		if err := codec.unmarshal(wire, &restored); err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(value, &restored) {
+			t.Fatalf("uplink observations changed in transit: %v", &restored)
+		}
+	}
+}
+
 func TestUint64MaximumJSONIsExact(t *testing.T) {
 	value := &Value{Kind: &Value_UintValue{UintValue: ^uint64(0)}}
 	encoded, err := protojson.Marshal(value)

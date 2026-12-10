@@ -4,6 +4,94 @@
 
 InfiniBand covers InfiniBand network health: port state, error rates, and link integrity.
 
+## InfiniBand Fabric Bandwidth per GPU
+
+`ib_fabric_bandwidth_per_gpu`
+
+Sums the negotiated rates of unique active east/west physical ports and divides by the local GPU count. Reports CRITICAL when the average falls below the minimum, which defaults to the value for the detected GPU architecture.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_active_gbps`</nobr>, <nobr>`fabric_gpu_count`</nobr>, <nobr>`fabric_active_gbps_per_gpu`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`min_fabric_gbps_per_gpu`</nobr> | B200: 400, B300: 800, GB200: 400, GB300: 800, VR: 1600 | Gb/s | <nobr>`DEFAULT`</nobr> | Minimum aggregate active east/west bandwidth per GPU. A nonnegative configuration override replaces the architecture default. |
+
+**Rules**
+
+- **CRITICAL** when `fabric_active_gbps_per_gpu < min_fabric_gbps_per_gpu`
+  - Message: Active east/west bandwidth is $\{fabric_active_gbps_per_gpu\} Gb/s per GPU ($\{fabric_active_gbps\} Gb/s over $\{fabric_gpu_count\} GPUs), below the minimum of $\{min_fabric_gbps_per_gpu\} Gb/s per GPU.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
+## InfiniBand Fabric Link Layer
+
+`ib_fabric_link_layer`
+
+Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_link_layers`</nobr>, <nobr>`fabric_port_link_layers`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `size(fabric_ports) == 0`
+  - Message: No east/west compute-fabric port was identified, so no link layer was verified.
+- **CRITICAL** when `size(fabric_link_layers) > 1`
+  - Message: East/west ports disagree on link layer ($\{fabric_link_layers\}): $\{fabric_port_link_layers\}.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
+## InfiniBand Fabric Ports
+
+`ib_fabric_ports`
+
+Requires at least one east/west compute-fabric port and checks that every non-excluded port is ACTIVE with its physical link up.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr>, <nobr>`fabric_active_gbps`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | East/west ports this check does not fail when down, each as "&lt;device>/&lt;port>" ("mlx5_3/1", the form fabric_down_ports uses). Empty by default. For a rail that is deliberately down on every node that reads the config. An excluded port still counts nothing toward fabric_active_gbps. A misspelled entry excludes nothing. |
+
+**Rules**
+
+- **CRITICAL** when `size(fabric_ports) == 0`
+  - Message: No east/west compute-fabric port was identified. Devices excluded: $\{fabric_excluded_devices\}.
+- **CRITICAL** when `size(fabric_down_ports.filter(p, !(p in excluded_ports))) > 0`
+  - Message: East/west ports down: $\{fabric_down_ports\}. Active ports $\{fabric_active_ports\} carry $\{fabric_active_gbps\} Gb/s.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
 ## InfiniBand Port State
 
 `ib_port_state`

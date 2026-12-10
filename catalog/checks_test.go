@@ -115,6 +115,9 @@ func TestBuiltinChecks_ConditionScope(t *testing.T) {
 		"dcgm_health_nvlink_symbol_ber_threshold_shared_fabric":    health.DomainScope,
 		"rdma_linkflap_fatal":                                      health.ClusterScope,
 		"ib_port_state":                                            health.ClusterScope,
+		"ib_fabric_link_layer":                                     health.ClusterScope,
+		"ib_fabric_ports":                                          health.ClusterScope,
+		"ib_fabric_bandwidth_per_gpu":                              health.ClusterScope,
 	}
 
 	seen := make(map[string]bool)

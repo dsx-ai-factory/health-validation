@@ -35,6 +35,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Features
 
+- The `ib_fabric_ports`, `ib_fabric_link_layer`, and
+  `ib_fabric_bandwidth_per_gpu` checks run by default on supported platforms
+  and recommend draining the node for down east/west ports, mixed link layers,
+  or insufficient bandwidth per GPU. They follow VFs to their parents and
+  count each physical port once. An unresolved VF makes the checks report
+  UNKNOWN. The configurable minimum defaults to 400 Gb/s per GPU on
+  B200 and GB200, 800 on B300 and GB300, and 1600 on VR200.
+  ([#403](https://github.com/dsx-ai-factory/health-validation/pull/403))
 - Add the `rdma_topo` check for GB200, GB300, B200, B300, and VR in the
   `OPERATOR_INFRA` execution context, and the
   `pcie.rdma_topo` collect sensor for `pcie.rdma_topo.acs_failures`,

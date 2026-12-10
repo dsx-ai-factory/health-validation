@@ -143,11 +143,6 @@ var (
 	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"GPU-0"}}
 )
 
-// experimentalOffByDefault is the skip a GB200 or GB300 fixture reports
-// without a config that enables the experimental port check. Other
-// architectures report the architecture skip instead.
-var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
-
 // dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
 // the node. The NVLink ones come in a shared-fabric variant for GB200, GB300 and
 // VR and a node-scoped one for the other architectures.
@@ -198,7 +193,7 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
 			wantSkips := dcgmHealthOffByDefault(sharedFabric)
 			if sharedFabric {
-				maps.Copy(wantSkips, experimentalOffByDefault)
+				wantSkips["ib_port_state"] = health.CheckDisabled
 			}
 			if (sharedFabric || strings.Contains(tc.node.model, "NVIDIA B300")) && !slices.Contains(tc.node.args, "OPERATOR_INFRA") {
 				wantSkips["rdma_topo"] = health.DeploymentUnsupported

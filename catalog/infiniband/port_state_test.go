@@ -15,14 +15,14 @@ import (
 )
 
 // ibCatalog builds a catalog on an architecture and execution context the
-// InfiniBand checks apply to, with the experimental port check enabled, so a
-// test that does not exercise filtering gets an evaluated verdict rather than
-// a skip.
+// InfiniBand checks apply to, with the experimental checks enabled, so a test
+// that does not exercise filtering gets an evaluated verdict rather than a
+// skip.
 func ibCatalog(opts ...catalog.Option) *catalog.Catalog {
 	defaults := []catalog.Option{
 		catalog.WithArchitecture("GB200"),
 		catalog.WithExecutionContext(health.OperatorInfra),
-		catalog.WithExperimentalChecks("ib_port_state"),
+		catalog.WithAllExperimentalChecks(),
 	}
 	return catalog.New(append(defaults, opts...)...)
 }

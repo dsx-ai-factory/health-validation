@@ -16,6 +16,7 @@ var (
 	FirmwareVersion                 = collect.NewSignal("infiniband.firmware_version", "")
 	BoardID                         = collect.NewSignal("infiniband.board_id", "")
 	HCAType                         = collect.NewSignal("infiniband.hca_type", "")
+	PhysicalFunctionPCIAddress      = collect.NewSignal("infiniband.physical_function_pci_address", "")
 	StateName                       = collect.NewSignal("infiniband.state_name", "")
 	PhysicalStateName               = collect.NewSignal("infiniband.phys_state_name", "")
 	RateGbps                        = collect.NewSignal("infiniband.rate_gbps", "gigabits_per_second")
@@ -77,10 +78,19 @@ var (
 	HardwareRxWriteRequests         = collect.NewSignal("infiniband.hw_counters.rx_write_requests", "1")
 )
 
+// PhysicalPort identifies wire-facing ports. Native InfiniBand port targets
+// report the PF PCI address. An Ethernet device target carries EthernetUplinks
+// with each physical port's name and owning PCI address. A GID maps an uplink
+// to an RDMA port when available. Otherwise the netdev supplies carrier and
+// negotiated speed for the selected state and rate signals.
+// A resolved VF reports NoTargets and PhysicalFunctionPCIAddress names its
+// parent. An unresolved VF reports a collection error for the inventory.
+var PhysicalPort = collect.NewSignal("infiniband.physical_port", "")
+
 // All returns every supported InfiniBand signal.
 func All() collect.Signals {
 	return collect.Signals{
-		FirmwareVersion, BoardID, HCAType,
+		FirmwareVersion, BoardID, HCAType, PhysicalFunctionPCIAddress, PhysicalPort,
 		State,
 		StateName,
 		PhysicalState,
@@ -145,7 +155,7 @@ func All() collect.Signals {
 
 // DeviceSignals returns the signals read once per HCA rather than per port.
 func DeviceSignals() collect.Signals {
-	return collect.Signals{FirmwareVersion, BoardID, HCAType}
+	return collect.Signals{FirmwareVersion, BoardID, HCAType, PhysicalFunctionPCIAddress}
 }
 
 // PortSignals returns the signals read per port, each targeting an

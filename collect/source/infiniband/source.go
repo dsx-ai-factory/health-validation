@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -121,9 +122,13 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 	if err != nil {
 		return nil, err
 	}
+	physical := slices.Contains(selected, ibsignals.PhysicalPort)
 	var deviceSignals, portSignals collect.Signals
 	perDevice := ibsignals.DeviceSignals()
 	for _, signal := range selected {
+		if signal == ibsignals.PhysicalPort {
+			continue
+		}
 		if slices.Contains(perDevice, signal) {
 			deviceSignals = append(deviceSignals, signal)
 		} else {
@@ -133,30 +138,40 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 	if len(selected) == 0 {
 		return nil, nil
 	}
-	devices, err := fs.ReadDir(s.files, ".")
+	cache := make(map[string]fileResult)
+	devices, err := s.devicePaths(ctx, physical || slices.Contains(deviceSignals, ibsignals.PhysicalFunctionPCIAddress), cache)
 	if err != nil {
 		return nil, err
 	}
+	names := slices.Sorted(maps.Keys(devices))
 	var readings []Reading
-	cache := make(map[string]fileResult)
-	for _, device := range devices {
-		if s.excluded[device.Name()] || !s.selects(device.Name()) {
-			continue
+	var functions map[string]Reading
+	if physical {
+		functions, readings, err = s.physicalDevices(ctx, names, devices, cache)
+		if err != nil {
+			return nil, err
 		}
-		target := observation.InfiniBandDeviceTarget(device.Name())
+	}
+	for _, device := range names {
+		base := devices[device]
+		deviceTarget := observation.InfiniBandDeviceTarget(device)
 		for _, signal := range deviceSignals {
 			if contextErr := ctx.Err(); contextErr != nil {
 				return nil, contextErr
 			}
-			readings = append(readings, s.readSignal(signal, path.Join(device.Name(), paths[signal.ID()]), target, cache))
+			readings = append(readings, s.readSignal(signal, path.Join(base, paths[signal.ID()]), deviceTarget, cache))
 		}
-		if len(portSignals) == 0 {
+		function, isPhysical := functions[device]
+		if len(portSignals) == 0 && !isPhysical {
 			continue
 		}
-		ports, portsErr := fs.ReadDir(s.files, path.Join(device.Name(), "ports"))
+		ports, portsErr := fs.ReadDir(s.files, path.Join(base, "ports"))
 		if portsErr != nil {
+			if isPhysical {
+				readings = append(readings, Reading{Signal: ibsignals.PhysicalPort, Target: deviceTarget, Failure: Failure(portsErr)})
+			}
 			for _, signal := range portSignals {
-				readings = append(readings, Reading{Signal: signal, Target: target, Failure: Failure(portsErr)})
+				readings = append(readings, Reading{Signal: signal, Target: deviceTarget, Failure: Failure(portsErr)})
 			}
 			continue
 		}
@@ -166,6 +181,7 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 			y, _ := strconv.ParseUint(b.Name(), 10, 32)
 			return cmp.Compare(x, y)
 		})
+		var ethernetPorts []uint32
 		for _, port := range ports {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -175,10 +191,28 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 				continue
 			}
 			portName := strconv.FormatUint(portNumber, 10)
-			portPath := path.Join(device.Name(), "ports", portName)
-			target := observation.InfiniBandPortTarget(device.Name(), uint32(portNumber))
+			portPath := path.Join(base, "ports", portName)
+			target := observation.InfiniBandPortTarget(device, uint32(portNumber))
 			// GPUd's class collector requires link_layer before reading port values.
 			layer := s.readSignal(ibsignals.LinkLayer, path.Join(portPath, "link_layer"), target, cache)
+			if isPhysical {
+				r := function
+				r.Target = target
+				linkLayer := layer.Value.GetStringValue()
+				r.LinkLayer = &linkLayer
+				switch {
+				case layer.Failure != nil:
+					r.Value, r.Failure, r.LinkLayer = nil, layer.Failure, nil
+					readings = append(readings, r)
+				case r.Value != nil && strings.EqualFold(linkLayer, "Ethernet"):
+					ethernetPorts = append(ethernetPorts, uint32(portNumber))
+				default:
+					readings = append(readings, r)
+				}
+			}
+			if len(portSignals) == 0 {
+				continue
+			}
 			if layer.Failure != nil {
 				for _, signal := range portSignals {
 					readings = append(readings, Reading{Signal: signal, Target: target, Failure: layer.Failure})
@@ -204,8 +238,119 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 				readings = append(readings, reading)
 			}
 		}
+		if len(ethernetPorts) != 0 {
+			inventory, err := s.ethernetUplinks(ctx, base, function.Value.GetStringValue(), ethernetPorts, portSignals)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			ethernet := "Ethernet"
+			r := Reading{Signal: ibsignals.PhysicalPort, Target: deviceTarget, LinkLayer: &ethernet}
+			if err != nil {
+				r.Failure = Failure(err)
+				r.Failure.Operation = "resolve physical Ethernet ports"
+			} else {
+				r.Value = &observation.Value{Kind: &observation.Value_EthernetUplinks{EthernetUplinks: inventory}}
+			}
+			readings = append(readings, r)
+		}
 	}
 	return readings, nil
+}
+
+// devicePaths includes the parent RDMA devices reachable through a selected
+// VF's physfn link when fabric topology is requested. Prefer a direct class
+// entry when the same HCA is visible through both paths.
+func (s *Source) devicePaths(ctx context.Context, followParents bool, cache map[string]fileResult) (map[string]string, error) {
+	entries, err := fs.ReadDir(s.files, ".")
+	if err != nil {
+		return nil, err
+	}
+	devices := make(map[string]string)
+	parents := make(map[string]bool)
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := entry.Name()
+		if s.excluded[name] || !s.selects(name) {
+			continue
+		}
+		devices[name] = name
+		if !followParents {
+			continue
+		}
+		parent := s.readSignal(ibsignals.PhysicalFunctionPCIAddress, path.Join(name, paths[ibsignals.PhysicalFunctionPCIAddress.ID()]), observation.InfiniBandDeviceTarget(name), cache)
+		address := parent.Value.GetStringValue()
+		if address == "" || parents[address] {
+			continue
+		}
+		dir := path.Join(name, "device/physfn/infiniband")
+		hcas, err := fs.ReadDir(s.files, dir)
+		if err != nil {
+			// A direct class entry can still identify this PF by PCI address.
+			continue
+		}
+		parents[address] = true
+		for _, hca := range hcas {
+			if _, seen := devices[hca.Name()]; !seen && !s.excluded[hca.Name()] {
+				devices[hca.Name()] = path.Join(dir, hca.Name())
+			}
+		}
+	}
+	return devices, nil
+}
+
+// physicalDevices resolves VFs against the PFs reachable in this collection.
+// Only native RDMA devices supply port readings for the physical inventory.
+func (s *Source) physicalDevices(ctx context.Context, names []string, devices map[string]string, cache map[string]fileResult) (map[string]Reading, []Reading, error) {
+	functions := make(map[string]Reading)
+	addresses := make(map[string]bool)
+	var vfs []Reading
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		target := observation.InfiniBandDeviceTarget(name)
+		read := func(signal collect.Signal) Reading {
+			return s.readSignal(signal, path.Join(devices[name], paths[signal.ID()]), target, cache)
+		}
+		parent := read(ibsignals.PhysicalFunctionPCIAddress)
+		if parent.NoValue != nil && read(ibsignals.HCAType).Value.GetStringValue() != "MT4126" {
+			pci := read(ibsignals.PhysicalPort)
+			functions[name] = pci
+			if pci.Value != nil {
+				addresses[pci.Value.GetStringValue()] = true
+			}
+			continue
+		}
+		vfs = append(vfs, parent)
+	}
+	var unresolved []string
+	var readings []Reading
+	for _, vf := range vfs {
+		device := vf.Target.GetInfiniBandDevice().GetName()
+		address := vf.Value.GetStringValue()
+		switch {
+		case vf.Failure != nil:
+			unresolved = append(unresolved, fmt.Sprintf("%s: %s", device, vf.Failure.GetDetail()))
+		case address == "":
+			unresolved = append(unresolved, device+": no physfn link")
+		case !addresses[address]:
+			unresolved = append(unresolved, fmt.Sprintf("%s: no RDMA device for physical function %s", device, address))
+		default:
+			readings = append(readings, Reading{Signal: ibsignals.PhysicalPort, Target: vf.Target, NoValue: &observation.NoValue{
+				Reason: observation.NoValueReasonNoTargets, Detail: "virtual function of " + address,
+			}})
+		}
+	}
+	if len(unresolved) > 0 {
+		// Without a parent we cannot attribute this failure to a physical HCA.
+		// Preserve the other physical readings and fail only the inventory.
+		readings = append(readings, Reading{Signal: ibsignals.PhysicalPort, Failure: &observation.CollectionError{
+			Category: observation.CollectionErrorCategoryUnavailable, Operation: "resolve physical function", Detail: strings.Join(unresolved, "; "),
+		}})
+	}
+	return functions, readings, nil
 }
 
 // selects applies the configured device filter. Without a vendor file the
@@ -256,6 +401,22 @@ func (s *Source) counterErrors(portPath string, signals collect.Signals) map[str
 	return failures
 }
 
+// A physfn link names the parent BDF even when its target is hidden by a
+// mount. The parent might still be visible as a direct RDMA class entry.
+func (s *Source) physicalFunctionAddress(name string) ([]byte, error) {
+	link, err := fs.ReadLink(s.files, name)
+	if err == nil {
+		return []byte(path.Base(link)), nil
+	}
+	if !errors.Is(err, fs.ErrInvalid) && !errors.Is(err, syscall.EINVAL) {
+		return nil, err
+	}
+	// A filesystem without ReadLink, or a bind-mounted directory in place
+	// of the link, can still expose the parent function's uevent.
+	raw, err := fs.ReadFile(s.files, path.Join(name, "uevent"))
+	return []byte(pciSlotName(string(raw))), err
+}
+
 func (s *Source) readFile(name string) ([]byte, error) {
 	if err := s.restricted[name]; err != nil {
 		return nil, err
@@ -293,11 +454,23 @@ func (s *Source) readSignal(signal collect.Signal, name string, target *observat
 	reading := Reading{Signal: signal, Target: target}
 	result, cached := cache[name]
 	if !cached {
-		result.raw, result.err = s.readFile(name)
+		if signal == ibsignals.PhysicalFunctionPCIAddress {
+			result.raw, result.err = s.physicalFunctionAddress(name)
+		} else {
+			result.raw, result.err = s.readFile(name)
+		}
 		cache[name] = result
 	}
 	raw, err := result.raw, result.err
 	switch {
+	case signal == ibsignals.PhysicalFunctionPCIAddress && errors.Is(err, fs.ErrNotExist):
+		// A PF has no physfn. A mounted parent directory missing its
+		// uevent is a collection failure.
+		if _, linkErr := fs.Lstat(s.files, name); errors.Is(linkErr, fs.ErrNotExist) {
+			reading.NoValue = &observation.NoValue{Reason: observation.NoValueReasonNotSupported, Detail: "no physfn link"}
+		} else {
+			reading.Failure = Failure(err)
+		}
 	case err != nil:
 		reading.Failure = Failure(err)
 	case path.Dir(paths[signal.ID()]) != "." && strings.Contains(string(raw), "N/A (no PMA)"):
