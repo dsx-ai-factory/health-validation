@@ -1,0 +1,296 @@
+# Feasibility: check definitions in YAML
+
+Working notes from a spike, to feed a numbered design proposal. Not a
+proposal; nothing here is decided.
+
+| Field | Value |
+| --- | --- |
+| Status | Spike / feasibility |
+| Created | 2026-12-10 |
+| Branch | `worktree-spike+yaml-check-definitions` (based on `main` at `13ae34a9`) |
+| Code | [`catalog/checkfile`](../../../catalog/checkfile), [`toolkit/app/checkfiles.go`](../../../toolkit/app/checkfiles.go) |
+
+## Verdict
+
+**Feasible, with no blocker in the check data model.** `health.CheckDefinition`
+is already pure data (the extension guide says so, and `healthdump` already
+serializes it). The spike loads YAML into the existing struct with no change to
+it, and every one of the 165 built-in checks, including all 109 Xid checks and
+the 38 DCGM health checks, survives YAML → parse → `Catalog.Register` as an
+identical definition.
+
+The real work is not expressing checks in YAML. It is the four places where the
+current design assumes checks are compiled-in Go written by NVIDIA:
+
+1. **Trust defaults.** `Provenance`'s zero value is `NVIDIA`, and the verdict's
+   `nvidia_endorsed` comes from it. A file that omits `provenance` is reported
+   NVIDIA-endorsed.
+2. **Go logic keyed on check tables.** Xid and DCGM health compute coverage,
+   per-check scoping, and one derived signal from Go tables, not from the
+   registered checks. A YAML Xid check works, but `gpu_xid_unknown` still
+   reports its code and its verdict shows every code's events.
+3. **Failure isolation and static checking of rules.** A CEL runtime error in
+   any one check fails the whole node's evaluation (exit 2, no verdict), and
+   CEL variables are untyped, so most rule mistakes surface only at runtime.
+4. **The file format becomes a public surface.** The spike decodes through the
+   Go struct's JSON tags, which ties the file to Go field names and to today's
+   mixed enum spellings.
+
+Each has a contained fix, listed below. Item 2 is the one that needs a small
+model change (a declarative "what this check judges" field) before third-party
+Xid and DCGM checks are first-class.
+
+## What the spike shows
+
+All of these pass under `go test` and `bazel test` (darwin; the Linux nogo
+pass was not run).
+
+| Test | What it shows |
+| --- | --- |
+| `catalog/checkfile` `TestBuiltinChecksRoundTrip` | All 165 built-ins export to YAML (about 4,600 lines expanded), parse, register, and match the Go definitions byte for byte as JSON. |
+| `TestCompactXidMatchesBuiltin` | Hand-written YAML using anchors and merge keys (`<<: *xid_base`) reproduces Go-generated Xid checks exactly, one from each family: critical, critical with bespoke message, warning, NVLink5 Fatal/Nonfatal. |
+| `TestPrivateCheckExtendsCatalog` | A private check reading built-in GPU signals registers beside the stock catalog and evaluates, with a custom remediation step. |
+| `TestProvenance` | A file that omits `provenance` loads as `private`; `nvidia` is refused unless the loader is told the source is trusted. |
+| `TestStrictErrorsNameTheLine` | Unknown fields at any depth and unsupported `apiVersion` are rejected, with `file:line` and the check ID. |
+| `TestCustomXidCodeIsStillReportedUnknown` | **Hurdle:** a YAML check for Xid 999 fires, but `gpu_xid_unknown` also reports 999, and the custom check's `events` include other codes. |
+| `TestCELRuntimeErrorFailsTheBatch` | **Hurdle:** `xid_counts[999] >= 1` (no `in` guard) registers, then fails `EvaluateAll` for the whole node with `no such key`. |
+| `TestCELTypeErrorsSurfaceAtEvaluation` | **Hurdle:** `double < string` registers and fails only at evaluation. Mixed int/double comparison works. |
+| `TestBuiltinRulesTypeCheck` | With CEL variables typed from the measurement structs (by reflection) and from each threshold's `ValueType`, all 265 built-in rules still type-check: typing would reject none of today's rules. |
+| `TestTypedCELCatchesMistakesAtLoad` | The same typed environment rejects `double < string` and `string + int` at load, and still accepts `double < 600`. |
+| `toolkit/app` `TestRunLoadsChecksFlag` | `health-validation run --checks acme.yaml` evaluates the file's checks in the stock binary. |
+| `toolkit/app` `TestConfigCheckFilesAndOverrides` | `check_files:` in the config loads files relative to it, and `checks.<id>.<param>` overrides apply to them like any other check. |
+
+The CLI change is small because the seam already exists: `App.WithChecks`
+queues definitions that `buildCatalog` registers after the built-ins, and
+config overrides, `disabled_checks`, experimental opt-in, collection planning
+(`RunnableChecks` → required signals → collect sources) and the override audit
+all already treat those checks like built-ins. The spike only feeds parsed
+files into the same list.
+
+## What can and cannot move to YAML
+
+| Piece | Today | In YAML? |
+| --- | --- | --- |
+| Check identity, classification, applicability (arch, context, cadence), required signals, thresholds and governance, rules (CEL), messages, recommended actions, dependencies | `CheckDefinition` fields | Yes, as is. |
+| Measurement types and their signals (struct fields, `Category`, entity identity) | Go structs per domain | No. A check can only name signals a measurement type in the binary carries; a new signal still needs Go and a custom build, as the proposal assumes. |
+| Collect sensors and adapters | Go | No. |
+| Derived signals that need decoding (Xid 74 register groups, sub-Xid codes, Xid 154 recovery actions, DCGM code splits) | Go on the measurement | No; checks in YAML can read them. |
+| Coverage and scoping for catch-all checks (Xid, DCGM) | Go tables | Needs a declarative field; see hurdle H2. |
+| `Category` values | Closed Go enum | No; a new category is a new measurement domain, which is Go anyway. |
+
+## Hurdles
+
+Ordered by how much they affect the design. None blocks it.
+
+### H1. Trust and defaults
+
+`Provenance` zero value is `NVIDIA`, and `CheckVerdict.NVIDIAEndorsed =
+cd.Provenance == health.NVIDIA`
+([evaluate.go](../../../catalog/internal/evaluation/evaluate.go)). YAML that
+omits the field is NVIDIA-endorsed. Other zero values carry meaning too:
+`MaturityLevel` defaults to `stable`, `SchedulingCadence` to `CONTINUOUS`,
+`ConditionScope` to `NODE`.
+
+The Go path deliberately passes provenance through (`TestWithChecksPreservesProvenance`):
+compiled code is the consumer's own. A file read at runtime is a different trust
+boundary. The spike's loader defaults omitted provenance to `private` and
+refuses `nvidia` from any file but the binary's own. Decide also whether
+`community` ("NVIDIA-reviewed") needs proof, such as a signature, once
+packs are shared.
+
+### H2. Xid and DCGM logic keyed on Go tables
+
+The engine itself is generic: the only Go logic keyed on a check ID is in
+`catalog/xid` (and `dcgmhealth.IsCheck` in the `collect` subcommand). But the
+generated families have four couplings:
+
+| Coupling | Where | Effect on a YAML check |
+| --- | --- | --- |
+| Catch-all coverage | `builtinCovered` (Xid), `covered(system, code)` (DCGM) from Go tables | A code a YAML check covers is also reported by `gpu_xid_unknown` / `dcgm_health_unknown_*`. |
+| Per-check event scoping | `checkScopes` map by check ID ([scope.go](../../../catalog/xid/scope.go)) | A YAML check's `observed_values.events` holds every code's events. The code comments this as a known shortcut. |
+| Derived value depends on check table | `subXidCodeCounts` counts only sub-components with Go sub-code checks (`hasSubXidCodeChecks`) | A YAML per-subcode check for a subtype the Go table does not list always sees zero. |
+| Rule literals mirror Go decoder keys | Xid 74 group keys (`fabric_reset`, `ecc`, ...), Xid 154 action codes (`"0x1"`), sub-code labels (`"149.4"`) | Correct only while YAML rules and Go decoders agree; drift is caught only by tests. |
+
+The fix is to make "what this check judges" a declared property of the check
+rather than a Go table keyed by its ID, for example:
+
+```yaml
+- id: acme_gpu_xid_999
+  category: xid
+  covers:            # name to be decided
+    xid_codes: [999]
+  ...
+```
+
+Coverage, scoping, and the sub-code derivation then read the registered
+definitions. This is the same idea as `xid.Accumulator{CoveredCodes:
+map[checkID][]code}` on `spike/xid-accumulator-v2`, moved from the accumulator's
+Go configuration into the check, where a file can carry it. It should land
+with or after the accumulator work, since both change who owns coverage.
+
+### H3. One bad rule takes down the node's verdict
+
+`EvaluateBatch` returns on the first CEL evaluation error
+([evaluate.go](../../../catalog/internal/evaluation/evaluate.go), `evaluating %q: %w`),
+which the CLI turns into exit 2 with no verdict. For built-ins that is a
+reasonable fail-closed choice backed by tests. For a third-party file it means
+any author's mistake removes every other check's result. The most common CEL
+mistake, indexing a map without an `in` guard, cannot be caught at load time.
+
+Options: report a per-check evaluation error as an UNKNOWN verdict naming the
+check (for all checks, or only non-NVIDIA ones), and bound CEL cost
+(`cel.CostLimit`, `cel.InterruptCheckFrequency`) so a pathological
+comprehension cannot stall a run.
+
+### H4. Static checking of rules
+
+`celeval` declares every variable `DynType`, so registration checks names and
+parse errors only. A Go author has unit tests; a YAML author has the loader.
+A typed CEL environment works. The spike derives CEL types from the
+measurement structs by reflection (`int64` → int, `float64` → double,
+`map[int64]int64` → map(int, int), structs → dyn) and from each threshold's
+`ValueType`, with cross-type numeric comparisons on. All 265 built-in rules
+type-check unchanged, and type mistakes now fail at load
+(`TestBuiltinRulesTypeCheck`, `TestTypedCELCatchesMistakesAtLoad`). Only the
+checker was tested; evaluation would keep today's runtime values. The same
+validation could power an offline `health-validation checks lint` command.
+Missing map keys remain runtime errors, so H3 still applies.
+
+Related: `Catalog.CheckCoverage` (does any measurement type carry this check's
+signals?) exists but runs only in tests. A YAML check that names a signal the
+binary cannot collect is today a permanent `NO_APPLICABLE_MEASUREMENT` skip.
+Run coverage at load time against the binary's measurement types and fail the
+file instead.
+
+### H5. The file format is a new public surface
+
+The spike decodes YAML → JSON → struct through `CheckDefinition`'s JSON tags.
+That is the quickest proof, but in production it would make Go field names part
+of the file contract, and it exposes today's enum spellings, which mix cases
+(`severity: CRITICAL`, `scheduling_cadence: CONTINUOUS`, but
+`maturity_level: stable`, `provenance: nvidia`, `category: xid`). It also routes
+numbers through `float64` (an `int64` threshold above 2^53 would lose precision),
+and `timeout` would be nanoseconds.
+
+Recommend a dedicated versioned schema (`apiVersion: .../v1alpha1`, `kind:
+CheckSet`) converted to `health.CheckDefinition`, in the style of Kubernetes
+versioned types, so the Go struct and the file can evolve separately. It would
+accept enums case-insensitively and durations as strings, and generate a JSON
+Schema for editor completion.
+
+### H6. Empty and absent differ
+
+The round trip caught this: `ib_port_state`'s `excluded_link_layers` defaults
+to an empty list, and an absent `value` means "operator must supply one". The
+schema and any exporter must keep `value: []` distinct from no `value`.
+
+### H7. Check ID namespace
+
+`Register` rejects a duplicate ID, which is the right fail-fast default, but two
+independently written packs can then not be loaded together if they pick the
+same ID. Check IDs are user-facing (verdict JSON, metrics labels, config keys),
+so the convention must be fixed before packs are shared, for example a required
+`<publisher>.` or `<publisher>_` prefix for anything not built-in, and reserving
+the built-in prefixes (`gpu_`, `nvlink_`, `xid`, `dcgm_health_`, ...).
+
+### H8. Signal reference for authors
+
+YAML authors need the signal vocabulary (name, type, unit, per-entity or
+node-wide, category) that Go authors get from `Signal*` constants. Generate it
+with the Check Catalog reference pages, and feed it to the JSON Schema.
+
+### H9. Built-ins moving to YAML
+
+Possible (the round trip proves the data survives), but:
+
+- The per-check factory functions (`gpu.GPUAveragePowerDraw()`, `xid.Checks()`,
+  ...) are public catalog Go API. Removing them is breaking (pre-1.0, so allowed,
+  but worth a changelog line), or they become thin wrappers over the embedded
+  definitions.
+- Compile-time references to `Signal*` constants are lost. Registration,
+  typed CEL (H4) and the existing coverage test over the embedded files replace
+  them.
+- Generated reference docs read the registered catalog, so they are unaffected.
+
+### H10. Shared packs
+
+If files are shared between organizations, they become a supply-chain input that
+decides node drains. Consider integrity (digest pinning, signatures), recording
+the source pack and version on each verdict for audit, CEL cost limits (H3), and
+yaml.v3's alias expansion limits for hostile input.
+
+## The Xid checks
+
+The Xid set is generated from tables, so it is the stress test. Every generated
+check, once expanded, is plain data, and YAML anchors reproduce the generator
+output exactly (`TestCompactXidMatchesBuiltin`). The generator logic is the part
+that does not move.
+
+| Family | Checks | Generated from | Notes for YAML |
+| --- | --- | --- | --- |
+| Warning per-code | 50 | `warningClasses` | About 10 lines each with anchors. |
+| Critical per-code | 27 | `criticalXids` | About 10 lines each; four carry bespoke messages. |
+| NVLink5 Fatal/Nonfatal (144-150) | 7 | `nvlink5Xids` | Own thresholds and signals; merge keys are shallow, so the threshold map is restated. |
+| NVLink5 per-subcode (`gpu_xid_149_*`) | 20 | Derived from `nvlink5DecodeTable` with a "resolves alike" rule | The list could be YAML, but which subcodes qualify is decided by Go logic over the decode table. A Go test can assert the YAML list matches it. The derived signal only counts subcomponents with checks (H2). |
+| Bespoke: 45, 74, 154 | 3 | Hand-written generators over `nvlinkErrorGroups` and `recoverySteps` | 74 expands to 16 rules, 154 to 7. Rules mirror Go decoder keys (H2). The YAML is readable, arguably more so than the Go that builds it. |
+| Catch-all: unknown, informational | 2 | `infoXids` list plus coverage | Rules are trivial; coverage is H2. |
+
+Options for the built-in Xid set:
+
+- **X1. Hand-maintained YAML with anchors.** About 1,300 lines (estimate)
+  instead of the current Go. YAML is the source of truth, and Go tests assert
+  consistency with the decode tables. Best if people who do not write Go
+  maintain the Xid catalog, for instance when NVIDIA's public Xid catalog
+  changes.
+- **X2. Generated YAML, Go stays the source.** Commit the generated YAML with
+  a staleness test, like `docs/reference`. It is reviewable and greppable and
+  serves as a template for consumers, with no semantic risk. But there are two
+  representations, and YAML is not authoritative.
+- **X3. Keep the built-in Xid set in Go** and use YAML only for extensions. No
+  churn. H2 still has to be fixed for custom Xid checks either way.
+
+A further option, independent of these: once a check declares its codes (H2),
+the engine could scope signals before evaluating rules, so every per-code check
+shares one rule (`size(events) >= occurrences`). That is more compact, but it
+changes evaluation semantics, and Xid 45's "accompanied by another Xid" rule
+needs unscoped data.
+
+A template or matrix construct in the file format (one entry expanded per code)
+is possible but not recommended at first. Anchors cover the sharing, and an
+embedded template language is the part of Helm everyone regrets.
+
+## Override and layering
+
+Pending: research on AICR's YAML configuration and override model.
+
+What exists today: the operator config already overlays thresholds
+(`checks.<id>.<param>`), disables (`disabled_checks`) and experimental opt-in,
+validated against built-in plus custom checks with threshold governance (fixed,
+default, adjustable with bounds) enforced. The spike shows those apply to file
+checks unchanged.
+
+## Suggested shape and phasing
+
+1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
+   dependency), strict decoding, safe defaults (H1), load-time coverage and typed
+   CEL (H4), `--checks` (files or directories, repeatable), `check_files:` in
+   config, and `health-validation checks lint|list`. Decide on per-check error
+   isolation (H3) and ID namespacing (H7).
+2. **Declarative Xid and DCGM coverage (P2).** Make what a check judges a field
+   on the check (H2), with or after the accumulator work.
+3. **Built-ins (P3).** Move the 18 hand-written built-ins to embedded YAML
+   (`go:embed`, loaded as trusted) if wanted; for Xid and DCGM choose X1, X2 or
+   X3.
+4. **Packs (P4).** Distribution and integrity (H10), pack metadata on verdicts,
+   override profiles.
+
+## Open questions
+
+- Should NVHV's own checks move to YAML at all, or only the extension path?
+  This is a judgment about who maintains them, not about feasibility.
+- Per-check evaluation errors: UNKNOWN for every check, or only for non-NVIDIA
+  ones? Today's fail-closed behavior is a deliberate contract.
+- ID namespace convention for non-built-in checks.
+- Does a shared pack need `community` provenance and a signature?
+- Should a pack be able to ship threshold presets for built-in checks, or only
+  new checks?
