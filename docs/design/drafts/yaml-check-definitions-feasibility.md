@@ -174,7 +174,9 @@ and `timeout` would be nanoseconds.
 
 Recommend a dedicated versioned schema (`apiVersion: .../v1alpha1`, `kind:
 CheckSet`) converted to `health.CheckDefinition`, in the style of Kubernetes
-versioned types, so the Go struct and the file can evolve separately. It would
+versioned types, so the Go struct and the file can evolve separately. AICR's
+policy is a ready model: file-format version separate from the release version,
+additive-only within a version, and unknown versions rejected (see below). It would
 accept enums case-insensitively and durations as strings, and generate a JSON
 Schema for editor completion.
 
@@ -186,7 +188,8 @@ schema and any exporter must keep `value: []` distinct from no `value`.
 
 ### H7. Check ID namespace
 
-`Register` rejects a duplicate ID, which is the right fail-fast default, but two
+`Register` rejects a duplicate ID, which is the right fail-fast default (AICR
+lets the later of two same-named files win silently and regrets it), but two
 independently written packs can then not be loaded together if they pick the
 same ID. Check IDs are user-facing (verdict JSON, metrics labels, config keys),
 so the convention must be fixed before packs are shared, for example a required
@@ -259,15 +262,84 @@ A template or matrix construct in the file format (one entry expanded per code)
 is possible but not recommended at first. Anchors cover the sharing, and an
 embedded template language is the part of Helm everyone regrets.
 
-## Override and layering
+## Override and layering: what AICR does
 
-Pending: research on AICR's YAML configuration and override model.
+[AICR](https://github.com/NVIDIA/aicr) (NVIDIA AI Cluster Runtime, Apache-2.0,
+read at `7a909f33b`) is a Go CLI whose catalog of recipes, components, validators
+and checks is YAML. Where its checks need logic they reuse an existing
+declarative format (Kyverno Chainsaw tests) rather than inventing one, and
+where they need code the YAML catalog only *registers* a container image. That
+is the same split proposed here: CEL for logic, and Go plus a custom build for
+new signals.
 
-What exists today: the operator config already overlays thresholds
-(`checks.<id>.<param>`), disables (`disabled_checks`) and experimental opt-in,
-validated against built-in plus custom checks with threshold governance (fixed,
-default, adjustable with bounds) enforced. The spike shows those apply to file
-checks unchanged.
+How it loads and layers:
+
+- **One loader, embedded or external.** Every built-in file is in one
+  `embed.FS` (`recipes/data.go`), read through a `DataProvider` interface. With
+  `--data <dir>`, a `LayeredDataProvider` reads the external directory first and
+  falls back to the embedded file (`pkg/recipe/provider.go`); `--external-only`
+  drops the fallback. Built-ins therefore always exercise the path user files
+  take. Each file's source (embedded, external, merged) is recorded and shown
+  under `--debug`.
+- **Layering by key, not by file.** The registry and validator catalog merge by
+  `name`; any other external file at the same path replaces the embedded one
+  whole. Overlays chain by `spec.base`, then mixins, then a selected profile,
+  then CLI `--set`. Maps deep-merge; lists inside values are replaced; nil
+  inherits and an explicit `[]` clears (`pkg/recipe/validation.go`).
+- **The owner decides what others may change.** A mixin may set only the
+  override paths the component's owner lists in `mixinSafeOverridePaths`, which is
+  itself validated when the registry loads. A broader rule was tried and
+  reverted as unsafe (AICR ADR-005). This is AICR's equivalent of
+  `ThresholdCategory`.
+- **Versioning.** Kubernetes-style `apiVersion`/`kind`, version strings in one
+  package, additive-only changes within a version, unknown versions rejected
+  before any merge (ADR-011), project version and file-format version as
+  separate axes, and external data must be compatible with the binary and fails
+  closed (ADR-022 §8). Two bugs led there: an external file whose header did not
+  match was merged and restamped with the embedded header, and a single file
+  passed with `-r` skipped the check. There is no conversion layer; users edit
+  files on a bump.
+- **Validation.** Load-time semantic checks: constraint paths are checked
+  against the catalog of measurable paths, so a typo fails at load rather than
+  evaluating silently, which is the equivalent of H4's coverage check. All files
+  are staged and committed only if all pass. `aicr recipe validate` collects
+  every diagnostic (`{file, field, severity, message}`, text or JSON) rather
+  than stopping at the first. JSON Schemas are generated from the Go types, and
+  a test diffs them against a frozen baseline, with intentional breaks listed
+  in an exceptions file that itself fails when stale.
+
+What to avoid, from AICR's own history:
+
+- **Silent same-name replacement.** Within one layer the later overlay with a
+  duplicate name silently wins; only the separate `validate` command reports it.
+  Whole-object replacement silently drops fields the user did not copy, which
+  its docs call out as the main footgun. And a user's copy of a built-in file
+  silently keeps the old behavior after an upgrade.
+- **Inconsistent strictness.** Some kinds decode with unknown-field rejection
+  and some without, leaving typo holes in exactly the kind closest to check
+  definitions (the validator catalog).
+
+What that suggests here:
+
+1. Ship built-in checks (if they move to YAML) through the same loader as user
+   files, from an `embed.FS`, and record each check's source (built-in, or file
+   and pack) for debug output and possibly the verdict.
+2. A user file adds checks. It does not replace a built-in by matching its ID:
+   that stays the duplicate-ID error `Register` gives today. If replacement is
+   ever wanted, make it explicit (`replaces: <id>`) and not field-silent.
+3. Keep operator tuning in the existing config overlay (`checks.<id>.<param>`,
+   `disabled_checks`, `experimental`), which already enforces the owner's
+   governance (fixed, default, adjustable with bounds), so files and overrides
+   stay separate layers. A pack that wants to ship tuned defaults for built-ins
+   would be a separate, narrower kind (a threshold profile), not a check file.
+4. Fail closed on `apiVersion`/`kind` on every entry point, strict decoding for
+   every kind, all files staged and registered only if all pass.
+5. Add a `checks validate` (lint) command that collects all diagnostics with
+   JSON output, and a generated JSON Schema with a frozen-baseline compatibility
+   test.
+6. Document list semantics (nil vs `[]`) once, and apply them the same way in
+   files and overrides (see H6).
+7. Read user directories defensively: `os.OpenRoot`, per-file size caps.
 
 ## Suggested shape and phasing
 
@@ -293,4 +365,7 @@ checks unchanged.
 - ID namespace convention for non-built-in checks.
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
-  new checks?
+  new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
+  overlay kind.)
+- Load directories (`--checks dir/`) as AICR's `--data` does, or only named
+  files?
