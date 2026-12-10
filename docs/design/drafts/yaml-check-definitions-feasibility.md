@@ -19,7 +19,7 @@ it, and every one of the 165 built-in checks, including all 109 Xid checks and
 the 38 DCGM health checks, survives YAML → parse → `Catalog.Register` as an
 identical definition.
 
-The real work is not expressing checks in YAML. It is the four places where the
+The real work is not expressing checks in YAML. It is the five places where the
 current design assumes checks are compiled-in Go written by NVIDIA:
 
 1. **Trust defaults.** `Provenance`'s zero value is `NVIDIA`, and the verdict's
@@ -35,10 +35,19 @@ current design assumes checks are compiled-in Go written by NVIDIA:
 4. **The file format becomes a public surface.** The spike decodes through the
    Go struct's JSON tags, which ties the file to Go field names and to today's
    mixed enum spellings.
+5. **Checks read only what a Go measurement carries.** About 60 of collect's
+   roughly 330 signals reach a catalog measurement. The rest, such as GPU
+   temperature, ECC counters, clocks and node memory, need Go before any check,
+   YAML or not, can read them.
 
-Each has a contained fix, listed below. Item 2 is the one that needs a small
-model change (a declarative "what this check judges" field) before third-party
-Xid and DCGM checks are first-class.
+Each has a contained fix, listed below. Two need model changes: a declarative
+"what this check judges" field (item 2) before third-party Xid and DCGM checks
+are first-class, and a declarative way to expose collect signals to checks
+(item 5), decided in
+[Decision: measurements and signals](#decision-measurements-and-signals).
+Separately, operator overrides ([#272](https://github.com/dsx-ai-factory/health-validation/issues/272))
+land first and shape the config side; see
+[Decision: operator overrides (#272)](#decision-operator-overrides-272).
 
 ## What the spike shows
 
@@ -57,9 +66,9 @@ pass was not run).
 | `TestCELTypeErrorsSurfaceAtEvaluation` | **Hurdle:** `double < string` registers and fails only at evaluation. Mixed int/double comparison works. |
 | `TestBuiltinRulesTypeCheck` | With CEL variables typed from the measurement structs (by reflection) and from each threshold's `ValueType`, all 265 built-in rules still type-check: typing would reject none of today's rules. |
 | `TestTypedCELCatchesMistakesAtLoad` | The same typed environment rejects `double < string` and `string + int` at load, and still accepts `double < 600`. |
-| `toolkit/app` `TestRunLoadsChecksFlag` | `health-validation run --checks acme.yaml` evaluates the file's checks in the stock binary. |
 | `TestCheckIDNamespace` | A file must declare `metadata.namespace` and qualify every ID with it. The ID grammar, the 63-character cap, the reserved `nvidia` namespace, and dependency syntax are enforced at load. |
 | `TestBuiltinIDsAreUnqualified` | No built-in ID carries a namespace, so no built-in can take a file check's ID. |
+| `toolkit/app` `TestRunLoadsChecksFlag` | `health-validation run --checks acme.yaml` evaluates the file's checks in the stock binary. |
 | `toolkit/app` `TestConfigCheckFilesAndOverrides` | `check_files:` in the config loads files relative to it, and `checks.<id>.<param>` overrides apply to them like any other check. The namespaced ID works as the config key and reaches the override audit's `CHECK_ID` whole. |
 | `toolkit/app` `TestConfigDisablesNamespacedCheck` | `disabled_checks` accepts a namespaced ID. |
 
@@ -70,20 +79,27 @@ config overrides, `disabled_checks`, experimental opt-in, collection planning
 all already treat those checks like built-ins. The spike only feeds parsed
 files into the same list.
 
+The measurement and signal decision and the operator override decision below
+are design only; the spike has no code for them.
+
 ## What can and cannot move to YAML
 
 | Piece | Today | In YAML? |
 | --- | --- | --- |
 | Check identity, classification, applicability (arch, context, cadence), required signals, thresholds and governance, rules (CEL), messages, recommended actions, dependencies | `CheckDefinition` fields | Yes, as is. |
-| Measurement types and their signals (struct fields, `Category`, entity identity) | Go structs per domain | No. A check can only name signals a measurement type in the binary carries; a new signal still needs Go and a custom build, as the proposal assumes. |
-| Collect sensors and adapters | Go | No. |
+| Measurement types (`Category`, entity identity) and computed signals (gated, split, aggregated, decoded) | Go structs per domain | No. |
+| Signals a collect sensor already produces | A Go field and mapping row each | Yes, once exposed declaratively; see [Decision: measurements and signals](#decision-measurements-and-signals). A signal nothing collects still needs a Go sensor and a custom build, as the proposal assumes. |
+| Collect sensors | Go | No. |
+| Collect adapters | Go | Pass-through mapping becomes a generated default; computed signals stay Go. |
+| Operator tuning: thresholds (also per architecture) and actions | Config (thresholds only today) | In the config, not in check files; see [Decision: operator overrides (#272)](#decision-operator-overrides-272). |
 | Derived signals that need decoding (Xid 74 register groups, sub-Xid codes, Xid 154 recovery actions, DCGM code splits) | Go on the measurement | No; checks in YAML can read them. |
 | Coverage and scoping for catch-all checks (Xid, DCGM) | Go tables | Needs a declarative field; see hurdle H2. |
 | `Category` values | Closed Go enum | No; a new category is a new measurement domain, which is Go anyway. |
 
 ## Hurdles
 
-Ordered by how much they affect the design. None blocks it.
+H1 to H10 are ordered by how much they affect the design; H11 and H12 came up
+later. None blocks it.
 
 ### H1. Trust and defaults
 
@@ -164,7 +180,10 @@ Related: `Catalog.CheckCoverage` (does any measurement type carry this check's
 signals?) exists but runs only in tests. A YAML check that names a signal the
 binary cannot collect is today a permanent `NO_APPLICABLE_MEASUREMENT` skip.
 Run coverage at load time against the binary's measurement types and fail the
-file instead.
+file instead. It has to run in the app, not the catalog: only the toolkit knows
+which signals this binary's adapters feed, consumers' `WithCollectAdapters`
+included. `CheckCoverage` already takes measurement types from its caller, so
+this is wiring.
 
 ### H5. The file format is a new public surface
 
@@ -202,8 +221,11 @@ do. See [Decision: check ID namespace](#decision-check-id-namespace).
 ### H8. Signal reference for authors
 
 YAML authors need the signal vocabulary (name, type, unit, per-entity or
-node-wide, category) that Go authors get from `Signal*` constants. Generate it
-with the Check Catalog reference pages, and feed it to the JSON Schema.
+node-wide, category, and for an exposed signal the collect signal it reads)
+that Go authors get from `Signal*` constants. Generate it with the Check
+Catalog reference pages, and feed it to the JSON Schema. `collect.Signal` has an
+ID and a unit but no value type, so exposed signals need one; see
+[Decision: measurements and signals](#decision-measurements-and-signals).
 
 ### H9. Built-ins moving to YAML
 
@@ -227,6 +249,25 @@ If files are shared between organizations, they become a supply-chain input that
 decides node drains. Consider integrity (digest pinning, signatures), recording
 the source pack and version on each verdict for audit, CEL cost limits (H3), and
 yaml.v3's alias expansion limits for hostile input.
+
+### H11. Checks reach only a fraction of what collect reads
+
+A check reads a catalog measurement's fields, and each field takes four pieces
+of Go: a collect sensor, a mapping row, an adapter and the field itself. About
+60 of collect's roughly 330 signals have them, so most of what the stock
+sensors can already read (GPU temperature, ECC, clocks, node memory) is out of
+reach of any check file. Decided: expose most collect signals declaratively,
+collect them only on demand, and rename every catalog signal to one scheme. See
+[Decision: measurements and signals](#decision-measurements-and-signals).
+
+### H12. Operator overrides land first
+
+[#272](https://github.com/dsx-ai-factory/health-validation/issues/272) extends
+the config with per-architecture threshold overrides and per-check action
+overrides, ahead of check files. Its config shapes become part of the same
+public surface as the file format (H5), and its action override has to work
+with rule-level actions and the catalog's drain rule. See
+[Decision: operator overrides (#272)](#decision-operator-overrides-272).
 
 ## The Xid checks
 
@@ -605,6 +646,308 @@ A dotted ID works end to end in the stock CLI: as a config override key, in
    binary, an `nvidia.` pack needs a trust mechanism such as signing, beyond
    the namespace. If not, `nvidia` stays reserved for trusted sources.
 
+## Decision: measurements and signals
+
+Decided: expose most collect signals to checks through a declarative layer,
+collect each one only when a check that will run needs it, and rename every
+catalog signal to one scheme in a single breaking change (allowed before 1.0).
+Expands H11. Design only; the spike has no code for it. The first version's
+scope and the open items are at the end.
+
+### Today
+
+A check's CEL variables are a catalog measurement's JSON-tagged fields plus its
+derived signals, and measurements reach a check by category. A value gets there
+through four pieces of Go:
+
+1. a collect sensor that emits the observation (`collect/sensors`),
+2. a row in `toolkit/observations/mapping.go`,
+3. an adapter in `toolkit/internal/collectadapters`,
+4. a field on the catalog measurement (`catalog/<domain>/measurement.go`).
+
+The catalog cannot import collect, so the mapping lives in the toolkit.
+
+Collect defines about 330 signals across 14 domains, and about 60 reach a
+catalog measurement (counted from the signal definitions and the mapping table,
+so approximate). GPU has 136 collect signals (50 memory, 41 NVLink, plus clocks,
+temperatures and thermal limits) against 24 mapping rows. The stock backend
+already gives every NVML and DCGM GPU signal exactly one built-in source, which
+an adapter can request without registering a sensor
+([backend_linux.go](../../../toolkit/app/backend_linux.go)). Memory, disk,
+host, FUSE, pstore and kmsg have collect sensors but no catalog measurement,
+and the CLI does not wire them.
+
+| Tier | Example | Today |
+| --- | --- | --- |
+| a. The catalog has the signal | enforced power limit | YAML works (the spike). |
+| b. Collect produces it; the catalog does not carry it | GPU temperature, ECC counters, clocks, available memory | A Go field and mapping row (and an adapter for a new domain), then a release. |
+| c. Nothing collects it | a vendor sysfs file | A Go sensor, adapter and measurement, and a custom binary. |
+
+This decision is about tier b. Tier c stays Go, as the original design assumed.
+
+### Collection stays lazy
+
+The toolkit collects only what the checks that will run need, and that has to
+hold however many signals are exposed:
+
+1. `requiredFor` ([collect.go](../../../toolkit/app/collect.go)) takes the union
+   of the runnable checks' required signals per category. Disabled checks,
+   experimental checks not enabled, and checks skipped for cadence,
+   architecture or context contribute nothing.
+2. `registerSources` keeps a collect signal only if it feeds a required catalog
+   signal. An adapter left with none is not built.
+3. A built-in source that owns no requested signal is never registered, so its
+   hardware is untouched.
+4. The runner calls `Measure` with `WithSignalID(<subset>)`, and the sensors
+   honor it: NVML reads only the selected fields, and DCGM requests only the
+   selected fields each cycle.
+5. Registration is validated against every declared signal, so a wiring error
+   does not depend on which checks run.
+
+Exposing a signal therefore adds an adapter feed, not a request. An exposed
+signal that no runnable check reads costs nothing. Caveats:
+
+- DCGM's watch list is fixed when the sensor is built, and the stock backend
+  registers every DCGM metric. A comment there says DCGM watches a signal's
+  family only when it is requested; verify that before exposing DCGM fields
+  broadly.
+- The `collect` subcommand reads whole categories, not required signals. With
+  broad exposure it would read every exposed signal in any category with an
+  enabled check, so it needs its own narrowing.
+- Xid, RDMA link flap and RDMA topology are collected all-or-nothing, by design.
+
+### What the mapping layer does
+
+A declarative row has to do these jobs, or leave them to Go:
+
+| Job | Example | Declarative? |
+| --- | --- | --- |
+| Check the unit | watts on power draw | Yes |
+| Handle a reported-unsupported value | count it as neutral, fail it, or use a stand-in value | Yes |
+| Convert a value | pstate 32 becomes a collection error; Fabric Manager status becomes two booleans | Only by moving the logic into CEL |
+| Aggregate | per-link and per-peer NVLink readings become per-GPU counts | Hard; CEL over a list might |
+| Key the entity | a GPU by UUID, or by source and slot; reject duplicates | Yes, by target kind |
+| Fail a whole domain | one errored measurement naming every signal | Yes, generically |
+| Gate on node facts | power draw becomes NOT_SUPPORTED on architectures that do not average it | No |
+| Pick a source | DCGM or NVML for one signal | Already settled per signal in the backend |
+
+### Options
+
+- **M1. Catalog vocabulary only (today).** Checks name catalog signals, and
+  NVIDIA adds measurement fields over time. Typed and stable, but every new
+  signal waits for Go and a release.
+- **M2. Declarative exposure in the toolkit (chosen).** A second file kind
+  (`SignalSet`, name to be decided) declares, per signal, the collect signal it
+  reads, its category, its unit, and how a reported-unsupported value is
+  handled. Each row becomes an adapter feed, and the value lands in an
+  extension map on the existing measurement. The catalog accepts extra signal
+  names registered per category before evaluation, so `DerivedSignaler`'s rule
+  that a type's key set never depends on its data still holds. NVIDIA ships a
+  default `SignalSet` that exposes most of collect; consumers add rows for their
+  own sensors' signals.
+- **M3. Checks read collect observations directly.** The most flexible, but it
+  makes collect's vocabulary the check contract, duplicates the measurement
+  layer, and breaks the rule that catalog imports nothing. Rejected.
+
+### Scope of the first version
+
+Observations come in 15 target kinds; catalog measurements have node, GPU and
+InfiniBand-port entities.
+
+| Target | Examples | First version |
+| --- | --- | --- |
+| The entity itself: node, GPU, InfiniBand port | GPU temperature, ECC, clocks; node memory; host facts | Yes, as scalar values on the existing measurement. Covers most of the 136 GPU signals. |
+| Part of an entity: NVLink endpoint, GPU pair, GPU process | per-link state | Later: list or map values aggregated in CEL, or Go as today. |
+| A new entity kind: block device, mount, FUSE connection, process | disk usage | Later: needs a `Category`, a closed Go enum, so Go once per kind. |
+| An event stream: journal, kernel record, pstore | | Stays Go: windowing and decoding, like Xid. |
+
+The first version also:
+
+- wires the remaining collect sensors (memory, disk, host, FUSE, pstore, kmsg)
+  into `builtinCollect`, which costs nothing while no check requests them;
+- adds a value type to collect's signal definitions. `collect.Signal` has an ID
+  and a unit but no type, while the `collect.Sensor` contract already makes the
+  sensor own value types; typed CEL (H4) and the signal reference (H8) need it;
+- treats a reported-unsupported exposed signal as a collection failure (UNKNOWN
+  for the checks that read it) unless its row says otherwise, so the default
+  `SignalSet` can be generated, with exceptions written by hand;
+- runs load-time coverage in the app, against the signals adapters feed (H4).
+
+### Signal names
+
+Decided: rename every catalog signal to one scheme in one breaking change,
+before check files ship, so file authors never see the old names.
+
+| Kind | Count today | Examples (old → new) | Rule |
+| --- | --- | --- | --- |
+| Pass-through: one collect signal, value unchanged | about 20 | `online_cpu_count` → `cpu_logical_online_count`; `enforced_power_limit_w` → `gpu_power_limit_enforced`; `hw_thermal_slowdown` → `gpu_clock_hardware_thermal_slowdown_active`; `ib_state` → `infiniband_state_name`; `max_link_width` → `pci_link_width_max` | Generated: the collect ID with `.` replaced by `_`. No unit suffix; collect guarantees an ID's unit never changes. |
+| Computed: gated, split, aggregated, folded, decoded or derived | about 35, mostly Xid | `average_power_draw_w`, `fabric_registration_failed`, `inactive_count`, `xid_counts`, `events`, the PCIe `*_supported` flags | Written by hand, prefixed with the domain of their inputs (`gpu_nvlink_inactive_link_count`, `xid_events`). A test guarantees no computed name equals a generated one. |
+| Identity | a handful | `gpu_id`, `pci_address`, `ib_device`, `ib_port` | Unchanged; they come from the observation's target. |
+
+A computed value must not take its input's name. `gpu.power.draw` is a
+one-second average on some architectures and instantaneous on others, and the
+catalog's value is gated to the averaging ones. So the gated value gets a
+computed name (for example `gpu_power_draw_average`), and the raw
+`gpu_power_draw` is exposed beside it with that caveat documented. Pstate is
+borderline: its conversion only turns the unknown value 32 into a collection
+error, which a row could declare.
+
+With generated names, pass-through signals no longer need Go struct fields or
+mapping rows. The default `SignalSet` supplies them, the Go mapping keeps only
+computed signals, and the built-in checks become the first users of the generic
+path. The `Signal*` constants can be generated from the same source.
+
+What the rename breaks, for the changelog:
+
+- check definitions: required signals, CEL and message placeholders (internal
+  and mechanical; the round-trip test and typed CEL catch anything missed);
+- the keys of a verdict's `observed_values`;
+- the `collect` subcommand's measurement-shaped IDs (`<domain>.<field>`), and
+  replay of older exports;
+- Go API: `Signal*` constants, measurement JSON tags, and the catalog field
+  names that consumers' `WithCollectAdapters` feeds refer to;
+- the generated reference docs, which regenerate.
+
+Threshold names stay as they are. They are config keys, and renaming them would
+be a second config break with no gain in consistency.
+
+### Still open
+
+1. **Namespacing signals that consumers expose.** CEL identifiers cannot
+   contain `.`, so the check ID rule does not carry over. A generated name
+   inherits its collect ID's prefix, so a consumer sensor whose IDs start with
+   a domain NVIDIA uses could collide.
+2. **DCGM watch scope.** Confirm DCGM watches only requested families before
+   exposing its fields broadly.
+3. **The `collect` subcommand.** How it narrows once categories are large, and
+   whether its measurement-shaped export gives way to collect's native IDs.
+4. **Pstate:** pass-through with a declared invalid value, or computed.
+5. **Demand.** There is no list of signals consumers have asked for, so the
+   first version is sized by what the default `SignalSet` can expose rather
+   than by requests.
+
+## Decision: operator overrides (#272)
+
+Decided in [#272](https://github.com/dsx-ai-factory/health-validation/issues/272):
+extend the config with per-architecture threshold overrides and per-check
+overrides of the operational state and ordered remediation actions. Decided
+here: an action override replaces the actions of all of a check's rules, check
+authors cannot lock their actions, and the override is keyed by severity
+(agreed at first glance; confirm when #272 is designed). Design only; the spike
+has no code for it.
+
+### What #272 settled
+
+- Per-architecture threshold overrides, so one config covers a mixed fleet.
+- Per-check overrides of the operational state and the ordered remediation
+  actions.
+- Disabling checks stays. Defaults stay in code, fixed thresholds stay fixed,
+  and overrides stay logged.
+- Full check definitions in YAML remain a separate decision (this document).
+- Pending with the requester: whether the proposal's `operator` field only
+  describes a rule or changes it.
+
+### How it fits check files
+
+- **Two layers.** Check files define what is judged. The config tunes built-in
+  and file checks alike. This is the split AICR's history recommends (see
+  [Override and layering](#override-and-layering-what-aicr-does)), and #272
+  completes the tuning layer.
+- **It removes the main reason to copy a built-in.** Without action overrides,
+  a different ladder for `gpu_xid_79` means copying it into a file as
+  `acme.gpu_xid_79` and disabling the built-in, which then misses every NVIDIA
+  fix. The rule for users: override a built-in to change what it recommends;
+  write your own check to change what it judges.
+- **The `operator` question.** If `operator` only describes the rule, it is
+  documentation. If it changes pass/fail, it is rule authoring and belongs in a
+  check file (disable `gpu_power_limit`, add `acme.gpu_power_limit`), not in a
+  config setting that rewrites a built-in's CEL.
+
+### Rule-level actions and drain
+
+46 of 165 built-ins set actions on individual rules: all 35 DCGM health checks,
+Xid 144 to 150, 154, 45 and 74, and `gpu_pcie_max_link`. A rule's action takes
+precedence over the check's, so overriding only the check's action would leave
+them unchanged. Two of #272's own examples, `gpu_xid_144` and `gpu_xid_45`, are
+among them.
+
+Replacing every rule's action runs into the catalog's rule that only CRITICAL
+and UNKNOWN results may recommend drain. 45 built-ins mix WARNING or INFO rules
+with CRITICAL or UNKNOWN ones (every NVLink5 Xid, 74, 154), so a whole-check
+`drain` would put drain on a WARNING rule. `gpu_xid_45` has only INFO and
+WARNING rules, so #272's `drain` example for it is invalid even today.
+
+### Shape: keyed by severity
+
+A verdict has one severity, the worst matched rule's, and one action: that
+rule's own action if it has one, otherwise the check's
+([evaluate.go](../../../catalog/internal/evaluation/evaluate.go)). An override
+keyed by severity replaces exactly what the verdict reports, keeps drain valid,
+and removes a quiet tie-break: today, when several rules match at the top
+severity, the first one listed wins.
+
+```yaml
+checks:
+  gpu_xid_144:
+    recommended_action:
+      CRITICAL: {operational_state: drain, remediation_actions: [reset_gpu, service_required]}
+      WARNING: {operational_state: monitor, remediation_actions: [acme.open_ticket]}
+```
+
+- **Scope.** Results of rule evaluation only. UNKNOWN verdicts the engine
+  produces keep their own actions: collection failures (`check_collection`,
+  `retry_collection`) and per-check evaluation errors (see
+  [Decision: per-check error isolation](#decision-per-check-error-isolation)).
+- **Validation at config load.** Each key is a severity the check's rules can
+  produce, which catches typos and overrides that would never apply. `drain` is
+  allowed only under CRITICAL or UNKNOWN. Action names follow the naming rule
+  below.
+- **Partial overrides.** Overriding CRITICAL leaves WARNING results as they
+  are. There is no shorthand without a severity: it would fail validation on
+  the 45 checks that mix severities.
+- **No author lock.** The drain rule and the audit are the only limits.
+- **Audit.** One journal entry per check and severity, with the original and
+  the new action, like threshold overrides.
+
+### One schema for files and config
+
+The config's per-architecture map and action object should be the check file's
+`per_architecture` and `recommended_action`, from one schema (H5), so what an
+operator reads in a check file or the generated reference is what they write.
+Precedence is defined once and applies equally to built-in and file checks,
+for example: the config's per-architecture value, then the config's value, then
+the check's per-architecture value, then the check's default. Threshold
+overrides already reach file checks (`TestConfigCheckFilesAndOverrides`);
+action overrides must too.
+
+### Remediation-action names (proposed)
+
+Nothing validates action strings: `gpu_reset` for `reset_gpu` is accepted
+silently, and #272 and packs will add custom actions. The check ID rule extends
+naturally. An unqualified action must be one of the catalog's nine
+`RemediationAction` constants (`service_required`, `reset_gpu`, `restart_app`,
+`restart_os`, `update_swfw`, `stop_p2p_traffic`, `hold`, `retry_collection`,
+`check_collection`), and a custom one is qualified (`acme.open_ticket`). That
+catches typos, and a custom action cannot change meaning when NVIDIA adds one
+with the same name. The wire format is unchanged: `remediation_actions` stays a
+list of strings.
+
+### Order
+
+#272 does not depend on check files, so it lands first. Take its config shapes
+from the shared schema so check files reuse them later.
+
+### Still open
+
+1. **Config shape.** Reserve `recommended_action` under `checks.<id>` (no
+   threshold uses that name) or add a separate `actions:` block.
+2. **Collection-failure actions.** Whether operators need to change them; if
+   so, through a separate setting for the whole node.
+3. **Draining on WARNING.** If the requester wants it, that changes the drain
+   rule, not the override syntax.
+4. **Precedence** of threshold overrides, as proposed above.
+5. **`operator`:** the requester's answer.
+
 ## Override and layering: what AICR does
 
 [AICR](https://github.com/NVIDIA/aicr) (NVIDIA AI Cluster Runtime, Apache-2.0,
@@ -673,8 +1016,11 @@ What that suggests here:
 3. Keep operator tuning in the existing config overlay (`checks.<id>.<param>`,
    `disabled_checks`, `experimental`), which already enforces the owner's
    governance (fixed, default, adjustable with bounds), so files and overrides
-   stay separate layers. A pack that wants to ship tuned defaults for built-ins
-   would be a separate, narrower kind (a threshold profile), not a check file.
+   stay separate layers. #272 extends that overlay with per-architecture
+   thresholds and action overrides (see
+   [Decision: operator overrides (#272)](#decision-operator-overrides-272)). A
+   pack that wants to ship tuned defaults for built-ins would be a separate,
+   narrower kind (a threshold profile), not a check file.
 4. Fail closed on `apiVersion`/`kind` on every entry point, strict decoding for
    every kind, all files staged and registered only if all pass.
 5. Add a `checks validate` (lint) command that collects all diagnostics with
@@ -686,20 +1032,32 @@ What that suggests here:
 
 ## Suggested shape and phasing
 
+0. **Operator overrides (P0, #272).** Per-architecture threshold overrides and
+   severity-keyed action overrides in the config, audited, with shapes taken
+   from the shared schema
+   ([decision](#decision-operator-overrides-272)). Independent of check files.
 1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
-   dependency), strict decoding, safe defaults (H1), load-time coverage and typed
-   CEL (H4), `--checks` (files or directories, repeatable), `check_files:` in
-   config, [namespaced IDs](#decision-check-id-namespace) (H7), and
-   `health-validation checks lint|list`. Keep the round-trip test as a parity
-   gate over every built-in. Before third-party files are supported, settle
-   [per-check error isolation](#decision-per-check-error-isolation) (H3).
-2. **Declarative Xid and DCGM coverage (P2).** Make what a check judges a field
+   dependency), strict decoding, safe defaults (H1), load-time coverage in the
+   app and typed CEL (H4), `--checks` (files or directories, repeatable),
+   `check_files:` in config, [namespaced IDs](#decision-check-id-namespace)
+   (H7), and `health-validation checks lint|list`. Rename every catalog signal
+   ([signal names](#signal-names)) before files ship. Keep the round-trip test
+   as a parity gate over every built-in. Before third-party files are
+   supported, settle [per-check error isolation](#decision-per-check-error-isolation)
+   (H3).
+2. **Signal exposure (P2).** A default `SignalSet` for scalar signals on node,
+   GPU and InfiniBand-port entities; value types in collect's signal
+   definitions; the remaining collect sensors wired; narrowing for the
+   `collect` subcommand; pass-through signals moved out of the Go measurement
+   structs ([decision](#decision-measurements-and-signals)). It comes before P3
+   because it widens what every check file can read.
+3. **Declarative Xid and DCGM coverage (P3).** Make what a check judges a field
    on the check (H2), with or after the accumulator work.
-3. **Built-ins (P3).** Per the [decision](#decision-where-built-in-checks-live):
+4. **Built-ins (P4).** Per the [decision](#decision-where-built-in-checks-live):
    if adopted, move the 18 hand-written built-ins to embedded YAML (`go:embed`,
    loaded as trusted); for Xid and DCGM choose X1, X2 or X3.
-4. **Packs (P4).** Distribution and integrity (H10), pack metadata on verdicts,
-   override profiles.
+5. **Packs (P5).** Distribution and integrity (H10), pack metadata on verdicts,
+   override profiles, and `SignalSet`s for consumers' own sensors.
 
 ## Open questions
 
@@ -709,6 +1067,14 @@ What that suggests here:
   [Decision: per-check error isolation](#decision-per-check-error-isolation).
 - Check ID separator (`.` or `/`), and whether Go extensions must use a
   namespace. See [Decision: check ID namespace](#decision-check-id-namespace).
+- Namespacing signals that consumers expose, DCGM watch scope, narrowing the
+  `collect` subcommand, and pstate's naming. See
+  [Decision: measurements and signals](#decision-measurements-and-signals).
+- The config shape for action overrides, whether collection-failure actions can
+  be overridden, whether draining on WARNING is wanted, and threshold override
+  precedence. See [Decision: operator overrides (#272)](#decision-operator-overrides-272).
+- Whether #272's `operator` field describes a rule or changes it (with the
+  requester).
 - Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
   new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
