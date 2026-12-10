@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
@@ -24,8 +25,10 @@ type GPUCounter func() (int64, error)
 // decides, so the bridge requests a signal only when a runnable check reads
 // a field it feeds. Device identity gates the whole set.
 var fabricFeeds = map[string][]string{
-	ibsignals.BoardID.ID(): infiniband.FabricMeasurementSignals(),
-	ibsignals.HCAType.ID(): infiniband.FabricMeasurementSignals(),
+	ibsignals.PhysicalFunctionPCIAddress.ID(): {infiniband.SignalFabricVFParents},
+	ibsignals.BoardID.ID():                    infiniband.FabricMeasurementSignals(),
+	ibsignals.HCAType.ID():                    infiniband.FabricMeasurementSignals(),
+	ibsignals.PhysicalPort.ID():               infiniband.FabricMeasurementSignals(),
 	ibsignals.StateName.ID(): {
 		infiniband.SignalFabricPortStates, infiniband.SignalFabricActivePorts, infiniband.SignalFabricDownPorts,
 		infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU,
@@ -54,40 +57,61 @@ var fabricLinkLayers = []string{"InfiniBand", "Ethernet"}
 
 // deviceIdentity is what the sysfs source reported about one HCA.
 type deviceIdentity struct {
-	err              error
-	boardID, hcaType string
+	err                         error
+	physicalDevice              *observation.Observation
+	physicalPorts               map[int64]*observation.Observation
+	boardID, hcaType, parentPCI string
 }
 
-// buildFabric joins the port measurements with each device's identity into
-// the node's fabric measurement. Anything unread (a device's identity, an
-// east/west device's ports, a port's state, rate, or link layer) fails the
-// signals it would have decided. A nil gpuCount fails the per-GPU average
-// only.
-func buildFabric(measurements []health.Measurement, obs []*observation.Observation, gpuCount GPUCounter) infiniband.FabricMeasurement {
+func fabricDevices(obs []*observation.Observation) (map[string]*deviceIdentity, error) {
+	var inventoryErr error
 	devices := make(map[string]*deviceIdentity)
 	for _, o := range obs {
+		signal := o.GetSignalId()
+		if signal != ibsignals.BoardID.ID() && signal != ibsignals.HCAType.ID() && signal != ibsignals.PhysicalPort.ID() && signal != ibsignals.PhysicalFunctionPCIAddress.ID() {
+			continue
+		}
+		if signal == ibsignals.PhysicalPort.ID() && o.GetTarget() == nil && o.GetCollectionError() != nil {
+			inventoryErr = errors.Join(inventoryErr, errors.New(describeOutcome(o)))
+			continue
+		}
 		device := o.GetTarget().GetInfiniBandDevice().GetName()
-		if device == "" || (o.GetSignalId() != ibsignals.BoardID.ID() && o.GetSignalId() != ibsignals.HCAType.ID()) {
+		port := o.GetTarget().GetInfiniBandPort()
+		if port != nil {
+			device = port.GetDevice().GetName()
+		}
+		if device == "" {
 			continue
 		}
 		id := devices[device]
 		if id == nil {
-			id = &deviceIdentity{}
+			id = &deviceIdentity{physicalPorts: make(map[int64]*observation.Observation)}
 			devices[device] = id
 		}
 		switch {
-		case o.GetValue() != nil:
-			if o.GetSignalId() == ibsignals.BoardID.ID() {
-				id.boardID = o.GetValue().GetStringValue()
+		case signal == ibsignals.PhysicalPort.ID():
+			if port == nil {
+				id.physicalDevice = o
 			} else {
-				id.hcaType = o.GetValue().GetStringValue()
+				id.physicalPorts[int64(port.GetPort())] = o
 			}
-		case id.err == nil:
-			id.err = fmt.Errorf("%s: %s", o.GetSignalId(), describeOutcome(o))
+		case signal == ibsignals.PhysicalFunctionPCIAddress.ID():
+			id.parentPCI = o.GetValue().GetStringValue()
+		case signal == ibsignals.BoardID.ID():
+			id.boardID = o.GetValue().GetStringValue()
+		case o.GetValue() == nil:
+			id.err = fmt.Errorf("%s: %s", signal, describeOutcome(o))
+		default:
+			id.hcaType = strings.TrimSpace(o.GetValue().GetStringValue())
 		}
 	}
+	return devices, inventoryErr
+}
 
-	byDevice := make(map[string][]infiniband.PortMeasurement)
+// buildFabric aggregates the physical ports reported by the sensor.
+func buildFabric(measurements []health.Measurement, obs []*observation.Observation, gpuCount GPUCounter) infiniband.FabricMeasurement {
+	devices, inventoryErr := fabricDevices(obs)
+	byDevice := make(map[string]map[int64]infiniband.PortMeasurement)
 	for _, m := range measurements {
 		port, ok := m.(infiniband.PortMeasurement)
 		if !ok {
@@ -97,13 +121,19 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			// No port could be read at all: the whole set is unknown.
 			return infiniband.ErroredFabric(firstError(port.Errors(), errors.New("no InfiniBand port was read")))
 		}
-		byDevice[port.Device] = append(byDevice[port.Device], port)
+		if byDevice[port.Device] == nil {
+			byDevice[port.Device] = make(map[int64]infiniband.PortMeasurement)
+		}
+		byDevice[port.Device][port.Port] = port
 	}
 
 	fabric := infiniband.FabricMeasurement{
 		Ports: []string{}, ActivePorts: []string{}, DownPorts: []string{}, LinkLayers: []string{},
 		PortLinkLayers: map[string]string{}, PortStates: map[string]string{}, PortPhysicalStates: map[string]string{},
-		PortRatesGbps: map[string]float64{}, PortBoardIDs: map[string]string{}, ExcludedDevices: map[string]string{},
+		PortRatesGbps: map[string]float64{}, PortBoardIDs: map[string]string{}, ExcludedDevices: map[string]string{}, VFParents: map[string]string{},
+	}
+	if inventoryErr != nil {
+		fabric.AddError(inventoryErr, identityDerived...)
 	}
 	names := slices.Sorted(maps.Keys(devices))
 	for device := range byDevice {
@@ -112,46 +142,118 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		}
 	}
 	slices.Sort(names)
+	hcaTypes := make(map[string]bool)
 	layers := make(map[string]bool)
-	blueFieldOnly := len(names) > 0
+	type physicalPort struct {
+		device, label, boardID string
+		port                   infiniband.PortMeasurement
+	}
+	ports := make(map[string]physicalPort)
+	aliases := make(map[string]string)
 	for _, device := range names {
 		id := devices[device]
 		if id == nil {
-			id = &deviceIdentity{err: errors.New("board ID and hca_type were not collected")}
+			id = &deviceIdentity{err: errors.New("hca_type was not collected")}
+		}
+		if absence := id.physicalDevice.GetNoValue(); absence != nil && absence.GetReason() == observation.NoValueReasonNoTargets {
+			if id.parentPCI != "" {
+				fabric.VFParents[device] = id.parentPCI
+			}
+			continue
 		}
 		role, reason := infiniband.ClassifyDevice(id.boardID, id.hcaType)
-		if role != infiniband.RoleBlueField {
-			blueFieldOnly = false
-		}
-		switch role {
-		case infiniband.RoleUnknown:
-			fabric.AddError(fmt.Errorf("device %s cannot be classified: %w", device, cmpErr(id.err, errors.New(reason))), identityDerived...)
+		if role == infiniband.RoleVirtualFunction {
+			if inventoryErr == nil {
+				fabric.AddError(fmt.Errorf("device %s: sensor did not report its physical port inventory", device), identityDerived...)
+			}
 			continue
-		case infiniband.RoleEastWest:
-		default:
+		}
+		if role != infiniband.RoleEastWest {
+			if id.err != nil {
+				reason = id.err.Error()
+			}
 			fabric.ExcludedDevices[device] = reason
 			continue
 		}
-		ports := byDevice[device]
-		if len(ports) == 0 {
-			fabric.AddError(fmt.Errorf("east/west device %s: no port was observed", device), identityDerived...)
+		if id.physicalDevice.GetCollectionError() != nil {
+			fabric.AddError(fmt.Errorf("device %s: %s", device, describeOutcome(id.physicalDevice)), identityDerived...)
 			continue
 		}
-		for _, port := range ports {
-			if port.Port == 0 {
-				fabric.AddError(fmt.Errorf("east/west device %s: %w", device, firstError(port.Errors(), errors.New("ports unreadable"))), identityDerived...)
+		ethernet := id.physicalDevice.GetValue().GetEthernetUplinks()
+		if len(id.physicalPorts) == 0 && len(ethernet.GetPorts()) == 0 {
+			fabric.AddError(fmt.Errorf("east/west device %s: no physical port was observed", device), identityDerived...)
+			continue
+		}
+		// Prefer a verified RDMA port label wherever one alias exposes it.
+		// Sorted device names break ties deterministically.
+		record := func(key, label string, port infiniband.PortMeasurement) {
+			hcaTypes[id.hcaType] = true
+			if first, seen := ports[key]; seen {
+				if first.port.Port != 0 || port.Port == 0 {
+					aliases[device] = first.device
+					return
+				}
+				aliases[first.device] = device
+			}
+			ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, port: port}
+		}
+		for _, number := range slices.Sorted(maps.Keys(id.physicalPorts)) {
+			member := id.physicalPorts[number]
+			if member.GetValue() == nil {
+				fabric.AddError(fmt.Errorf("physical port %s/%d: %s", device, number, describeOutcome(member)), identityDerived...)
 				continue
 			}
-			addFabricPort(&fabric, port, id.boardID, layers)
+			address, err := observation.CanonicalPCIAddress(member.GetValue().GetStringValue())
+			if err != nil {
+				fabric.AddError(fmt.Errorf("physical port %s/%d: %w", device, number, err), identityDerived...)
+				continue
+			}
+			port, measured := byDevice[device][number]
+			if !measured {
+				fabric.AddError(fmt.Errorf("physical port %s/%d: no port measurements", device, number), identityDerived...)
+				continue
+			}
+			record(fmt.Sprintf("pci/%s/%d", address, number), port.EntityID(), port)
+		}
+		if ethernet == nil {
+			continue
+		}
+		for _, uplink := range ethernet.GetPorts() {
+			if uplink.GetPhysPortName() == "" || uplink.GetNetdev() == "" {
+				fabric.AddError(fmt.Errorf("physical Ethernet port on %s lacks a port or netdev name", device), identityDerived...)
+				continue
+			}
+			address, err := observation.CanonicalPCIAddress(uplink.GetPciAddress())
+			if err != nil {
+				fabric.AddError(fmt.Errorf("device %s uplink %s: %w", device, uplink.GetNetdev(), err), identityDerived...)
+				continue
+			}
+			key := "ethernet/" + address + "/" + uplink.GetPhysPortName()
+			if number := uplink.GetRdmaPort(); number != 0 {
+				port, ok := byDevice[device][int64(number)]
+				if !ok {
+					fabric.AddError(fmt.Errorf("physical port %s/%d: no port measurements", device, number), identityDerived...)
+					continue
+				}
+				record(key, port.EntityID(), port)
+			} else {
+				record(key, device+"/"+uplink.GetPhysPortName(), ethernetPort(uplink))
+			}
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(ports)) {
+		p := ports[key]
+		delete(aliases, p.device)
+		addFabricPort(&fabric, p.port, p.label, p.boardID, layers)
+	}
+	for device, alias := range aliases {
+		fabric.ExcludedDevices[device] = "physical ports reported under other RDMA names, including " + alias
+	}
+	fabric.HCATypes = slices.Sorted(maps.Keys(hcaTypes))
 	fabric.LinkLayers = slices.Sorted(maps.Keys(layers))
 	slices.Sort(fabric.Ports)
 	slices.Sort(fabric.ActivePorts)
 	slices.Sort(fabric.DownPorts)
-	if blueFieldOnly && len(fabric.Ports) == 0 {
-		fabric.AddError(errors.New("every NVIDIA RDMA device is a BlueField; an east/west fabric over BlueField is not supported"), identityDerived...)
-	}
 
 	switch count, err := countGPUs(gpuCount); {
 	case err != nil:
@@ -166,12 +268,33 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 	return fabric
 }
 
+// A physical netdev can have no GID, especially when down. In that case the
+// fabric uses its carrier and negotiated speed and labels it by phys_port_name.
+func ethernetPort(uplink *observation.EthernetUplink) infiniband.PortMeasurement {
+	p := infiniband.PortMeasurement{LinkLayer: "Ethernet"}
+	switch {
+	case uplink.Carrier == nil:
+		p.AddError(fmt.Errorf("%s/carrier unavailable", uplink.GetNetdev()), infiniband.SignalIBState, infiniband.SignalIBPhysicalState)
+	case uplink.GetCarrier():
+		p.State, p.PhysicalState = "ACTIVE", "LinkUp"
+	default:
+		p.State, p.PhysicalState = "DOWN", "LinkDown"
+	}
+	if uplink.SpeedMbps == nil {
+		p.AddError(fmt.Errorf("%s/speed unavailable", uplink.GetNetdev()), infiniband.SignalIBRateGbps)
+	} else {
+		p.RateGbps = float64(uplink.GetSpeedMbps()) / 1000
+	}
+	return p
+}
+
 // addFabricPort records one east/west port, carrying each unreadable port
 // field onto the fabric signals it would have decided.
-func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMeasurement, boardID string, layers map[string]bool) {
-	key := port.EntityID()
+func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMeasurement, key, boardID string, layers map[string]bool) {
 	fabric.Ports = append(fabric.Ports, key)
-	fabric.PortBoardIDs[key] = boardID
+	if boardID != "" {
+		fabric.PortBoardIDs[key] = boardID
+	}
 	failed := make(map[string]error)
 	for _, e := range port.Errors() {
 		for _, signal := range e.FailedSignals() {
@@ -182,6 +305,7 @@ func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMea
 	}
 	portErr := func(signal string) error { return fmt.Errorf("port %s: %s: %w", key, signal, failed[signal]) }
 
+	active := port.State == "ACTIVE" && port.PhysicalState == "LinkUp"
 	stateErr := cmpErr(failed[infiniband.SignalIBState], failed[infiniband.SignalIBPhysicalState])
 	switch {
 	case stateErr != nil:
@@ -190,7 +314,7 @@ func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMea
 			signal = infiniband.SignalIBPhysicalState
 		}
 		fabric.AddError(portErr(signal), stateDerived...)
-	case port.State == "ACTIVE" && port.PhysicalState == "LinkUp":
+	case active:
 		fabric.ActivePorts = append(fabric.ActivePorts, key)
 		fabric.ActiveGbps += port.RateGbps
 	default:
@@ -204,7 +328,11 @@ func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMea
 	}
 
 	if failed[infiniband.SignalIBRateGbps] != nil {
-		fabric.AddError(portErr(infiniband.SignalIBRateGbps), infiniband.SignalFabricPortRatesGbps, infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU)
+		signals := []string{infiniband.SignalFabricPortRatesGbps}
+		if active || stateErr != nil {
+			signals = append(signals, infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU)
+		}
+		fabric.AddError(portErr(infiniband.SignalIBRateGbps), signals...)
 	} else {
 		fabric.PortRatesGbps[key] = port.RateGbps
 	}

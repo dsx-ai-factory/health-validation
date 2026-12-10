@@ -9,26 +9,20 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 )
 
-// fabricArchitectures are the platforms whose compute fabric is built from
-// NVIDIA-branded ConnectX boards, which [ClassifyDevice] assumes.
+// fabricArchitectures are the platforms supported by the compute-fabric checks.
 var fabricArchitectures = []string{"B200", "B300", "GB200", "GB300", "VR"}
 
-// fabricAction is the remediation for a compute-fabric port fault. A GPU
-// reset cannot bring a NIC port up, so the generic sequence's first step is
-// skipped, as [PortState] does.
+// Fabric faults require the operator to investigate the network.
 func fabricAction() health.RecommendedAction {
-	return health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)
+	return health.Drain(health.RemediationActionServiceRequired)
 }
 
-// FabricLinkLayer warns when east/west ports disagree on link layer: one is
-// cabled to the wrong network, misconfigured, or misclassified. It does not
-// drain, since the fix is in configuration. An unreadable or unrecognized
-// link layer reports UNKNOWN.
+// FabricLinkLayer requires a nonempty east/west fabric with one link layer.
 func FabricLinkLayer() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_link_layer",
 		Name:        "InfiniBand Fabric Link Layer",
-		Description: "Verifies every east/west compute-fabric port reports the same link layer, InfiniBand or Ethernet. WARNING, naming the ports, when they disagree. East/west ports are identified by board ID (PSID) and hca_type, not by name or link state; see ib_fabric_ports.",
+		Description: "Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports.",
 		Category:    health.InfiniBand,
 
 		RequiredSignals: []string{
@@ -44,13 +38,18 @@ func FabricLinkLayer() health.CheckDefinition {
 
 		ConditionScope:    health.ClusterScope,
 		Provenance:        health.NVIDIA,
-		MaturityLevel:     health.Experimental,
-		RecommendedAction: health.Monitor,
+		MaturityLevel:     health.Stable,
+		RecommendedAction: fabricAction(),
 
 		Rules: []health.Rule{
 			{
+				Expression: "size(fabric_ports) == 0",
+				Severity:   health.Critical,
+				Message:    "No east/west compute-fabric port was identified, so no link layer was verified.",
+			},
+			{
 				Expression: "size(fabric_link_layers) > 1",
-				Severity:   health.Warning,
+				Severity:   health.Critical,
 				Message:    "East/west ports disagree on link layer (${fabric_link_layers}): ${fabric_port_link_layers}.",
 			},
 		},
@@ -68,7 +67,7 @@ func FabricPorts() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_ports",
 		Name:        "InfiniBand Fabric Ports",
-		Description: "Verifies every east/west compute-fabric port is ACTIVE with its link up, and that at least one was identified. East/west ports are the ports of NVIDIA-branded ConnectX boards (PSID prefix MT_ or NVD) that are neither BlueField DPUs nor SR-IOV virtual functions (by hca_type); OEM-branded north/south NICs are excluded without configuration. Fails CRITICAL naming the down ports, with the active bandwidth they leave, or when no east/west port exists.",
+		Description: "Requires at least one east/west compute-fabric port and checks that every non-excluded port is ACTIVE with its physical link up.",
 		Category:    health.InfiniBand,
 
 		RequiredSignals: []string{
@@ -76,6 +75,7 @@ func FabricPorts() health.CheckDefinition {
 			SignalFabricActivePorts,
 			SignalFabricDownPorts,
 			SignalFabricExcludedDevices,
+			SignalFabricVFParents,
 			SignalFabricActiveGbps,
 		},
 
@@ -86,7 +86,7 @@ func FabricPorts() health.CheckDefinition {
 
 		ConditionScope:    health.ClusterScope,
 		Provenance:        health.NVIDIA,
-		MaturityLevel:     health.Experimental,
+		MaturityLevel:     health.Stable,
 		RecommendedAction: fabricAction(),
 
 		Thresholds: map[string]health.ThresholdSpec{
@@ -114,15 +114,16 @@ func FabricPorts() health.CheckDefinition {
 }
 
 // FabricBandwidthPerGPU compares active east/west bandwidth per GPU against
-// a floor, off by default. It catches what [FabricPorts] cannot: a rail that
+// the effective minimum for this node. It catches a rail that
 // trained below its rate, or a node short of rails. It is a separate check
 // so an unreadable GPU count leaves the port check evaluating.
 func FabricBandwidthPerGPU() health.CheckDefinition {
 	return health.CheckDefinition{
-		ID:          "ib_fabric_bandwidth_per_gpu",
-		Name:        "InfiniBand Fabric Bandwidth per GPU",
-		Description: "Verifies the active east/west compute-fabric bandwidth (the sum of the negotiated rates of the ACTIVE, linked-up east/west ports) averaged over the node's GPUs is at least min_fabric_gbps_per_gpu. Off by default (0); set the floor to the platform's per-GPU rail bandwidth to catch rails that trained below their rate. Fails CRITICAL when below the floor.",
-		Category:    health.InfiniBand,
+		ID:   "ib_fabric_bandwidth_per_gpu",
+		Name: "InfiniBand Fabric Bandwidth per GPU",
+		Description: "Sums the negotiated rates of unique active east/west physical ports and divides by the local GPU count. " +
+			"Reports CRITICAL when the average falls below the minimum, which defaults to the value for the detected GPU architecture.",
+		Category: health.InfiniBand,
 
 		RequiredSignals: []string{
 			SignalFabricActiveGbps,
@@ -137,27 +138,37 @@ func FabricBandwidthPerGPU() health.CheckDefinition {
 
 		ConditionScope:    health.ClusterScope,
 		Provenance:        health.NVIDIA,
-		MaturityLevel:     health.Experimental,
+		MaturityLevel:     health.Stable,
 		RecommendedAction: fabricAction(),
 
 		Thresholds: map[string]health.ThresholdSpec{
 			"min_fabric_gbps_per_gpu": {
-				Value:     float64(0),
-				ValueType: health.ThresholdFloat64,
-				ValueMin:  float64(0),
-				Category:  health.DefaultThreshold,
-				// FIXME: Slava: confirm the reference-architecture figures
-				// before turning the floor on per architecture.
-				Description: "Minimum active east/west bandwidth per GPU, in Gb/s. 0 (the default) disables the check. The reference architectures provide one rail per GPU: 400 on GB200 and HGX B200 (ConnectX-7), 800 on GB300 and HGX B300 (ConnectX-8), 1600 on Vera Rubin (ConnectX-9). Set a little below the rail rate to allow rounding.",
+				// NVIDIA reference configurations for the per-GPU rates below:
+				// https://docs.nvidia.com/dsx/ncp/software-reference-guide/data-center-architecture
+				// https://docs.nvidia.com/reference-architectures/hgx-ai-factory-h100-h200-b200/components
+				// https://docs.nvidia.com/reference-architectures/nvl72-ai-factory/network-logical-architecture
+				// https://docs.nvidia.com/reference-architectures/hgx-ai-factory/components
+				// https://docs.nvidia.com/reference-architectures/vera-rubin-nvl72-ai-factory/networking-physical-topologies
+				PerArchitecture: map[string]any{
+					"B200":  400.0,
+					"GB200": 400.0,
+					"B300":  800.0,
+					"GB300": 800.0,
+					"VR":    1600.0,
+				},
+				ValueType:   health.ThresholdFloat64,
+				ValueMin:    0.0,
+				Category:    health.DefaultThreshold,
+				Description: "Minimum aggregate active east/west bandwidth per GPU. A nonnegative configuration override replaces the architecture default.",
 				Unit:        "Gb/s",
 			},
 		},
 
 		Rules: []health.Rule{
 			{
-				Expression: "min_fabric_gbps_per_gpu > 0.0 && fabric_active_gbps_per_gpu < min_fabric_gbps_per_gpu",
+				Expression: "fabric_active_gbps_per_gpu < min_fabric_gbps_per_gpu",
 				Severity:   health.Critical,
-				Message:    "Active east/west bandwidth is ${fabric_active_gbps_per_gpu} Gb/s per GPU (${fabric_active_gbps} Gb/s over ${fabric_gpu_count} GPUs), below ${min_fabric_gbps_per_gpu}.",
+				Message:    "Active east/west bandwidth is ${fabric_active_gbps_per_gpu} Gb/s per GPU (${fabric_active_gbps} Gb/s over ${fabric_gpu_count} GPUs), below the minimum of ${min_fabric_gbps_per_gpu} Gb/s per GPU.",
 			},
 		},
 	}

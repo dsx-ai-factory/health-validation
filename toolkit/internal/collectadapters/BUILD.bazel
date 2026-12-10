@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "adapters.go",
         "dcgmhealth.go",
+        "fabric.go",
         "infiniband.go",
         "xid.go",
     ],
@@ -24,6 +25,7 @@ go_library(
         "//catalog/xid",
         "//collect/observation",
         "//collect/signals/dcgmhealth",
+        "//collect/signals/infiniband",
         "//collect/signals/xid",
         "//toolkit/observations",
     ],
@@ -34,6 +36,7 @@ go_test(
     srcs = [
         "adapters_test.go",
         "dcgmhealth_test.go",
+        "fabric_test.go",
         "infiniband_test.go",
         "xid_test.go",
     ],

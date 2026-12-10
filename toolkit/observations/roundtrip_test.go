@@ -155,11 +155,12 @@ func roundTripFixture() []health.Measurement {
 
 	fabric := infiniband.FabricMeasurement{
 		Ports: []string{"mlx5_0/1", "mlx5_1/2"}, ActivePorts: []string{"mlx5_0/1"}, DownPorts: []string{"mlx5_1/2"},
+		HCATypes:       []string{"MT4131"},
 		LinkLayers:     []string{"Ethernet", "InfiniBand"},
 		PortLinkLayers: map[string]string{"mlx5_0/1": "InfiniBand", "mlx5_1/2": "Ethernet"},
 		PortStates:     map[string]string{"mlx5_0/1": "ACTIVE", "mlx5_1/2": "DOWN"}, PortPhysicalStates: map[string]string{"mlx5_0/1": "LinkUp", "mlx5_1/2": "Disabled"},
 		PortBoardIDs:    map[string]string{"mlx5_0/1": "MT_0000000838", "mlx5_1/2": "MT_0000000838"},
-		ExcludedDevices: map[string]string{"mlx5_2": "OEM-branded board (PSID DEL0000000042)"},
+		ExcludedDevices: map[string]string{"mlx5_2": "hca_type unknown"},
 		ActiveGbps:      400, ActiveGbpsPerGPU: 100, GPUCount: 4,
 	}
 	fabric.AddError(errors.New("mlx5_1/2: rate: permission denied"), infiniband.SignalFabricPortRatesGbps)

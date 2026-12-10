@@ -97,7 +97,7 @@ func TestInfiniBandAdapter(t *testing.T) {
 	}
 	// Beyond the converter's mappings, the adapter reads each device's
 	// identity for the fabric measurement it builds itself.
-	want := append(observations.MappedSignalsFor(health.InfiniBand), ibsignals.BoardID.ID(), ibsignals.HCAType.ID())
+	want := append(observations.MappedSignalsFor(health.InfiniBand), ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.PhysicalFunctionPCIAddress.ID(), ibsignals.PhysicalPort.ID())
 	if got := slices.Sorted(maps.Keys(a.Signals())); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 		t.Fatalf("signals = %v, want %v", got, want)
 	}

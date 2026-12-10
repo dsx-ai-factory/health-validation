@@ -20,6 +20,9 @@ const (
 	// SignalFabricDownPorts lists the east/west ports confirmed down. A
 	// port whose state could not be read is in neither list.
 	SignalFabricDownPorts = "fabric_down_ports"
+	// SignalFabricHCATypes lists the distinct physical HCA types contributing
+	// east/west ports, including ports whose link is down.
+	SignalFabricHCATypes = "fabric_hca_types"
 	// SignalFabricLinkLayers is the sorted set of distinct link layers the
 	// east/west ports report.
 	SignalFabricLinkLayers         = "fabric_link_layers"
@@ -27,12 +30,13 @@ const (
 	SignalFabricPortStates         = "fabric_port_states"
 	SignalFabricPortPhysicalStates = "fabric_port_physical_states"
 	SignalFabricPortRatesGbps      = "fabric_port_rates_gbps"
-	// SignalFabricPortBoardIDs is the classification evidence: each
-	// east/west port's board ID (PSID).
+	// SignalFabricPortBoardIDs reports board IDs when the source supplies them.
 	SignalFabricPortBoardIDs = "fabric_port_board_ids"
 	// SignalFabricExcludedDevices maps each NVIDIA RDMA device left out of
 	// the east/west set to the reason.
 	SignalFabricExcludedDevices = "fabric_excluded_devices"
+	// SignalFabricVFParents maps resolved RDMA VFs to their parent PCI address.
+	SignalFabricVFParents = "fabric_vf_parents"
 	// SignalFabricActiveGbps is the sum of the negotiated rates of the
 	// active east/west ports. Down ports contribute nothing.
 	SignalFabricActiveGbps = "fabric_active_gbps"
@@ -46,6 +50,7 @@ var fabricMeasurementSignals = []string{
 	SignalFabricPorts,
 	SignalFabricActivePorts,
 	SignalFabricDownPorts,
+	SignalFabricHCATypes,
 	SignalFabricLinkLayers,
 	SignalFabricPortLinkLayers,
 	SignalFabricPortStates,
@@ -53,6 +58,7 @@ var fabricMeasurementSignals = []string{
 	SignalFabricPortRatesGbps,
 	SignalFabricPortBoardIDs,
 	SignalFabricExcludedDevices,
+	SignalFabricVFParents,
 	SignalFabricActiveGbps,
 	SignalFabricGPUCount,
 	SignalFabricActiveGbpsPerGPU,
@@ -70,6 +76,7 @@ type FabricMeasurement struct {
 	Ports              []string           `json:"fabric_ports"`
 	ActivePorts        []string           `json:"fabric_active_ports"`
 	DownPorts          []string           `json:"fabric_down_ports"`
+	HCATypes           []string           `json:"fabric_hca_types"`
 	LinkLayers         []string           `json:"fabric_link_layers"`
 	PortLinkLayers     map[string]string  `json:"fabric_port_link_layers"`
 	PortStates         map[string]string  `json:"fabric_port_states"`
@@ -77,6 +84,7 @@ type FabricMeasurement struct {
 	PortRatesGbps      map[string]float64 `json:"fabric_port_rates_gbps"`
 	PortBoardIDs       map[string]string  `json:"fabric_port_board_ids"`
 	ExcludedDevices    map[string]string  `json:"fabric_excluded_devices"`
+	VFParents          map[string]string  `json:"fabric_vf_parents"`
 	errors             []health.ErroredMeasurement
 	ActiveGbps         float64 `json:"fabric_active_gbps"`
 	ActiveGbpsPerGPU   float64 `json:"fabric_active_gbps_per_gpu"`

@@ -121,10 +121,10 @@ func TestBuiltinCollectNarrowsInfiniBandToPortChecks(t *testing.T) {
 		// the rate for the bandwidth sum and reads no link layer, the
 		// link-layer check reads no state.
 		{name: "fabric ports", runnable: []health.CheckDefinition{infiniband.FabricPorts()}, want: [][]string{{
-			ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.StateName.ID(), ibsignals.PhysicalStateName.ID(), ibsignals.RateGbps.ID(),
+			ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.PhysicalFunctionPCIAddress.ID(), ibsignals.PhysicalPort.ID(), ibsignals.StateName.ID(), ibsignals.PhysicalStateName.ID(), ibsignals.RateGbps.ID(),
 		}}},
 		{name: "fabric link layer", runnable: []health.CheckDefinition{infiniband.FabricLinkLayer()}, want: [][]string{{
-			ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.LinkLayer.ID(),
+			ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.PhysicalPort.ID(), ibsignals.LinkLayer.ID(),
 		}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -194,17 +194,10 @@ func ibPortConfig() *Config {
 	return &Config{Experimental: ExperimentalConfig{Checks: []string{"ib_port_state"}}}
 }
 
-// ibFabricConfig enables the experimental fabric checks the same way.
-func ibFabricConfig() *Config {
-	return &Config{Experimental: ExperimentalConfig{Checks: []string{"ib_fabric_ports", "ib_fabric_link_layer", "ib_fabric_bandwidth_per_gpu"}}}
-}
-
-// End to end through the stock wiring: a GB200 tray's four NVIDIA-branded
-// rails are the east/west set, its OEM-branded north/south NIC is excluded
-// by PSID without configuration even though one of its ports is down, and
-// the per-GPU average divides by the GPU count discovery supplied.
+// The stock wiring counts unique east/west ports and divides by the GPU
+// inventory from this collection.
 func TestBuiltinCollectInfiniBandFabricVerdicts(t *testing.T) {
-	cat, _, err := buildCatalog(ibFabricConfig(), nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(nil, nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,25 +208,39 @@ func TestBuiltinCollectInfiniBandFabricVerdicts(t *testing.T) {
 	sysfs := fstest.MapFS{}
 	add := func(device, psid, hca, layer, state, phys, rate string) {
 		sysfs[device+"/device/vendor"] = &fstest.MapFile{Data: []byte(ibsource.VendorNVIDIA)}
-		sysfs[device+"/board_id"] = &fstest.MapFile{Data: []byte(psid)}
+		if psid != "" {
+			sysfs[device+"/board_id"] = &fstest.MapFile{Data: []byte(psid)}
+		}
 		sysfs[device+"/hca_type"] = &fstest.MapFile{Data: []byte(hca)}
 		sysfs[device+"/ports/1/link_layer"] = &fstest.MapFile{Data: []byte(layer)}
 		sysfs[device+"/ports/1/state"] = &fstest.MapFile{Data: []byte(state)}
 		sysfs[device+"/ports/1/phys_state"] = &fstest.MapFile{Data: []byte(phys)}
 		sysfs[device+"/ports/1/rate"] = &fstest.MapFile{Data: []byte(rate)}
 	}
-	for _, rail := range []string{"mlx5_0", "mlx5_1", "mlx5_3", "mlx5_4"} {
+	for i, rail := range []string{"mlx5_0", "mlx5_1", "mlx5_3", "mlx5_4"} {
 		add(rail, "NVD0000000054", "MT4129", "InfiniBand", "4: ACTIVE", "5: LinkUp", "400 Gb/sec (4X NDR)")
+		sysfs[rail+"/device/uevent"] = &fstest.MapFile{Data: fmt.Appendf(nil, "PCI_ID=15B3:1021\nPCI_SLOT_NAME=0000:17:00.%d\n", i)}
 	}
-	add("mlx5_2", "DEL0000000042", "MT4129", "Ethernet", "4: ACTIVE", "5: LinkUp", "200 Gb/sec (4X HDR)")
-	add("mlx5_5", "DEL0000000042", "MT4129", "Ethernet", "1: DOWN", "3: Disabled", "200 Gb/sec (4X HDR)")
+	add("mlx5_2", "MT_0000000838", "MT41692", "Ethernet", "4: ACTIVE", "5: LinkUp", "200 Gb/sec (4X HDR)")
+	add("mlx5_5", "NVD0000000054", "", "Ethernet", "1: DOWN", "3: Disabled", "200 Gb/sec (4X HDR)")
+	add("mlx5_6", "NVD0000000054", "MT9999", "Ethernet", "4: ACTIVE", "5: LinkUp", "400 Gb/sec (4X NDR)")
+
+	// A second name for the first rail also exposes port 2 on that function.
+	add("rdma0", "NVD0000000054", "MT4129", "InfiniBand", "4: ACTIVE", "5: LinkUp", "400 Gb/sec (4X NDR)")
+	sysfs["rdma0/device/uevent"] = sysfs["mlx5_0/device/uevent"]
+	for _, field := range []string{"link_layer", "state", "phys_state", "rate"} {
+		sysfs["rdma0/ports/2/"+field] = sysfs["rdma0/ports/1/"+field]
+	}
 
 	fabric := collectInfiniBandFabric(t, runnable, sysfs, func() (int64, error) { return 4, nil })
-	if !slices.Equal(fabric.Ports, []string{"mlx5_0/1", "mlx5_1/1", "mlx5_3/1", "mlx5_4/1"}) || len(fabric.DownPorts) != 0 {
-		t.Fatalf("east/west set = %v down %v, want the four NVD rails and none down", fabric.Ports, fabric.DownPorts)
+	if reason := fabric.ExcludedDevices["mlx5_6"]; !strings.Contains(reason, "MT9999") {
+		t.Errorf("exclusion reason for mlx5_6 = %q, want the unrecognized hca_type", reason)
 	}
-	if fabric.ExcludedDevices["mlx5_2"] == "" || fabric.ExcludedDevices["mlx5_5"] == "" || fabric.ActiveGbps != 1600 || fabric.ActiveGbpsPerGPU != 400 || fabric.GPUCount != 4 {
-		t.Fatalf("fabric = %+v, want both DEL devices excluded and 1600 Gb/s, 400 per GPU over 4", fabric)
+	if !slices.Equal(fabric.Ports, []string{"mlx5_0/1", "mlx5_1/1", "mlx5_3/1", "mlx5_4/1", "rdma0/2"}) || len(fabric.DownPorts) != 0 {
+		t.Fatalf("east/west set = %v down %v, want five unique ports and none down", fabric.Ports, fabric.DownPorts)
+	}
+	if fabric.ExcludedDevices["mlx5_2"] == "" || fabric.ExcludedDevices["mlx5_5"] == "" || fabric.ActiveGbps != 2000 || fabric.ActiveGbpsPerGPU != 500 || fabric.GPUCount != 4 {
+		t.Fatalf("fabric = %+v, want unsupported and unidentified devices excluded and 2000 Gb/s, 500 per GPU over 4", fabric)
 	}
 	verdict, err := cat.EvaluateAllWithOptions(catalog.EvaluationOptions{}, fabric)
 	if err != nil {
@@ -245,10 +252,11 @@ func TestBuiltinCollectInfiniBandFabricVerdicts(t *testing.T) {
 		}
 	}
 
-	// A rail going down fails the port check and names it; the north/south
-	// port that was down all along never did.
-	sysfs["mlx5_3/ports/1/state"] = &fstest.MapFile{Data: []byte("1: DOWN")}
-	sysfs["mlx5_3/ports/1/phys_state"] = &fstest.MapFile{Data: []byte("2: Polling")}
+	// Report a down rail once even when both RDMA names expose it.
+	for _, alias := range []string{"mlx5_0", "rdma0"} {
+		sysfs[alias+"/ports/1/state"] = &fstest.MapFile{Data: []byte("1: DOWN")}
+		sysfs[alias+"/ports/1/phys_state"] = &fstest.MapFile{Data: []byte("2: Polling")}
+	}
 	fabric = collectInfiniBandFabric(t, runnable, sysfs, func() (int64, error) { return 4, nil })
 	verdict, err = cat.EvaluateAllWithOptions(catalog.EvaluationOptions{}, fabric)
 	if err != nil {
@@ -256,12 +264,394 @@ func TestBuiltinCollectInfiniBandFabricVerdicts(t *testing.T) {
 	}
 	var downRail bool
 	for _, c := range verdict.CheckResults {
-		if c.CheckID == "ib_fabric_ports" && c.Severity == health.Critical && strings.Contains(strings.Join(c.Messages, " "), "mlx5_3/1") {
+		if c.CheckID == "ib_fabric_ports" && c.Severity == health.Critical && strings.Contains(strings.Join(c.Messages, " "), "mlx5_0/1") {
 			downRail = true
 		}
 	}
-	if !downRail || !slices.Equal(fabric.DownPorts, []string{"mlx5_3/1"}) || fabric.ActiveGbps != 1200 {
-		t.Fatalf("want ib_fabric_ports CRITICAL naming mlx5_3/1 with 1200 Gb/s left: down=%v active=%v results=%+v", fabric.DownPorts, fabric.ActiveGbps, verdict.CheckResults)
+	if !downRail || !slices.Equal(fabric.DownPorts, []string{"mlx5_0/1"}) || fabric.ActiveGbps != 1600 {
+		t.Fatalf("want ib_fabric_ports CRITICAL naming mlx5_0/1 with 1600 Gb/s left: down=%v active=%v results=%+v", fabric.DownPorts, fabric.ActiveGbps, verdict.CheckResults)
+	}
+
+	delete(sysfs, "mlx5_0/device/uevent")
+	fabric = collectInfiniBandFabric(t, runnable, sysfs, func() (int64, error) { return 4, nil })
+	for _, check := range []string{"ib_fabric_ports", "ib_fabric_link_layer", "ib_fabric_bandwidth_per_gpu"} {
+		result, err := cat.Evaluate(check, fabric)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Severity != health.Unknown || !strings.Contains(strings.Join(result.Messages, " "), "mlx5_0") {
+			t.Errorf("%s = %v %v, want UNKNOWN naming the device with no PCI address", check, result.Severity, result.Messages)
+		}
+	}
+}
+
+func TestFabricBandwidthOverride(t *testing.T) {
+	const check = "ib_fabric_bandwidth_per_gpu"
+	const threshold = "min_fabric_gbps_per_gpu"
+	for _, tc := range []struct {
+		minimum float64
+		perGPU  float64
+		want    health.Severity
+	}{{400, 400, health.Pass}, {1000, 800, health.Critical}} {
+		cfg := &Config{Checks: map[string]map[string]any{check: {threshold: tc.minimum}}}
+		cat, _, err := buildCatalog(cfg, nil, "GB300", health.DriverVersion{}, health.OperatorInfra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := cat.Evaluate(check, infiniband.FabricMeasurement{GPUCount: 1, ActiveGbps: tc.perGPU, ActiveGbpsPerGPU: tc.perGPU})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := health.ResolvedThreshold{Value: tc.minimum, OriginalValue: 800.0, Category: health.DefaultThreshold, Overridden: true}
+		if v.Severity != tc.want || len(v.Thresholds) != 1 || v.Thresholds[threshold] != want {
+			t.Errorf("override %g: got %v, thresholds %v; want %v, %v", tc.minimum, v.Severity, v.Thresholds, tc.want, want)
+		}
+	}
+}
+
+// A Vera Rubin tray has two 800 Gb/s ConnectX-9 links per GPU.
+func TestFabricBandwidthVeraRubin(t *testing.T) {
+	const check = "ib_fabric_bandwidth_per_gpu"
+	cat, _, err := buildCatalog(nil, nil, gpuinventory.ArchitectureFromName("NVIDIA VR200"), health.DriverVersion{}, health.OperatorInfra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysfs := fstest.MapFS{}
+	for i := range 8 {
+		device := fmt.Sprintf("mlx5_%d/", i)
+		netdev := fmt.Sprintf("eth%d", i)
+		sysfs[device+"ports/1/gid_attrs/ndevs/0"] = &fstest.MapFile{Data: []byte(netdev)}
+		sysfs[device+"device/net/"+netdev+"/phys_port_name"] = &fstest.MapFile{Data: []byte("p0")}
+		sysfs[device+"device/vendor"] = &fstest.MapFile{Data: []byte(ibsource.VendorNVIDIA)}
+		sysfs[device+"device/uevent"] = &fstest.MapFile{Data: fmt.Appendf(nil, "PCI_SLOT_NAME=0000:%02x:00.0", i+1)}
+		sysfs[device+"hca_type"] = &fstest.MapFile{Data: []byte("MT4133")}
+		port := device + "ports/1/"
+		sysfs[port+"link_layer"] = &fstest.MapFile{Data: []byte("Ethernet")}
+		sysfs[port+"state"] = &fstest.MapFile{Data: []byte("4: ACTIVE")}
+		sysfs[port+"phys_state"] = &fstest.MapFile{Data: []byte("5: LinkUp")}
+		sysfs[port+"rate"] = &fstest.MapFile{Data: []byte("800 Gb/sec")}
+	}
+	for _, tc := range []struct {
+		rate     string
+		perGPU   float64
+		severity health.Severity
+	}{{"800 Gb/sec", 1600, health.Pass}, {"400 Gb/sec", 1500, health.Critical}} {
+		sysfs["mlx5_0/ports/1/rate"] = &fstest.MapFile{Data: []byte(tc.rate)}
+		fabric := collectInfiniBandFabric(t, runnable, sysfs, func() (int64, error) { return 4, nil })
+		result, err := cat.Evaluate(check, fabric)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fabric.ActiveGbpsPerGPU != tc.perGPU || result.Severity != tc.severity {
+			t.Errorf("first link at %s: got %v Gb/s per GPU and %v, want %v and %v", tc.rate, fabric.ActiveGbpsPerGPU, result.Severity, tc.perGPU, tc.severity)
+		}
+	}
+}
+
+// Two VFs share a dual-port PF. Only its negotiated rates determine the
+// bandwidth verdict, whether the PF is also listed in the RDMA class or not.
+func TestFabricBandwidthBehindVirtualFunctions(t *testing.T) {
+	const check = "ib_fabric_bandwidth_per_gpu"
+	cat, _, err := buildCatalog(nil, nil, "GB300", health.DriverVersion{}, health.OperatorInfra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysfs := fstest.MapFS{}
+	file := func(name, value string) { sysfs[name] = &fstest.MapFile{Data: []byte(value)} }
+	link := func(name, target string) { sysfs[name] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte(target)} }
+	port := func(base, rate string) {
+		file(base+"/link_layer", "InfiniBand")
+		file(base+"/state", "4: ACTIVE")
+		file(base+"/phys_state", "5: LinkUp")
+		file(base+"/rate", rate)
+	}
+
+	const pf = "0001:17:00.3"
+	const rdma = "pci/" + pf + "/infiniband/rail0"
+	file("pci/"+pf+"/uevent", "PCI_SLOT_NAME="+pf)
+	file("pci/"+pf+"/vendor", ibsource.VendorNVIDIA)
+	link(rdma+"/device", "../..")
+	file(rdma+"/hca_type", "MT4133")
+	port(rdma+"/ports/1", "400 Gb/sec")
+	port(rdma+"/ports/2", "400 Gb/sec")
+	for i, addr := range []string{"0001:18:00.1", "0001:18:00.2"} {
+		vf := fmt.Sprintf("vf%d", i)
+		link(vf+"/device", "../pci/"+addr)
+		file("pci/"+addr+"/vendor", ibsource.VendorNVIDIA)
+		file("pci/"+addr+"/uevent", "PCI_SLOT_NAME="+addr)
+		link("pci/"+addr+"/physfn", "../"+pf)
+		port(vf+"/ports/1", "800 Gb/sec")
+	}
+	// The PCI relationship also identifies a VF whose own hca_type is unreadable.
+	file("vf0/hca_type", "MT4126")
+
+	measure := func(want health.Severity) infiniband.FabricMeasurement {
+		t.Helper()
+		fabric := collectInfiniBandFabric(t, runnable, sysfs, func() (int64, error) { return 1, nil })
+		result, err := cat.Evaluate(check, fabric)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Severity != want {
+			t.Fatalf("bandwidth verdict = %v %v, want %v; fabric errors = %v", result.Severity, result.Messages, want, fabric.Errors())
+		}
+		return fabric
+	}
+	for _, direct := range []bool{false, true} {
+		if direct {
+			link("rail0", rdma)
+		}
+		fabric := measure(health.Pass)
+		if !slices.Equal(fabric.Ports, []string{"rail0/1", "rail0/2"}) || fabric.ActiveGbps != 800 || fabric.ActiveGbpsPerGPU != 800 {
+			t.Fatalf("direct PF visible = %t: ports %v, %v Gb/s, %v per GPU", direct, fabric.Ports, fabric.ActiveGbps, fabric.ActiveGbpsPerGPU)
+		}
+	}
+
+	// A masked symlink destination still names the directly visible PF.
+	link("pci/0001:18:00.1/physfn", "../masked/"+pf)
+	measure(health.Pass)
+
+	file(rdma+"/ports/2/rate", "200 Gb/sec")
+	if got := measure(health.Critical).ActiveGbpsPerGPU; got != 600 {
+		t.Fatalf("retrained PF port: got %v Gb/s per GPU, want 600", got)
+	}
+	file(rdma+"/ports/2/rate", "400 Gb/sec")
+	file(rdma+"/board_id", "OEM0000000000")
+	measure(health.Pass)
+	file(rdma+"/hca_type", "MT4131")
+	file("vf0/board_id", "MT_123")
+	if fabric := measure(health.Critical); len(fabric.Ports) != 0 || fabric.ActiveGbps != 0 {
+		t.Fatalf("north/south PF contributed %v Gb/s from %v", fabric.ActiveGbps, fabric.Ports)
+	}
+	file(rdma+"/board_id", "NVD123")
+	file("vf0/board_id", "OEM123")
+	// The same GB300 minimum applies when the parent identifies as an east/west CX-8.
+	if got := measure(health.Pass).ActiveGbpsPerGPU; got != 800 {
+		t.Fatalf("dual-plane CX-8 parent: got %v Gb/s per GPU, want 800", got)
+	}
+	// The healthy PF is still visible, but vf0's link now points to a different
+	// physical function without a readable RDMA device.
+	link("pci/0001:18:00.1/physfn", "../0001:17:00.4")
+	file("pci/0001:17:00.4/uevent", "PCI_SLOT_NAME=0001:17:00.4")
+	measure(health.Unknown)
+	delete(sysfs, "pci/0001:18:00.1/physfn")
+	measure(health.Unknown)
+}
+
+// Two VFs reach the same CX-8 parent. RDMA numbers deliberately change
+// roles across collections, including a real physical uplink on port 2.
+func TestEthernetFabricUsesPhysicalNetdevs(t *testing.T) {
+	const pci = "0001:07:00.0"
+	cat, _, err := buildCatalog(nil, nil, "B300", health.DriverVersion{}, health.OperatorInfra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, layout := range []struct{ physical, representor int }{{2, 11}, {11, 2}} {
+		t.Run(fmt.Sprintf("physical_%d", layout.physical), func(t *testing.T) {
+			fsys := fstest.MapFS{}
+			put := func(path, value string) { fsys[path] = &fstest.MapFile{Data: []byte(value)} }
+			symlink := func(path, dest string) { fsys[path] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte(dest)} }
+			put("parent/device/vendor", ibsource.VendorNVIDIA)
+			put("parent/device/uevent", "PCI_SLOT_NAME="+pci)
+			put("parent/hca_type", "MT4131")
+			put("parent/board_id", "MT_test")
+			for _, name := range []string{"vfA", "vfB"} {
+				put(name+"/device/vendor", ibsource.VendorNVIDIA)
+				symlink(name+"/device/physfn", "../../pci/"+pci)
+				put(name+"/hca_type", "MT4126")
+			}
+			port := func(device string, number int, state, phys, rate string) {
+				base := fmt.Sprintf("%s/ports/%d/", device, number)
+				put(base+"link_layer", "Ethernet")
+				put(base+"state", state)
+				put(base+"phys_state", phys)
+				put(base+"rate", rate)
+			}
+			for _, name := range []string{"vfA", "vfB"} {
+				port(name, 1, "4: ACTIVE", "5: LinkUp", "800 Gb/sec")
+			}
+			port("parent", layout.physical, "4: ACTIVE", "5: LinkUp", "800 Gb/sec")
+			port("parent", layout.representor, "4: ACTIVE", "5: LinkUp", "800 Gb/sec")
+			port("parent", 7, "1: DOWN", "3: Disabled", "0 Gb/sec")
+			port("parent", 8, "1: DOWN", "3: Disabled", "0 Gb/sec")
+			// A second RDMA name exposes the same wire under a different number.
+			for _, name := range []string{"device/vendor", "device/uevent", "hca_type", "board_id"} {
+				fsys["zalias/"+name] = fsys["parent/"+name]
+			}
+			port("zalias", 5, "4: ACTIVE", "5: LinkUp", "800 Gb/sec")
+			put("parent/device/mlx5_core.eth.0/net/wire/phys_port_name", "p0")
+			put("parent/device/mlx5_core.eth.1/net/down_wire/phys_port_name", "p1")
+			put("parent/device/net/vf_rep/phys_port_name", "pf0vf0")
+			symlink("zalias/device/mlx5_core.eth.0", "../../parent/device/mlx5_core.eth.0")
+			gid := func(device string, port, index int) string {
+				return fmt.Sprintf("%s/ports/%d/gid_attrs/ndevs/%d", device, port, index)
+			}
+			put(gid("parent", layout.physical, 0), "vlan100")
+			put(gid("parent", layout.physical, 3), "wire")
+			put(gid("parent", layout.physical, 5), "wire")
+			put(gid("parent", layout.representor, 0), "vf_rep")
+			put(gid("parent", 8, 0), "down_wire")
+			put(gid("zalias", 5, 0), "wire")
+			measure := func() infiniband.FabricMeasurement {
+				return collectInfiniBandFabric(t, runnable, fsys, func() (int64, error) { return 1, nil })
+			}
+			m := measure()
+			wantActive := fmt.Sprintf("parent/%d", layout.physical)
+			if len(m.Errors()) != 0 || !slices.Equal(m.ActivePorts, []string{wantActive}) || !slices.Equal(m.DownPorts, []string{"parent/8"}) || len(m.Ports) != 2 || m.ActiveGbpsPerGPU != 800 || m.VFParents["vfA"] != pci || m.VFParents["vfB"] != pci {
+				t.Fatalf("ports %v, down %v, bandwidth %g, VF parents %v, errors %v", m.Ports, m.DownPorts, m.ActiveGbpsPerGPU, m.VFParents, m.Errors())
+			}
+			check := func(m infiniband.FabricMeasurement, id string, want health.Severity) {
+				t.Helper()
+				v, err := cat.Evaluate(id, m)
+				if err != nil || v.Severity != want {
+					t.Fatalf("%s = %v, error %v, want %v", id, v, err, want)
+				}
+			}
+			check(m, "ib_fabric_ports", health.Critical)
+			check(m, "ib_fabric_bandwidth_per_gpu", health.Pass)
+			delete(fsys, "parent/ports/8/rate") // a down uplink contributes zero without a negotiated rate
+			down := measure()
+			check(down, "ib_fabric_ports", health.Critical)
+			check(down, "ib_fabric_bandwidth_per_gpu", health.Pass)
+			// A physical link can have no GID, just like an empty switch slot.
+			delete(fsys, gid("parent", 8, 0))
+			put("parent/device/mlx5_core.eth.1/net/down_wire/carrier", "0")
+			down = measure()
+			if !slices.Equal(down.DownPorts, []string{"parent/p1"}) || down.ActiveGbps != 800 {
+				t.Fatalf("GID-less down link: ports %v, down %v, bandwidth %g", down.Ports, down.DownPorts, down.ActiveGbps)
+			}
+			check(down, "ib_fabric_ports", health.Critical)
+			check(down, "ib_fabric_bandwidth_per_gpu", health.Pass)
+
+			delete(fsys, gid("parent", layout.physical, 3))
+			delete(fsys, gid("parent", layout.physical, 5))
+			// The alias still identifies wire as RDMA port 5.
+			m = measure()
+			if !slices.Equal(m.ActivePorts, []string{"zalias/5"}) || m.ActiveGbps != 800 {
+				t.Fatalf("mapped alias: active %v, bandwidth %g", m.ActivePorts, m.ActiveGbps)
+			}
+			delete(fsys, gid("zalias", 5, 0))
+			wire := "parent/device/mlx5_core.eth.0/net/wire/"
+			put(wire+"carrier", "1")
+			put(wire+"speed", "800000")
+			m = measure()
+			if !slices.Equal(m.ActivePorts, []string{"parent/p0"}) || len(m.Ports) != 2 || m.ActiveGbpsPerGPU != 800 {
+				t.Fatalf("GID-less uplinks: active %v, bandwidth %g", m.ActivePorts, m.ActiveGbpsPerGPU)
+			}
+			for _, invalid := range []string{"-1", "4294967295", "0", ""} {
+				put(wire+"speed", invalid)
+				check(measure(), "ib_fabric_bandwidth_per_gpu", health.Unknown)
+			}
+			put(wire+"speed", "800000")
+			delete(fsys, wire+"carrier")
+			check(measure(), "ib_fabric_bandwidth_per_gpu", health.Unknown)
+			put(wire+"carrier", "1")
+			put(gid("parent", layout.physical, 0), "wire")
+			put(gid("parent", layout.physical, 3), "down_wire")
+			check(measure(), "ib_fabric_bandwidth_per_gpu", health.Unknown)
+			delete(fsys, gid("parent", layout.physical, 3))
+			for _, bad := range []string{"", "vf_rep", "p1unknown"} {
+				put(wire+"phys_port_name", bad)
+				check(measure(), "ib_fabric_bandwidth_per_gpu", health.Unknown)
+			}
+			delete(fsys, wire+"phys_port_name")
+			check(measure(), "ib_fabric_bandwidth_per_gpu", health.Unknown)
+		})
+	}
+}
+
+// A single RDMA device exposes 72 slots spread over four PCI functions.
+// The VF's parent owns one uplink directly. Its three siblings own the rest.
+func TestEthernetFabricMultiFunctionRail(t *testing.T) {
+	cat, _, err := buildCatalog(nil, nil, "GB300", health.DriverVersion{}, health.OperatorInfra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{}
+	put := func(name, value string) { files[name] = &fstest.MapFile{Data: []byte(value)} }
+	link := func(name, dest string) { files[name] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte(dest)} }
+	const slot = "0003:04:00."
+	const bus = "pci/devices/"
+	for i := range 6 {
+		bdf := fmt.Sprintf("%s%d", slot, i)
+		pf := bus + bdf + "/"
+		put(pf+"uevent", "PCI_SLOT_NAME="+bdf)
+		put(pf+"vendor", ibsource.VendorNVIDIA)
+		link(pf+"subsystem", "../..")
+		n := fmt.Sprintf("wire%d", i)
+		net := pf + "net/" + n + "/"
+		put(net+"phys_port_name", fmt.Sprintf("p%d", i))
+		put(net+"phys_switch_id", "0011223344556677")
+		put(net+"carrier", "1")
+		put(net+"speed", "200000")
+	}
+	// A PF on another switch and a VF of this switch occupy the same slot.
+	put(bus+slot+"4/net/wire4/phys_switch_id", "1122334455667788")
+	link(bus+slot+"5/physfn", "../"+slot+"0")
+	link("vf/device", "../"+bus+slot+"5")
+	put("vf/hca_type", "MT4126")
+	link("rail/device", "../"+bus+slot+"0")
+	put("rail/hca_type", "MT4131")
+	put("rail/board_id", "NVDfixture")
+	put(bus+slot+"0/net/rep/phys_port_name", "pf0vf0")
+	put(bus+slot+"0/net/rep/phys_switch_id", "0011223344556677")
+	for n := 1; n <= 72; n++ {
+		port := fmt.Sprintf("rail/ports/%d/", n)
+		put(port+"link_layer", "Ethernet")
+		put(port+"state", "1: DOWN")
+		put(port+"phys_state", "3: Disabled")
+		put(port+"rate", "0 Gb/sec")
+	}
+	for i, n := range []int{18, 36, 54, 72, 2} {
+		port := fmt.Sprintf("rail/ports/%d/", n)
+		put(port+"state", "4: ACTIVE")
+		put(port+"phys_state", "5: LinkUp")
+		put(port+"rate", "200 Gb/sec")
+		if i == 4 {
+			put(port+"gid_attrs/ndevs/0", "rep")
+		} else {
+			put(port+"gid_attrs/ndevs/0", fmt.Sprintf("wire%d", i))
+		}
+	}
+	// The same physical port is directly visible through a sibling HCA too.
+	link("zalias/device", "../"+bus+slot+"1")
+	put("zalias/hca_type", "MT4131")
+	put("zalias/board_id", "NVDfixture")
+	for _, f := range []string{"link_layer", "state", "phys_state", "rate", "gid_attrs/ndevs/0"} {
+		files["zalias/ports/1/"+f] = files["rail/ports/36/"+f]
+	}
+	measure := func() infiniband.FabricMeasurement {
+		return collectInfiniBandFabric(t, runnable, files, func() (int64, error) { return 1, nil })
+	}
+	m := measure()
+	if len(m.Errors()) != 0 || !slices.Equal(m.ActivePorts, []string{"rail/18", "rail/36", "rail/54", "rail/72"}) || m.ActiveGbpsPerGPU != 800 || m.VFParents["vf"] != slot+"0" {
+		t.Fatalf("ports %v, bandwidth %g, VF parents %v, errors %v", m.ActivePorts, m.ActiveGbpsPerGPU, m.VFParents, m.Errors())
+	}
+	delete(files, "rail/ports/72/gid_attrs/ndevs/0")
+	m = measure()
+	if m.ActiveGbps != 800 || !slices.Contains(m.ActivePorts, "rail/p3") {
+		t.Fatalf("GID-less sibling uplink: ports %v, bandwidth %g", m.ActivePorts, m.ActiveGbps)
+	}
+	put(bus+slot+"3/net/wire3/carrier", "0")
+	m = measure()
+	if m.ActiveGbpsPerGPU != 600 || !slices.Equal(m.DownPorts, []string{"rail/p3"}) {
+		t.Fatalf("down sibling uplink: ports %v, bandwidth %g", m.DownPorts, m.ActiveGbpsPerGPU)
 	}
 }
 

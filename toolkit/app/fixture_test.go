@@ -92,8 +92,7 @@ func healthyRDMATopoSensor() collect.Sensor {
 	}))
 }
 
-// baseTestApp runs off the host on fake GPUs and inventory, with one healthy
-// InfiniBand port claimed so a run never reads the host's /sys/class/infiniband.
+// baseTestApp runs off the host using fake GPUs, inventory, and fabric ports.
 func baseTestApp() *App {
 	sensor := healthyRDMATopoSensor()
 	a := New().WithProgramName("test").WithCollect(sensor, sensor.Signals().IDs()...)
@@ -117,14 +116,12 @@ func builtinLinkFlapApp() *App { return withCleanXid(withCPU(baseTestApp(), heal
 // source.
 func cadenceRunApp() *App { return withCleanXid(testApp()) }
 
-// healthyInfiniBand replaces the stock sysfs InfiniBand source with one
-// reporting a single healthy port. Reporting no ports would fail the port
-// check, as it does on a host whose RDMA driver is missing.
+// healthyInfiniBand provides the four 400 Gb/s rails of the GB200 fixture.
 func healthyInfiniBand(a *App) *App {
 	return a.WithCollect(healthyIBSensor{}, healthyIBSensor{}.Signals().IDs()...)
 }
 
-type healthyIBSensor struct{}
+type healthyIBSensor struct{ b300 bool }
 
 func (healthyIBSensor) ID() string { return "test.infiniband" }
 
@@ -133,7 +130,7 @@ func (healthyIBSensor) ID() string { return "test.infiniband" }
 func (healthyIBSensor) Signals() collect.Signals {
 	mapped := observations.MappedSignalsFor(health.InfiniBand)
 	ports := slices.DeleteFunc(ibsignals.PortSignals(), func(s collect.Signal) bool { return !slices.Contains(mapped, s.ID()) })
-	return append(ports, ibsignals.BoardID, ibsignals.HCAType)
+	return append(ports, ibsignals.BoardID, ibsignals.HCAType, ibsignals.PhysicalFunctionPCIAddress, ibsignals.PhysicalPort)
 }
 
 func (s healthyIBSensor) Measure(_ context.Context, opts ...collect.OpOption) (*observation.ObservationBatch, error) {
@@ -142,34 +139,42 @@ func (s healthyIBSensor) Measure(_ context.Context, opts ...collect.OpOption) (*
 	if err != nil {
 		return nil, err
 	}
+	rails, rate, hcaType := 4, 400.0, "MT4129"
+	if s.b300 {
+		rails, rate, hcaType = 8, 800.0, "MT4131"
+	}
 	values := map[string]*observation.Value{
 		ibsignals.StateName.ID():         {Kind: &observation.Value_StringValue{StringValue: "ACTIVE"}},
 		ibsignals.PhysicalStateName.ID(): {Kind: &observation.Value_StringValue{StringValue: "LinkUp"}},
-		ibsignals.RateGbps.ID():          {Kind: &observation.Value_DoubleValue{DoubleValue: 400}},
+		ibsignals.RateGbps.ID():          {Kind: &observation.Value_DoubleValue{DoubleValue: rate}},
 		ibsignals.LinkLayer.ID():         {Kind: &observation.Value_StringValue{StringValue: "InfiniBand"}},
 		ibsignals.BoardID.ID():           {Kind: &observation.Value_StringValue{StringValue: "MT_0000000838"}},
-		ibsignals.HCAType.ID():           {Kind: &observation.Value_StringValue{StringValue: "MT4129"}},
+		ibsignals.HCAType.ID():           {Kind: &observation.Value_StringValue{StringValue: hcaType}},
 	}
 	deviceSignals := ibsignals.DeviceSignals()
 	batch := &observation.ObservationBatch{CollectionId: op.Cycle().CollectionID()}
 	now := timestamppb.New(op.Cycle().StartedAt())
-	for _, signal := range selected {
-		value, ok := values[signal.ID()]
-		if !ok {
-			continue
+	for i := range rails {
+		device := fmt.Sprintf("mlx5_%d", i)
+		values[ibsignals.PhysicalPort.ID()] = &observation.Value{Kind: &observation.Value_StringValue{StringValue: fmt.Sprintf("0000:%02x:00.0", i+1)}}
+		for _, signal := range selected {
+			value, ok := values[signal.ID()]
+			if !ok {
+				continue
+			}
+			target := observation.InfiniBandPortTarget(device, 1)
+			if slices.Contains(deviceSignals, signal) {
+				target = observation.InfiniBandDeviceTarget(device)
+			}
+			batch.Observations = append(batch.Observations, &observation.Observation{
+				SignalId:   signal.ID(),
+				Unit:       signal.Unit(),
+				Source:     s.ID(),
+				Target:     target,
+				ObservedAt: now,
+				Outcome:    &observation.Observation_Value{Value: value},
+			})
 		}
-		target := observation.InfiniBandPortTarget("mlx5_0", 1)
-		if slices.Contains(deviceSignals, signal) {
-			target = observation.InfiniBandDeviceTarget("mlx5_0")
-		}
-		batch.Observations = append(batch.Observations, &observation.Observation{
-			SignalId:   signal.ID(),
-			Unit:       signal.Unit(),
-			Source:     s.ID(),
-			Target:     target,
-			ObservedAt: now,
-			Outcome:    &observation.Observation_Value{Value: value},
-		})
 	}
 	return batch, nil
 }

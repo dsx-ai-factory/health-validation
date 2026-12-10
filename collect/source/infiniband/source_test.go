@@ -120,6 +120,36 @@ func TestParseBoundaries(t *testing.T) {
 	}
 }
 
+func TestPCISlotName(t *testing.T) {
+	value, err := parse(ibsignals.PhysicalPort, "DRIVER=mlx5_core\nPCI_SLOT_NAME=0000000A:AF:1F.7\nPCI_ID=15B3:1021\n")
+	require.NoError(t, err)
+	require.Equal(t, "000a:af:1f.7", value.GetStringValue())
+	for _, uevent := range []string{"PCI_ID=15B3:1021", "PCI_SLOT_NAME=", "PCI_SLOT_NAME=17:00.0", "PCI_SLOT_NAME=0000:17:20.0", "PCI_SLOT_NAME=0000:17:00.8"} {
+		_, err := parse(ibsignals.PhysicalPort, uevent)
+		require.Error(t, err, uevent)
+	}
+}
+
+func TestPhysicalFunctionAddressFromMountedDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "mlx5_0", "device", "physfn")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	files := os.DirFS(root)
+	for _, fsys := range []fs.FS{files, struct{ fs.FS }{files}} {
+		source := New(fsys)
+		read := func(uevent string) Reading {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "uevent"), []byte(uevent), 0o600))
+			readings, err := source.Read(context.Background(), collect.Signals{ibsignals.PhysicalFunctionPCIAddress})
+			require.NoError(t, err)
+			require.Len(t, readings, 1)
+			return readings[0]
+		}
+		require.Equal(t, "0001:17:00.3", read("PCI_SLOT_NAME=0001:17:00.3\n").Value.GetStringValue())
+		require.Equal(t, observation.CollectionErrorCategoryParseError, read("DRIVER=mlx5_core\n").Failure.GetCategory())
+	}
+}
+
 // A missing InfiniBand class is a read failure, not an empty inventory: the
 // source cannot tell a host without RDMA devices from one whose driver is
 // not loaded, so that judgment is left to consumers.

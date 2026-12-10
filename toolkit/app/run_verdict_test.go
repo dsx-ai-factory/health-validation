@@ -143,17 +143,6 @@ var (
 	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"GPU-0"}}
 )
 
-// experimentalOffByDefault is the skip an experimental InfiniBand check
-// reports on a fixture whose architecture it declares, without a config that
-// enables it: the port check on GB200 and GB300, the fabric checks on every
-// fixture architecture but H100. Elsewhere it is the architecture skip.
-var experimentalOffByDefault = map[string]health.SkipReason{
-	"ib_port_state":               health.CheckDisabled,
-	"ib_fabric_link_layer":        health.CheckDisabled,
-	"ib_fabric_ports":             health.CheckDisabled,
-	"ib_fabric_bandwidth_per_gpu": health.CheckDisabled,
-}
-
 // dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
 // the node. The NVLink ones come in a shared-fabric variant for GB200, GB300 and
 // VR and a node-scoped one for the other architectures.
@@ -203,11 +192,8 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			}
 			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
 			wantSkips := dcgmHealthOffByDefault(sharedFabric)
-			for id, reason := range experimentalOffByDefault {
-				if strings.Contains(tc.node.model, "H100") || (id == "ib_port_state" && !sharedFabric) {
-					continue
-				}
-				wantSkips[id] = reason
+			if sharedFabric {
+				wantSkips["ib_port_state"] = health.CheckDisabled
 			}
 			if (sharedFabric || strings.Contains(tc.node.model, "NVIDIA B300")) && !slices.Contains(tc.node.args, "OPERATOR_INFRA") {
 				wantSkips["rdma_topo"] = health.DeploymentUnsupported

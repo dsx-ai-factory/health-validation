@@ -313,14 +313,14 @@ func (s countingIBSensor) Measure(ctx context.Context, opts ...collect.OpOption)
 	return healthyIBSensor{}.Measure(ctx, opts...)
 }
 
-// A check that does not run must not cost a collection: the port sensor is
-// read only when the config enables the check that needs it.
-func TestExperimentalCheckOffReadsNothing(t *testing.T) {
+// The fabric checks share the sysfs sensor with the experimental port check.
+func TestInfiniBandSensorReadsOnceForRunnableChecks(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
 		wantReads    int
 	}{
-		{name: "default", wantReads: 0},
+		{name: "fabric checks run by default", wantReads: 1},
+		{name: "fabric checks disabled", config: "disabled_checks:\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\n", wantReads: 0},
 		{name: "enabled by ID", config: "experimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
 		{name: "enabled for all", config: "experimental:\n  enabled: true\n", wantReads: 1},
 		// Every sysfs-fed InfiniBand check is disabled, or the fabric checks

@@ -5,11 +5,11 @@ package collectadapters
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
@@ -17,11 +17,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// deviceIdentityObservations reports one HCA's board ID and hca_type.
-func deviceIdentityObservations(device, boardID, hcaType string) []*observation.Observation {
+// deviceIdentityObservations reports one HCA and the physical port selected by the sensor.
+func deviceIdentityObservations(device, boardID, hcaType, pciAddress string) []*observation.Observation {
 	return []*observation.Observation{
 		deviceObservation(ibsignals.BoardID, device, stringValue(boardID)),
 		deviceObservation(ibsignals.HCAType, device, stringValue(hcaType)),
+		portObservation(ibsignals.PhysicalPort, device, 1, stringValue(pciAddress)),
 	}
 }
 
@@ -36,7 +37,7 @@ func deviceObservation(s collect.Signal, device string, value *observation.Value
 	if value != nil {
 		o.Outcome = &observation.Observation_Value{Value: value}
 	} else {
-		o.Outcome = &observation.Observation_CollectionError{CollectionError: &observation.CollectionError{Category: observation.CollectionErrorCategoryPermissionDenied, Operation: device + "/board_id"}}
+		o.Outcome = &observation.Observation_CollectionError{CollectionError: &observation.CollectionError{Category: observation.CollectionErrorCategoryPermissionDenied, Operation: "read"}}
 	}
 	return o
 }
@@ -53,70 +54,92 @@ func downPortObservations(device string, port uint32, linkLayer string, rate flo
 
 func fourGPUs() (int64, error) { return 4, nil }
 
-// A GB200 tray: four NVIDIA-branded rails, an OEM north/south NIC with one
-// port down, and a VF of a rail. Only the rails are east/west.
+// Each HCA reports its own observations. Two names for the same physical
+// port contribute one rate, even when the reports arrive in reverse order.
+func TestFabricDeduplicatesPhysicalPorts(t *testing.T) {
+	const bdf = "0001:af:00.1"
+	const aliasBDF = "00000001:AF:00.1"
+	obs := slices.Concat(
+		deviceIdentityObservations("rdma0", "MT_123", "MT4129", aliasBDF), portObservations("rdma0", 1, "InfiniBand", 400),
+		[]*observation.Observation{portObservation(ibsignals.PhysicalPort, "rdma0", 2, stringValue(aliasBDF))}, portObservations("rdma0", 2, "InfiniBand", 200),
+		deviceIdentityObservations("mlx5_0", "MT_123", "MT4129", bdf), portObservations("mlx5_0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_1", "MT_123", "MT4129", "0002:af:00.1"), portObservations("mlx5_1", 1, "InfiniBand", 100),
+	)
+	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs).Build(obs))
+	want := []string{"mlx5_0/1", "mlx5_1/1", "rdma0/2"}
+	if len(fabric.Errors()) != 0 || !slices.Equal(fabric.ActivePorts, want) || fabric.ActiveGbps != 700 || fabric.ActiveGbpsPerGPU != 175 {
+		t.Fatalf("ports=%v bandwidth=%v Gb/s (%v per GPU) errors=%v, want %v and 700 Gb/s (175 per GPU)", fabric.ActivePorts, fabric.ActiveGbps, fabric.ActiveGbpsPerGPU, fabric.Errors(), want)
+	}
+}
+
+// OEM and unidentified ConnectX-9 boards contribute alongside the recognized ConnectX-7 rails.
 func TestFabricClassifiesByIdentity(t *testing.T) {
 	var obs []*observation.Observation
-	for _, rail := range []string{"mlx5_0", "mlx5_1", "mlx5_3", "mlx5_4"} {
-		obs = slices.Concat(obs, deviceIdentityObservations(rail, "NVD0000000054", "MT4129"), portObservations(rail, 1, "InfiniBand", 400))
+	for i, rail := range []string{"mlx5_0", "mlx5_1", "mlx5_3", "mlx5_4"} {
+		obs = slices.Concat(obs, deviceIdentityObservations(rail, "NVD0000000054", "MT4129", fmt.Sprintf("0000:17:00.%d", i)), portObservations(rail, 1, "InfiniBand", 400))
 	}
 	obs = slices.Concat(obs,
-		deviceIdentityObservations("mlx5_2", "DEL0000000042", "MT4129"), portObservations("mlx5_2", 1, "Ethernet", 200),
-		deviceIdentityObservations("mlx5_5", "DEL0000000042", "MT4129"), downPortObservations("mlx5_5", 1, "Ethernet", 200),
-		deviceIdentityObservations("mlx5_6", "NVD0000000054", "MT4126"), portObservations("mlx5_6", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_2", "DEL0000000042", "MT4133", "0000:01:02.0"), portObservations("mlx5_2", 1, "Ethernet", 200),
+		deviceIdentityObservations("mlx5_5", "DEL0000000042", "MT4131", "0000:01:05.0"), downPortObservations("mlx5_5", 1, "Ethernet", 200),
+		portObservations("mlx5_6", 1, "InfiniBand", 400),
+		[]*observation.Observation{
+			deviceObservation(ibsignals.PhysicalFunctionPCIAddress, "mlx5_6", stringValue("0000:17:00.0")),
+			observation.NewNoValueObservation(ibsignals.PhysicalPort.ID(), nil, "infiniband.sysfs", observation.InfiniBandDeviceTarget("mlx5_6"), timestamppb.Now(), &observation.NoValue{Reason: observation.NoValueReasonNoTargets}),
+		},
+		[]*observation.Observation{deviceObservation(ibsignals.BoardID, "mlx5_7", stringValue("NVD0000000054")), deviceObservation(ibsignals.HCAType, "mlx5_7", nil)},
+		portObservations("mlx5_7", 1, "Ethernet", 400),
+		[]*observation.Observation{deviceObservation(ibsignals.BoardID, "mlx5_8", nil), deviceObservation(ibsignals.HCAType, "mlx5_8", stringValue("MT4133")), portObservation(ibsignals.PhysicalPort, "mlx5_8", 1, stringValue("0000:01:08.0"))},
+		downPortObservations("mlx5_8", 1, "Ethernet", 400),
+		portObservations("mlx5_9", 1, "Ethernet", 400),
 	)
 	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs).Build(obs))
 	if len(fabric.Errors()) != 0 {
 		t.Fatalf("errors = %v", fabric.Errors())
 	}
-	want := []string{"mlx5_0/1", "mlx5_1/1", "mlx5_3/1", "mlx5_4/1"}
-	if !slices.Equal(fabric.Ports, want) || !slices.Equal(fabric.ActivePorts, want) || len(fabric.DownPorts) != 0 {
-		t.Errorf("ports=%v active=%v down=%v, want the four rails up", fabric.Ports, fabric.ActivePorts, fabric.DownPorts)
+	want := []string{"mlx5_0/1", "mlx5_1/1", "mlx5_2/1", "mlx5_3/1", "mlx5_4/1", "mlx5_8/1"}
+	active := []string{"mlx5_0/1", "mlx5_1/1", "mlx5_2/1", "mlx5_3/1", "mlx5_4/1"}
+	down := []string{"mlx5_8/1"}
+	if !slices.Equal(fabric.Ports, want) || !slices.Equal(fabric.ActivePorts, active) || !slices.Equal(fabric.DownPorts, down) {
+		t.Errorf("ports=%v active=%v down=%v, want %v active=%v down=%v", fabric.Ports, fabric.ActivePorts, fabric.DownPorts, want, active, down)
 	}
-	if fabric.ActiveGbps != 1600 || fabric.GPUCount != 4 || fabric.ActiveGbpsPerGPU != 400 {
-		t.Errorf("bandwidth = %v Gb/s, %v per GPU over %d, want 1600, 400 over 4", fabric.ActiveGbps, fabric.ActiveGbpsPerGPU, fabric.GPUCount)
+	if fabric.ActiveGbps != 1800 || fabric.GPUCount != 4 || fabric.ActiveGbpsPerGPU != 450 {
+		t.Errorf("bandwidth = %v Gb/s, %v per GPU over %d, want 1800, 450 over 4", fabric.ActiveGbps, fabric.ActiveGbpsPerGPU, fabric.GPUCount)
 	}
-	if !slices.Equal(fabric.LinkLayers, []string{"InfiniBand"}) || fabric.PortBoardIDs["mlx5_0/1"] != "NVD0000000054" {
+	if !slices.Equal(fabric.LinkLayers, []string{"Ethernet", "InfiniBand"}) || fabric.PortBoardIDs["mlx5_2/1"] != "DEL0000000042" {
 		t.Errorf("link layers %v, board IDs %v", fabric.LinkLayers, fabric.PortBoardIDs)
 	}
-	for device, reason := range map[string]string{"mlx5_2": "OEM", "mlx5_5": "OEM", "mlx5_6": "virtual function"} {
+	for device, reason := range map[string]string{
+		"mlx5_5": "north/south", "mlx5_7": "hca_type", "mlx5_9": "not collected",
+	} {
 		if !strings.Contains(fabric.ExcludedDevices[device], reason) {
 			t.Errorf("excluded[%s] = %q, want a reason mentioning %q", device, fabric.ExcludedDevices[device], reason)
 		}
 	}
+	if !slices.Equal(fabric.HCATypes, []string{"MT4129", "MT4133"}) {
+		t.Errorf("fabric HCA types = %v, want CX-7 and CX-9 only", fabric.HCATypes)
+	}
+	if fabric.VFParents["mlx5_6"] != "0000:17:00.0" {
+		t.Fatalf("VF parents = %v", fabric.VFParents)
+	}
 	if len(fabric.ExcludedDevices) != 3 {
-		t.Errorf("excluded = %v, want exactly the three non-rail devices", fabric.ExcludedDevices)
+		t.Errorf("excluded = %v, want the north/south NIC and two unidentified devices", fabric.ExcludedDevices)
 	}
 }
 
-// A down rail is listed and contributes nothing; a BlueField is left out
-// whatever its PSID; link layers are collected across the set.
-func TestFabricDownRailAndBlueField(t *testing.T) {
-	obs := slices.Concat(
-		deviceIdentityObservations("mlx5_0", "MT_0000000838", "MT4129"), portObservations("mlx5_0", 1, "Ethernet", 400),
-		deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129"), downPortObservations("mlx5_1", 1, "Ethernet", 400),
-		deviceIdentityObservations("mlx5_2", "MT_0000000838", "MT4129"), portObservations("mlx5_2", 1, "InfiniBand", 400),
-		deviceIdentityObservations("mlx5_8", "MT_0000000884", "MT41692"), portObservations("mlx5_8", 1, "Ethernet", 200),
-	)
+// A down CX-8 still identifies the fabric whose bandwidth the catalog checks.
+func TestFabricIncludesDownCX8InHCATypes(t *testing.T) {
+	obs := slices.Concat(deviceIdentityObservations("mlx5_0", "MT_123", "MT4131", "0000:01:00.0"),
+		downPortObservations("mlx5_0", 1, "Ethernet", 0))
 	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs).Build(obs))
-	if len(fabric.Errors()) != 0 {
-		t.Fatalf("errors = %v", fabric.Errors())
-	}
-	if !slices.Equal(fabric.DownPorts, []string{"mlx5_1/1"}) || !slices.Equal(fabric.ActivePorts, []string{"mlx5_0/1", "mlx5_2/1"}) || fabric.ActiveGbps != 800 || fabric.ActiveGbpsPerGPU != 200 {
-		t.Errorf("down=%v active=%v gbps=%v per GPU=%v", fabric.DownPorts, fabric.ActivePorts, fabric.ActiveGbps, fabric.ActiveGbpsPerGPU)
-	}
-	if !slices.Equal(fabric.LinkLayers, []string{"Ethernet", "InfiniBand"}) || fabric.PortStates["mlx5_1/1"] != "DOWN" {
-		t.Errorf("link layers %v, states %v", fabric.LinkLayers, fabric.PortStates)
-	}
-	if !strings.Contains(fabric.ExcludedDevices["mlx5_8"], "BlueField-3") {
-		t.Errorf("excluded = %v, want the BlueField out", fabric.ExcludedDevices)
+	if !slices.Equal(fabric.HCATypes, []string{"MT4131"}) || fabric.ActiveGbps != 0 || len(fabric.Errors()) != 0 {
+		t.Fatalf("HCA types %v, active Gb/s %v, errors %v", fabric.HCATypes, fabric.ActiveGbps, fabric.Errors())
 	}
 }
 
 // Each unreadable input fails the signals it would have decided, and only
 // those.
 func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
-	rail := slices.Concat(deviceIdentityObservations("mlx5_0", "MT_0000000838", "MT4129"), portObservations("mlx5_0", 1, "InfiniBand", 400))
+	rail := slices.Concat(deviceIdentityObservations("mlx5_0", "MT_0000000838", "MT4129", "0000:01:00.0"), portObservations("mlx5_0", 1, "InfiniBand", 400))
 	identity := slices.DeleteFunc(infiniband.FabricMeasurementSignals(), func(s string) bool { return s == infiniband.SignalFabricGPUCount })
 	for _, tc := range []struct {
 		name     string
@@ -127,25 +150,24 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 		ports    []string
 	}{
 		{
-			name: "board ID unreadable",
-			obs: slices.Concat(rail,
-				[]*observation.Observation{deviceObservation(ibsignals.BoardID, "mlx5_1", nil), deviceObservation(ibsignals.HCAType, "mlx5_1", stringValue("MT4129"))},
-				portObservations("mlx5_1", 1, "InfiniBand", 400)),
-			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "mlx5_1 cannot be classified",
+			name:     "only unidentified devices",
+			obs:      portObservations("mlx5_1", 1, "InfiniBand", 400),
+			gpuCount: fourGPUs, ports: []string{},
 		},
 		{
-			name:     "identity not collected",
-			obs:      slices.Concat(rail, portObservations("mlx5_1", 1, "InfiniBand", 400)),
-			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "not collected",
+			name: "VF without sensor inventory",
+			obs: slices.Concat(rail, []*observation.Observation{deviceObservation(ibsignals.HCAType, "vf0", stringValue("MT4126"))},
+				portObservations("vf0", 1, "InfiniBand", 800)),
+			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "vf0",
 		},
 		{
 			name:     "east/west device without ports",
-			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129")),
-			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "no port was observed",
+			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0")),
+			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "no port measurements",
 		},
 		{
 			name: "port state unreadable",
-			obs: slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129"),
+			obs: slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0"),
 				[]*observation.Observation{
 					failedPort(ibsignals.StateName, "mlx5_1", 1),
 					portObservation(ibsignals.PhysicalStateName, "mlx5_1", 1, stringValue("LinkUp")),
@@ -158,7 +180,7 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 		},
 		{
 			name: "port rate unreadable",
-			obs: slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129"),
+			obs: slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0"),
 				[]*observation.Observation{
 					portObservation(ibsignals.StateName, "mlx5_1", 1, stringValue("ACTIVE")),
 					portObservation(ibsignals.PhysicalStateName, "mlx5_1", 1, stringValue("LinkUp")),
@@ -171,15 +193,15 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 		},
 		{
 			name:     "unknown link layer",
-			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129"), portObservations("mlx5_1", 1, "Unknown", 400)),
+			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0"), portObservations("mlx5_1", 1, "Unknown", 400)),
 			gpuCount: fourGPUs, ports: []string{"mlx5_0/1", "mlx5_1/1"},
 			failed:  []string{infiniband.SignalFabricPortLinkLayers, infiniband.SignalFabricLinkLayers},
 			message: `link layer "Unknown"`,
 		},
 		{
-			name:     "BlueField only",
-			obs:      slices.Concat(deviceIdentityObservations("mlx5_0", "MT_0000000884", "MT41692"), portObservations("mlx5_0", 1, "Ethernet", 400)),
-			gpuCount: fourGPUs, failed: identity, ports: []string{}, message: "BlueField",
+			name:     "only unsupported physical adapters",
+			obs:      slices.Concat(deviceIdentityObservations("mlx5_0", "MT_0000000884", "MT41692", "0000:01:00.0"), portObservations("mlx5_0", 1, "Ethernet", 400)),
+			gpuCount: fourGPUs, ports: []string{},
 		},
 		{
 			name: "GPU count unavailable",
@@ -231,12 +253,4 @@ func failedPort(s collect.Signal, device string, port uint32) *observation.Obser
 	o := portObservation(s, device, port, nil)
 	o.Outcome = &observation.Observation_CollectionError{CollectionError: &observation.CollectionError{Category: observation.CollectionErrorCategoryPermissionDenied}}
 	return o
-}
-
-func errorText(m health.Measurement) string {
-	var out []string
-	for _, e := range m.Errors() {
-		out = append(out, e.Err().Error())
-	}
-	return strings.Join(out, "; ")
 }

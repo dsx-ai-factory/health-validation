@@ -15,19 +15,20 @@ import (
 )
 
 // healthyFabric is a GB200 tray: four NDR rails, one per GPU, all up, and
-// a dual-port OEM north/south NIC left out of the set.
+// two devices excluded for missing hca_type.
 func healthyFabric() infiniband.FabricMeasurement {
 	m := infiniband.FabricMeasurement{
 		Ports:              []string{"mlx5_0/1", "mlx5_1/1", "mlx5_3/1", "mlx5_4/1"},
 		ActivePorts:        []string{"mlx5_0/1", "mlx5_1/1", "mlx5_3/1", "mlx5_4/1"},
 		DownPorts:          []string{},
+		HCATypes:           []string{"MT4129"},
 		LinkLayers:         []string{"InfiniBand"},
 		PortLinkLayers:     map[string]string{},
 		PortStates:         map[string]string{},
 		PortPhysicalStates: map[string]string{},
 		PortRatesGbps:      map[string]float64{},
 		PortBoardIDs:       map[string]string{},
-		ExcludedDevices:    map[string]string{"mlx5_2": "OEM-branded board (PSID DEL0000000042)", "mlx5_5": "OEM-branded board (PSID DEL0000000042)"},
+		ExcludedDevices:    map[string]string{"mlx5_2": "hca_type unknown", "mlx5_5": "hca_type unknown"},
 		ActiveGbps:         1600,
 		ActiveGbpsPerGPU:   400,
 		GPUCount:           4,
@@ -68,65 +69,66 @@ func TestFabricDefinitions(t *testing.T) {
 			}
 		}
 	}
-	if got := infiniband.FabricLinkLayer().RecommendedAction; !got.Equal(health.Monitor) {
-		t.Errorf("link layer action = %+v, want Monitor", got)
-	}
-	want := health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired)
-	for _, def := range []health.CheckDefinition{infiniband.FabricPorts(), infiniband.FabricBandwidthPerGPU()} {
-		if !def.RecommendedAction.Equal(want) {
-			t.Errorf("%s action = %+v, want restart_os then service_required", def.ID, def.RecommendedAction)
-		}
-	}
 }
 
 func TestFabric_HealthyPasses(t *testing.T) {
-	v, err := ibCatalog().EvaluateAll(healthyFabric())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range v.CheckResults {
-		if slices.Contains(fabricChecks, r.CheckID) && r.Severity != health.Pass {
-			t.Errorf("%s = %v %v, want PASS", r.CheckID, r.Severity, r.Messages)
+	cat := catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra))
+	for _, id := range fabricChecks {
+		v, err := cat.Evaluate(id, healthyFabric())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Skipped || v.Severity != health.Pass {
+			t.Errorf("%s: got %+v, want PASS with the default config", id, v)
 		}
 	}
 }
 
-// A down rail fails the port check and names it; the per-GPU check stays
-// off until an operator sets the floor, and then reports the shortfall.
+// Losing one of four 400 Gb/s rails also takes this GB200 below its per-GPU minimum.
 func TestFabricPorts_DownRail(t *testing.T) {
+	wantAction := health.Drain(health.RemediationActionServiceRequired)
 	m := down(healthyFabric(), "mlx5_3/1")
 	v, err := ibCatalog().Evaluate("ib_fabric_ports", m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(v.Messages, " ")
-	if v.Severity != health.Critical || !strings.Contains(joined, "mlx5_3/1") || !strings.Contains(joined, "1200") {
-		t.Errorf("down rail: severity=%v messages=%q, want CRITICAL naming mlx5_3/1 and the 1200 Gb/s left", v.Severity, v.Messages)
+	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(joined, "mlx5_3/1") || !strings.Contains(joined, "1200") {
+		t.Errorf("down rail: severity=%v action=%v messages=%q, want CRITICAL naming mlx5_3/1 and the 1200 Gb/s left", v.Severity, v.RecommendedAction, v.Messages)
 	}
 
 	v, err = ibCatalog().Evaluate("ib_fabric_bandwidth_per_gpu", m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Severity != health.Pass {
-		t.Errorf("floor off: severity=%v, want PASS", v.Severity)
+	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(strings.Join(v.Messages, " "), "300") {
+		t.Errorf("bandwidth with one rail down: severity=%v action=%v messages=%q, want CRITICAL at 300 Gb/s per GPU", v.Severity, v.RecommendedAction, v.Messages)
 	}
-	floor := ibCatalog(catalog.WithOverrides(catalog.NewOverrideSet(
-		catalog.Override{CheckID: "ib_fabric_bandwidth_per_gpu", ThresholdName: "min_fabric_gbps_per_gpu", Value: 390.0},
-	)))
-	v, err = floor.Evaluate("ib_fabric_bandwidth_per_gpu", m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Severity != health.Critical || !strings.Contains(strings.Join(v.Messages, " "), "300") {
-		t.Errorf("floor 390: severity=%v messages=%q, want CRITICAL at 300 Gb/s per GPU", v.Severity, v.Messages)
-	}
-	v, err = floor.Evaluate("ib_fabric_bandwidth_per_gpu", healthyFabric())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Severity != health.Pass {
-		t.Errorf("floor 390 on a healthy tray: severity=%v, want PASS", v.Severity)
+}
+
+func TestFabricBandwidthByArchitecture(t *testing.T) {
+	const check = "ib_fabric_bandwidth_per_gpu"
+	for arch, minimum := range map[string]float64{"B200": 400, "GB200": 400, "B300": 800, "GB300": 800, "VR": 1600} {
+		t.Run(arch, func(t *testing.T) {
+			cat := ibCatalog(catalog.WithArchitecture(arch))
+			for _, tc := range []struct {
+				perGPU float64
+				want   health.Severity
+			}{{minimum - 1, health.Critical}, {minimum, health.Pass}} {
+				m := infiniband.FabricMeasurement{GPUCount: 4, ActiveGbps: tc.perGPU * 4, ActiveGbpsPerGPU: tc.perGPU}
+				v, err := cat.Evaluate(check, m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.Severity != tc.want {
+					t.Errorf("at %g Gb/s per GPU: got %v, want %v", tc.perGPU, v.Severity, tc.want)
+				}
+				want := health.ResolvedThreshold{Value: minimum, OriginalValue: minimum, Category: health.DefaultThreshold}
+				if len(v.Thresholds) != 1 || v.Thresholds["min_fabric_gbps_per_gpu"] != want {
+					t.Errorf("thresholds = %v, want only %v", v.Thresholds, want)
+				}
+			}
+		})
 	}
 }
 
@@ -161,29 +163,32 @@ func TestFabricPorts_ExcludedPorts(t *testing.T) {
 }
 
 // No east/west port is CRITICAL, with nil lists evaluating like empty ones.
-func TestFabricPorts_EmptySet(t *testing.T) {
+func TestFabric_EmptySet(t *testing.T) {
+	wantAction := health.Drain(health.RemediationActionServiceRequired)
 	for _, tc := range []struct {
 		name string
 		m    infiniband.FabricMeasurement
 	}{
-		{name: "empty", m: infiniband.FabricMeasurement{Ports: []string{}, ActivePorts: []string{}, DownPorts: []string{}, ExcludedDevices: map[string]string{"mlx5_0": "OEM-branded board (PSID DEL0000000042)"}}},
+		{name: "empty", m: infiniband.FabricMeasurement{Ports: []string{}, ActivePorts: []string{}, DownPorts: []string{}, ExcludedDevices: map[string]string{"mlx5_0": "hca_type unknown"}}},
 		{name: "nil", m: infiniband.FabricMeasurement{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			v, err := ibCatalog().Evaluate("ib_fabric_ports", tc.m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if v.Severity != health.Critical || !strings.Contains(strings.Join(v.Messages, " "), "No east/west") {
-				t.Errorf("severity=%v messages=%q, want CRITICAL for an empty east/west set", v.Severity, v.Messages)
-			}
-		})
+		for _, check := range []string{"ib_fabric_ports", "ib_fabric_link_layer"} {
+			t.Run(tc.name+"/"+check, func(t *testing.T) {
+				v, err := ibCatalog().Evaluate(check, tc.m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.Severity != health.Critical || !strings.Contains(strings.Join(v.Messages, " "), "No east/west") || !v.RecommendedAction.Equal(wantAction) {
+					t.Errorf("severity=%v action=%+v messages=%q, want CRITICAL with drain for an empty east/west set", v.Severity, v.RecommendedAction, v.Messages)
+				}
+			})
+		}
 	}
 }
 
-// Ports that disagree on link layer warn and are named; the node stays in
-// service.
+// A mixed link layer identifies the ports and recommends draining the node.
 func TestFabricLinkLayer_Mismatch(t *testing.T) {
+	wantAction := health.Drain(health.RemediationActionServiceRequired)
 	m := healthyFabric()
 	m.PortLinkLayers["mlx5_4/1"] = "Ethernet"
 	m.LinkLayers = []string{"Ethernet", "InfiniBand"}
@@ -192,8 +197,8 @@ func TestFabricLinkLayer_Mismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(v.Messages, " ")
-	if v.Severity != health.Warning || !strings.Contains(joined, "mlx5_4/1") || !v.RecommendedAction.Equal(health.Monitor) {
-		t.Errorf("severity=%v action=%+v messages=%q, want WARNING with Monitor naming mlx5_4/1", v.Severity, v.RecommendedAction, v.Messages)
+	if v.Severity != health.Critical || !strings.Contains(joined, "mlx5_4/1") || !v.RecommendedAction.Equal(wantAction) {
+		t.Errorf("severity=%v action=%+v messages=%q, want CRITICAL with drain naming mlx5_4/1", v.Severity, v.RecommendedAction, v.Messages)
 	}
 }
 

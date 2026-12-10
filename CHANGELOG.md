@@ -35,27 +35,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Features
 
-- `ib_fabric_ports`, `ib_fabric_link_layer`, and `ib_fabric_bandwidth_per_gpu`
-  evaluate the new `infiniband.FabricMeasurement`, one per node, which the
-  InfiniBand collect adapter builds from the port measurements plus each
-  device's `board_id` and `hca_type`. East/west compute-fabric ports are
-  identified from device identity alone (`infiniband.ClassifyDevice`: an
-  NVIDIA-branded ConnectX board by PSID prefix `MT_` or `NVD`, excluding
-  BlueField DPUs and SR-IOV virtual functions by `hca_type`), so an
-  OEM-branded north/south NIC's unused port fails nothing without
-  configuration, and a down rail is found even though it is down. The port
-  check fails CRITICAL per down east/west port, naming it and the active
-  bandwidth left, or when no east/west port exists (`excluded_ports` names a
-  rail deliberately down on every node); the link-layer check warns when the
-  set mixes InfiniBand and Ethernet; the per-GPU check compares the active
-  bandwidth averaged over the node's GPUs against `min_fabric_gbps_per_gpu`,
-  off by default. A port whose state or rate could not be read, a device whose
-  identity could not, or an east/west device with no port observed reports
-  UNKNOWN rather than counting as zero. The three checks are experimental, so
-  they run only where the config enables them. The stock CLI then requests
-  `infiniband.board_id` and `infiniband.hca_type` from the sysfs source when a
-  fabric check will run. The checks declare B200, B300, GB200, GB300, and VR,
-  the platforms whose reference architectures the classification assumes.
+- The `ib_fabric_ports`, `ib_fabric_link_layer`, and
+  `ib_fabric_bandwidth_per_gpu` checks run by default on supported platforms
+  and recommend draining the node for down east/west ports, mixed link layers,
+  or insufficient bandwidth per GPU. They follow VFs to their parents and
+  count each physical port once. An unresolved VF makes the checks report
+  UNKNOWN. The configurable minimum defaults to 400 Gb/s per GPU on
+  B200 and GB200, 800 on B300 and GB300, and 1600 on VR200.
   ([#403](https://github.com/dsx-ai-factory/health-validation/pull/403))
 - Add the `rdma_topo` check for GB200, GB300, B200, B300, and VR in the
   `OPERATOR_INFRA` execution context, and the

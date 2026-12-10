@@ -132,6 +132,11 @@ which needs systemd 236 or later; without a readable kernel journal for the
 current boot, `gpu_xid_*` and `rdma_linkflap_fatal` return collection-failure
 verdicts. Neither falls back to `/dev/kmsg`, whose ring buffer cannot show
 that nothing was logged in the window.
+
+The three `ib_fabric_*` checks read the host's InfiniBand sysfs by default on
+B200, GB200, B300, GB300, and VR. If the deployment intentionally has no
+RDMA devices, list the three fabric check IDs in `disabled_checks`.
+
 `ib_port_state` is experimental, so it runs only once the config enables it (see
 [Experimental checks](#experimental-checks) below). When it does, it reads
 `/sys/class/infiniband`, which the container sees

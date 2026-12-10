@@ -368,7 +368,7 @@ func TestAdapterRequestsMatchConverterMappings(t *testing.T) {
 	}
 	// The InfiniBand adapter also reads each device's identity for the
 	// fabric measurement it builds itself, outside the converter.
-	want := append(observations.MappedSignals(), ibsignals.BoardID.ID(), ibsignals.HCAType.ID())
+	want := append(observations.MappedSignals(), ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.PhysicalFunctionPCIAddress.ID(), ibsignals.PhysicalPort.ID())
 	slices.Sort(got)
 	slices.Sort(want)
 	if !reflect.DeepEqual(got, want) {
