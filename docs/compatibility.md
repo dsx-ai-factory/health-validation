@@ -84,13 +84,26 @@ A DCGM deployment has two components with separate versions:
 - **The client library**, `libdcgm.so.4`, loaded into the Health Validation
   process. Health Validation links NVIDIA's `go-dcgm` bindings, which load this
   library by its `.so.4` name. DCGM 3 and earlier cannot be used.
-- **The hostengine**, `nv-hostengine`, which may be a different release (a
-  hostengine run by the GPU Operator, or on another host reached through
-  `HV_DCGM_ADDRESS`).
+- **The hostengine**, `nv-hostengine`, which NVIDIA describes as a thin wrapper
+  around the same library.
+
+When DCGM is installed from NVIDIA's packages on the node, both come from one
+installation and match. They can differ when:
+
+- the GPU Operator runs the hostengine in the `nvidia-dcgm` pod, at the release
+  of the operator's image, while the Health Validation process loads
+  `libdcgm.so.4` from a host mount or its own image;
+- a container uses the host's `libdcgm.so.4` (as the wrapper script does) but
+  the hostengine runs elsewhere; or
+- `HV_DCGM_ADDRESS` names a hostengine on another host or pod.
 
 Field availability and health-watch behavior are properties of the
-**hostengine**. A recent client library does not make an older hostengine
-evaluate something it does not support.
+**hostengine**, so a recent client library does not make an older hostengine
+evaluate something it does not support. NVIDIA tolerates some client and
+hostengine skew, and DCGM 4.7.0 added safeguards against memory errors with
+mismatched pairs, but it advises upgrading clients and the hostengine together.
+Where the two can differ, size the requirements on this page against the
+hostengine release, and keep the library at or near it.
 
 ## Enforcement today
 
