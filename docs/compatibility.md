@@ -87,6 +87,11 @@ A DCGM deployment has two components with separate versions:
 - **The hostengine**, `nv-hostengine`, which NVIDIA describes as a thin wrapper
   around the same library.
 
+Health Validation is also compiled against NVIDIA's `go-dcgm` bindings, at the
+version pinned in this repository's `go.mod`. That version is build-time only:
+it does not need to match the hostengine or the client library, and a binary
+that builds on this library should keep the pinned version or newer.
+
 When DCGM is installed from NVIDIA's packages on the node, both come from one
 installation and match. They can differ when:
 
