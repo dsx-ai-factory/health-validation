@@ -556,6 +556,7 @@ class ReportTest(unittest.TestCase):
         )
         self.assertEqual(blocks[1], {"type": "divider"})
         self.assertEqual(blocks[2]["text"]["text"], sd.ALL_CLEAR)
+        self.assertEqual(sd.to_slack(r, header=False)["blocks"], blocks[2:])
         self.assertIn("- Nothing needs action.", sd.to_markdown(r))
         self.assertIn("- No open issues with a fix deadline.", sd.to_markdown(r))
 
@@ -1219,27 +1220,18 @@ def committed_config() -> Path:
 class FakeSlack:
     """Serves conversations.history in pages and records every post.
 
-    A search bounded by `latest`, for last month's thread, gets `previous`.
-    Started threads, pins, and unpins are kept, so one instance can serve
-    several runs.
+    Started threads are kept, so one instance can serve several runs.
     """
 
-    def __init__(
-        self, pages=((),), bot_id="B1", pin_error="", previous=(), unpin_error=""
-    ):
+    def __init__(self, pages=((),), bot_id="B1"):
         self.pages = [list(p) for p in pages]
         self.bot_id = bot_id
-        self.pin_error = pin_error
-        self.previous = list(previous)
-        self.unpin_error = unpin_error
         self.calls = []
 
     def call(self, method, payload, read=False):
         self.calls.append((method, dict(payload)))
         if method == "auth.test":
             return {"ok": True, "bot_id": self.bot_id}
-        if method == "conversations.history" and "latest" in payload:
-            return {"ok": True, "messages": self.previous}
         if method == "conversations.history":
             page = int(payload.get("cursor", 0))
             more = page + 1 < len(self.pages)
@@ -1254,45 +1246,14 @@ class FakeSlack:
                 parent = {"ts": ts, "text": payload["text"], "bot_id": self.bot_id}
                 self.pages[0].insert(0, parent)
             return {"ok": True, "ts": ts}
-        if method == "pins.add":
-            if self.pin_error:
-                if isinstance(self.pin_error, Exception):
-                    raise self.pin_error
-                raise RuntimeError(f"Slack pins.add failed: {self.pin_error}")
-            self._set_pinned(self.pages[0], payload, True)
-            return {"ok": True}
-        if method == "pins.remove":
-            if self.unpin_error:
-                if isinstance(self.unpin_error, Exception):
-                    raise self.unpin_error
-                raise RuntimeError(f"Slack pins.remove failed: {self.unpin_error}")
-            self._set_pinned(self.previous, payload, False)
-            return {"ok": True}
         raise AssertionError(method)
-
-    @staticmethod
-    def _set_pinned(messages, payload, pinned):
-        for m in messages:
-            if m["ts"] == payload["timestamp"]:
-                others = [c for c in m.get("pinned_to", []) if c != payload["channel"]]
-                m["pinned_to"] = others + [payload["channel"]] if pinned else others
 
     def posts(self):
         return [p for m, p in self.calls if m == "chat.postMessage"]
 
-    def pins(self):
-        return [p for m, p in self.calls if m == "pins.add"]
 
-    def unpins(self):
-        return [p for m, p in self.calls if m == "pins.remove"]
-
-    def previous_searches(self):
-        return [
-            p for m, p in self.calls if m == "conversations.history" and "latest" in p
-        ]
-
-
-THREAD_DIGEST = {"thread_title": ":thread: HV Digest · {month}"}
+THREAD_DIGEST = {"thread_title": ":thread: HV Digest · {date}"}
+TODAY = ":thread: HV Digest · Mon Dec 7"
 
 
 class ThreadTest(unittest.TestCase):
@@ -1301,17 +1262,15 @@ class ThreadTest(unittest.TestCase):
         self.now = pt(2026, 12, 7, 9)
         self.payload = {"text": "digest", "blocks": [{"type": "divider"}]}
 
-    def test_title_uses_the_local_month(self):
+    def test_title_uses_the_local_date(self):
         title, oldest = sd.thread_title(self.cfg, self.now)
-        self.assertEqual(title, ":thread: HV Digest · December 2026")
-        self.assertEqual(oldest, pt(2026, 12, 1))
-        # 23:00 on Nov 30 in Los Angeles is already December in UTC.
-        late = datetime(2026, 12, 1, 7, tzinfo=timezone.utc)
-        self.assertEqual(
-            sd.thread_title(self.cfg, late)[0], ":thread: HV Digest · November 2026"
-        )
+        self.assertEqual(title, TODAY)
+        self.assertEqual(oldest, pt(2026, 12, 7))
+        # 23:00 on Dec 7 in Los Angeles is already Dec 8 in UTC.
+        late = datetime(2026, 12, 8, 7, tzinfo=timezone.utc)
+        self.assertEqual(sd.thread_title(self.cfg, late), (TODAY, pt(2026, 12, 7)))
 
-    def test_title_without_month_searches_all_history(self):
+    def test_title_without_date_searches_all_history(self):
         cfg = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
         self.assertEqual(sd.thread_title(cfg, self.now), ("HV Digest", None))
         slack = FakeSlack()
@@ -1324,163 +1283,51 @@ class ThreadTest(unittest.TestCase):
         started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
         self.assertTrue(started)
         history = [p for m, p in slack.calls if m == "conversations.history"]
-        self.assertEqual(history[0]["oldest"], f"{pt(2026, 12, 1).timestamp():.6f}")
+        self.assertEqual(history[0]["oldest"], f"{pt(2026, 12, 7).timestamp():.6f}")
         parent, reply = slack.posts()
-        self.assertEqual(
-            parent, {"channel": "C1", "text": ":thread: HV Digest · December 2026"}
-        )
+        self.assertEqual(parent, {"channel": "C1", "text": TODAY})
         self.assertEqual(
             reply, {**self.payload, "channel": "C1", "thread_ts": "3.000100"}
         )
-        self.assertEqual(slack.pins(), [{"channel": "C1", "timestamp": "3.000100"}])
+        methods = {m for m, _ in slack.calls}
+        self.assertEqual(
+            methods, {"auth.test", "conversations.history", "chat.postMessage"}
+        )
 
     def test_replies_in_an_existing_thread(self):
-        title = ":thread: HV Digest · December 2026"
-        parent = {"ts": "9.1", "text": title, "bot_id": "B1", "pinned_to": ["C1"]}
+        parent = {"ts": "9.1", "text": TODAY, "bot_id": "B1"}
         slack = FakeSlack([[parent]])
         started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
         self.assertFalse(started)
         self.assertEqual(
             slack.posts(), [{**self.payload, "channel": "C1", "thread_ts": "9.1"}]
         )
-        self.assertEqual(slack.pins(), [])
 
-    def test_pins_an_existing_thread_that_is_not_pinned(self):
-        title = ":thread: HV Digest · December 2026"
-        # Pinned somewhere else, which doesn't count for this channel.
-        parent = {"ts": "9.1", "text": title, "bot_id": "B1", "pinned_to": ["C2"]}
-        slack = FakeSlack([[parent]])
-        self.assertFalse(
-            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-        )
-        self.assertEqual(slack.pins(), [{"channel": "C1", "timestamp": "9.1"}])
-
-    def test_already_pinned_is_not_a_warning(self):
-        slack = FakeSlack(pin_error="already_pinned")
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-        self.assertEqual(out.getvalue(), "")
-
-    def test_a_failed_pin_warns_after_the_digest_is_posted(self):
-        slack = FakeSlack(pin_error="missing_scope (needs pins:write)")
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-        self.assertTrue(started)
-        self.assertEqual(len(slack.posts()), 2)
-        self.assertIn(
-            "::warning::Couldn't pin the Slack thread: Slack pins.add failed: "
-            "missing_scope (needs pins:write)",
-            out.getvalue(),
-        )
-
-    def test_a_pin_timeout_or_rate_limit_warns_after_the_digest_is_posted(self):
-        for error in (
-            sd.urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None),
-            sd.urllib.error.URLError("timed out"),
-            TimeoutError("The read operation timed out"),
-        ):
-            with self.subTest(type(error).__name__):
-                slack = FakeSlack(pin_error=error)
-                with contextlib.redirect_stdout(io.StringIO()) as out:
-                    started = sd.post_in_thread(
-                        slack, "C1", self.cfg, self.now, self.payload
-                    )
-                self.assertTrue(started)
-                self.assertEqual(len(slack.posts()), 2)
-                self.assertIn(
-                    "::warning::Couldn't pin the Slack thread: ", out.getvalue()
-                )
-
-    def november(self, pinned=True):
-        """This bot's November thread, pinned in C1 unless `pinned` is False."""
-        title = ":thread: HV Digest · November 2026"
-        thread = {"ts": "8.1", "text": title, "bot_id": "B1"}
-        if pinned:
-            thread["pinned_to"] = ["C1"]
-        return [{"ts": "8.2", "text": title, "user": "U1", "pinned_to": ["C1"]}, thread]
-
-    def test_a_new_thread_unpins_last_months(self):
-        slack = FakeSlack(previous=self.november())
+    def test_a_rerun_replies_in_todays_thread(self):
+        slack = FakeSlack()
         self.assertTrue(
             sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
         )
-        search = slack.previous_searches()[0]
-        self.assertEqual(
-            (search["oldest"], search["latest"]),
-            (
-                f"{pt(2026, 11, 1).timestamp():.6f}",
-                f"{pt(2026, 12, 1).timestamp():.6f}",
-            ),
-        )
-        self.assertEqual(slack.unpins(), [{"channel": "C1", "timestamp": "8.1"}])
+        later = self.now + timedelta(hours=3)
+        self.assertFalse(sd.post_in_thread(slack, "C1", self.cfg, later, self.payload))
+        parent, first, second = slack.posts()
+        self.assertEqual(first["thread_ts"], second["thread_ts"])
+        self.assertNotIn("thread_ts", parent)
 
-    def test_no_unpin_when_last_months_thread_is_missing_or_unpinned(self):
-        for previous in ((), self.november(pinned=False)):
-            with self.subTest(len(previous)):
-                slack = FakeSlack(previous=previous)
-                sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-                self.assertEqual(len(slack.previous_searches()), 1)
-                self.assertEqual(slack.unpins(), [])
-
-    def test_replying_still_unpins_last_months_thread(self):
-        december = ":thread: HV Digest · December 2026"
-        parent = {"ts": "9.1", "text": december, "bot_id": "B1", "pinned_to": ["C1"]}
-        slack = FakeSlack([[parent]], previous=self.november())
-        self.assertFalse(
-            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-        )
-        self.assertEqual(slack.unpins(), [{"channel": "C1", "timestamp": "8.1"}])
-
-    def test_a_fixed_title_unpins_nothing(self):
-        fixed = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
-        slack = FakeSlack(previous=self.november())
-        sd.post_in_thread(slack, "C1", fixed, self.now, self.payload)
-        self.assertEqual(slack.previous_searches(), [])
-        self.assertEqual(slack.unpins(), [])
-
-    def test_a_failed_unpin_is_retried_on_the_next_run(self):
-        slack = FakeSlack(
-            previous=self.november(),
-            unpin_error=TimeoutError("The read operation timed out"),
-        )
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertTrue(
-                sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-            )
-        self.assertIn(
-            "::warning::Couldn't unpin last month's Slack thread", out.getvalue()
-        )
-
-        slack.unpin_error = ""
+    def test_the_next_day_starts_a_new_thread(self):
+        slack = FakeSlack()
+        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
         tomorrow = self.now + timedelta(days=1)
-        self.assertFalse(
+        self.assertTrue(
             sd.post_in_thread(slack, "C1", self.cfg, tomorrow, self.payload)
         )
-        self.assertEqual(len(slack.unpins()), 2)
-        self.assertEqual(slack.previous[1]["pinned_to"], [])
-
-        # Once it is unpinned, later runs only look.
-        sd.post_in_thread(slack, "C1", self.cfg, tomorrow, self.payload)
-        self.assertEqual(len(slack.unpins()), 2)
-
-    def test_unpinning_warns_only_on_real_failures(self):
-        for error, warns in (("no_pin", False), ("missing_scope", True)):
-            with self.subTest(error):
-                slack = FakeSlack(previous=self.november(), unpin_error=error)
-                with contextlib.redirect_stdout(io.StringIO()) as out:
-                    sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-                self.assertEqual(len(slack.posts()), 2)
-                self.assertEqual(
-                    "::warning::Couldn't unpin last month's Slack thread"
-                    in out.getvalue(),
-                    warns,
-                )
+        parents = [p["text"] for p in slack.posts() if "thread_ts" not in p]
+        self.assertEqual(parents, [TODAY, ":thread: HV Digest · Tue Dec 8"])
 
     def test_ignores_the_title_from_anyone_else(self):
-        title = ":thread: HV Digest · December 2026"
         others = [
-            {"ts": "9.1", "text": title, "user": "U1"},
-            {"ts": "9.2", "text": title, "bot_id": "B2"},
+            {"ts": "9.1", "text": TODAY, "user": "U1"},
+            {"ts": "9.2", "text": TODAY, "bot_id": "B2"},
         ]
         slack = FakeSlack([others])
         self.assertTrue(
@@ -1488,11 +1335,10 @@ class ThreadTest(unittest.TestCase):
         )
 
     def test_search_follows_history_pages(self):
-        title = ":thread: HV Digest · December 2026"
         slack = FakeSlack(
             [
                 [{"ts": "1.1", "text": "other", "bot_id": "B1"}],
-                [{"ts": "2.2", "text": title, "bot_id": "B1"}],
+                [{"ts": "2.2", "text": TODAY, "bot_id": "B1"}],
             ]
         )
         self.assertFalse(
@@ -1501,9 +1347,8 @@ class ThreadTest(unittest.TestCase):
         self.assertEqual(slack.posts()[0]["thread_ts"], "2.2")
 
     def test_search_stops_after_the_page_limit(self):
-        title = ":thread: HV Digest · December 2026"
         pages = [[]] * sd.THREAD_SEARCH_PAGES + [
-            [{"ts": "2.2", "text": title, "bot_id": "B1"}]
+            [{"ts": "2.2", "text": TODAY, "bot_id": "B1"}]
         ]
         slack = FakeSlack(pages)
         self.assertTrue(
@@ -1724,6 +1569,8 @@ class MainTest(unittest.TestCase):
             code, out, _, _ = self.run_main(env)
         self.assertEqual(code, 0)
         self.assertEqual(post.call_args.args[1], "C1")
+        blocks = post.call_args.args[4]["blocks"]
+        self.assertNotIn("header", [b["type"] for b in blocks])
         webhook.assert_not_called()
         self.assertIn("Started the Slack thread ':thread: Health Validation", out)
 
@@ -1766,8 +1613,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.fix_clock_starts, "priority_set")
         self.assertEqual(cfg.priority_due_within, 30)
         self.assertEqual(
-            sd.thread_title(cfg, pt(2026, 12, 7))[0],
-            ":thread: Health Validation SLA Daily Digest · December 2026",
+            sd.thread_title(cfg, pt(2026, 12, 11))[0],
+            ":thread: Health Validation — Daily Summary · Fri Dec 11",
         )
         self.assertEqual(sd.field_values_for(cfg, ["Urgent/High"]), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())

@@ -8,10 +8,9 @@ name: Daily Digest
 # Reads these from the slack-digest environment, not the repository:
 #   SLA_TEAM_USERS              secret: the team's GitHub logins, one per line.
 #                               Without it, the run fails.
-#   SLACK_DIGEST_BOT_TOKEN      secret: a Slack bot token with chat:write,
-#                               pins:write, and channels:history (groups:history
-#                               for a private channel). Needed for the digest
-#                               thread.
+#   SLACK_DIGEST_BOT_TOKEN      secret: a Slack bot token with chat:write and
+#                               channels:history (groups:history for a private
+#                               channel). Needed for the digest thread.
 #   SLACK_DIGEST_CHANNEL_ID     variable: the channel the bot posts in.
 #   SLACK_DIGEST_WEBHOOK_URL    secret: a Slack webhook, used only without a bot
 #                               token. Without either, nothing is posted.

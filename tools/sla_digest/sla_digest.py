@@ -1327,13 +1327,16 @@ def table_chars(blocks: list[dict]) -> int:
     return sum(count(b["rows"]) for b in blocks if b["type"] == "table")
 
 
-def to_slack(r: Report) -> dict:
-    local = r.now.astimezone(r.tz)
-    header = f"📊 {r.title} — Daily Summary · {local:%a %b} {local.day}"
-    blocks: list[dict] = [
-        {"type": "header", "text": {"type": "plain_text", "text": header}},
-        {"type": "divider"},
-    ]
+def to_slack(r: Report, header: bool = True) -> dict:
+    """The digest as a Slack message; without `header` when the thread names it."""
+    blocks: list[dict] = []
+    if header:
+        local = r.now.astimezone(r.tz)
+        title = f"📊 {r.title} — Daily Summary · {local:%a %b} {local.day}"
+        blocks += [
+            {"type": "header", "text": {"type": "plain_text", "text": title}},
+            {"type": "divider"},
+        ]
     if not r.needs_attention:
         blocks.append(mrkdwn(ALL_CLEAR))
     blocks += [mrkdwn(slack_open_now(r)), mrkdwn(slack_activity(r))]
@@ -1620,30 +1623,23 @@ THREAD_SEARCH_PAGES = 10
 def thread_title(cfg: Config, now: datetime) -> tuple[str, datetime | None]:
     """The thread's title for `now`, and the earliest time its parent can be from.
 
-    "{month}" in the title starts a new thread each month, so only this month's
+    "{date}" in the title starts a new thread each day, so only today's
     messages are searched.
     """
-    if "{month}" not in cfg.thread_title:
+    if "{date}" not in cfg.thread_title:
         return cfg.thread_title, None
     local = now.astimezone(cfg.calendar.tz)
-    start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return cfg.thread_title.replace("{month}", f"{local:%B %Y}"), start
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return cfg.thread_title.replace("{date}", f"{local:%a %b} {local.day}"), start
 
 
 def find_thread(
-    slack: SlackClient,
-    channel: str,
-    text: str,
-    bot_id: str,
-    oldest: datetime | None,
-    latest: datetime | None = None,
+    slack: SlackClient, channel: str, text: str, bot_id: str, oldest: datetime | None
 ) -> dict | None:
     """This bot's top-level message `text` in `channel`, if there is one."""
     params = {"channel": channel, "limit": "200"}
     if oldest:
         params["oldest"] = f"{oldest.timestamp():.6f}"
-    if latest:
-        params["latest"] = f"{latest.timestamp():.6f}"
     for _ in range(THREAD_SEARCH_PAGES):
         page = slack.call("conversations.history", params, read=True)
         for m in page.get("messages", []):
@@ -1660,52 +1656,23 @@ def find_thread(
 SLACK_ERRORS = (RuntimeError, urllib.error.URLError, OSError, ValueError, KeyError)
 
 
-def pin(slack: SlackClient, channel: str, ts: str) -> None:
-    """Pin a message, warning rather than failing: the digest is already posted."""
-    try:
-        slack.call("pins.add", {"channel": channel, "timestamp": ts})
-    except SLACK_ERRORS as e:
-        if "failed: already_pinned" not in str(e):
-            print(f"::warning::Couldn't pin the Slack thread: {e}")
-
-
-def unpin_previous(
-    slack: SlackClient, channel: str, cfg: Config, start: datetime, bot_id: str
-) -> None:
-    """Unpin last month's thread, since Slack allows 100 pins per channel."""
-    title, oldest = thread_title(cfg, start - timedelta(microseconds=1))
-    try:
-        parent = find_thread(slack, channel, slack_escape(title), bot_id, oldest, start)
-        if parent and channel in parent.get("pinned_to", []):
-            slack.call("pins.remove", {"channel": channel, "timestamp": parent["ts"]})
-    except SLACK_ERRORS as e:
-        if "failed: no_pin" not in str(e):
-            print(f"::warning::Couldn't unpin last month's Slack thread: {e}")
-
-
 def post_in_thread(
     slack: SlackClient, channel: str, cfg: Config, now: datetime, payload: dict
 ) -> bool:
-    """Reply with `payload` in the digest thread, starting and pinning it if needed.
+    """Reply with `payload` in the digest thread, starting it if needed.
 
-    Each run also unpins last month's thread if it is still pinned, so a failed
-    unpin is retried the next day. Returns whether a new thread was started.
+    Returns whether a new thread was started.
     """
     title, oldest = thread_title(cfg, now)
     text = slack_escape(title)
     bot_id = slack.call("auth.test", {})["bot_id"]
     parent = find_thread(slack, channel, text, bot_id, oldest)
-    started = parent is None
-    if started:
-        ts = slack.call("chat.postMessage", {"channel": channel, "text": text})["ts"]
-    else:
+    if parent:
         ts = parent["ts"]
+    else:
+        ts = slack.call("chat.postMessage", {"channel": channel, "text": text})["ts"]
     slack.call("chat.postMessage", {**payload, "channel": channel, "thread_ts": ts})
-    if started or channel not in parent.get("pinned_to", []):
-        pin(slack, channel, ts)
-    if oldest:
-        unpin_previous(slack, channel, cfg, oldest, bot_id)
-    return started
+    return parent is None
 
 
 def fetch_on_call(
@@ -1820,7 +1787,8 @@ def main(argv: list[str] | None = None) -> int:
         outcome = "Nothing needs attention: not posted to Slack."
     elif slack:
         if cfg.thread_title:
-            started = post_in_thread(slack, channel, cfg, now, to_slack(report))
+            payload = to_slack(report, header=False)
+            started = post_in_thread(slack, channel, cfg, now, payload)
             title, _ = thread_title(cfg, now)
             verb = "Started" if started else "Replied in"
             outcome = f"{verb} the Slack thread {title!r}."
