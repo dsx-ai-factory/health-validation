@@ -107,8 +107,6 @@ Field availability and health-watch behavior are properties of the
 evaluate something it does not support. NVIDIA tolerates some client and
 hostengine skew, and DCGM 4.7.0 added safeguards against memory errors with
 mismatched pairs, but it advises upgrading clients and the hostengine together.
-Where the two can differ, size the requirements on this page against the
-hostengine release, and keep the library at or near it.
 
 ## Enforcement today
 
