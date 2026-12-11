@@ -1201,18 +1201,27 @@ def committed_config() -> Path:
 
 
 class FakeSlack:
-    """Serves conversations.history in pages and records every post."""
+    """Serves conversations.history in pages and records every post.
 
-    def __init__(self, pages=((),), bot_id="B1", pin_error=""):
+    A search bounded by `latest`, for last month's thread, gets `previous`.
+    """
+
+    def __init__(
+        self, pages=((),), bot_id="B1", pin_error="", previous=(), unpin_error=""
+    ):
         self.pages = [list(p) for p in pages]
         self.bot_id = bot_id
         self.pin_error = pin_error
+        self.previous = list(previous)
+        self.unpin_error = unpin_error
         self.calls = []
 
     def call(self, method, payload, read=False):
         self.calls.append((method, dict(payload)))
         if method == "auth.test":
             return {"ok": True, "bot_id": self.bot_id}
+        if method == "conversations.history" and "latest" in payload:
+            return {"ok": True, "messages": self.previous}
         if method == "conversations.history":
             page = int(payload.get("cursor", 0))
             more = page + 1 < len(self.pages)
@@ -1229,6 +1238,10 @@ class FakeSlack:
                     raise self.pin_error
                 raise RuntimeError(f"Slack pins.add failed: {self.pin_error}")
             return {"ok": True}
+        if method == "pins.remove":
+            if self.unpin_error:
+                raise RuntimeError(f"Slack pins.remove failed: {self.unpin_error}")
+            return {"ok": True}
         raise AssertionError(method)
 
     def posts(self):
@@ -1236,6 +1249,14 @@ class FakeSlack:
 
     def pins(self):
         return [p for m, p in self.calls if m == "pins.add"]
+
+    def unpins(self):
+        return [p for m, p in self.calls if m == "pins.remove"]
+
+    def previous_searches(self):
+        return [
+            p for m, p in self.calls if m == "conversations.history" and "latest" in p
+        ]
 
 
 THREAD_DIGEST = {"thread_title": ":thread: HV Digest · {month}"}
@@ -1335,6 +1356,61 @@ class ThreadTest(unittest.TestCase):
                 self.assertEqual(len(slack.posts()), 2)
                 self.assertIn(
                     "::warning::Couldn't pin the Slack thread: ", out.getvalue()
+                )
+
+    def test_a_new_thread_unpins_last_months(self):
+        november = ":thread: HV Digest · November 2026"
+        previous = [
+            {"ts": "8.2", "text": november, "user": "U1"},
+            {"ts": "8.1", "text": november, "bot_id": "B1"},
+        ]
+        slack = FakeSlack(previous=previous)
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        search = slack.previous_searches()[0]
+        self.assertEqual(
+            (search["oldest"], search["latest"]),
+            (
+                f"{pt(2026, 11, 1).timestamp():.6f}",
+                f"{pt(2026, 12, 1).timestamp():.6f}",
+            ),
+        )
+        self.assertEqual(slack.unpins(), [{"channel": "C1", "timestamp": "8.1"}])
+
+    def test_no_unpin_without_last_months_thread(self):
+        slack = FakeSlack()
+        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertEqual(len(slack.previous_searches()), 1)
+        self.assertEqual(slack.unpins(), [])
+
+    def test_replying_or_a_fixed_title_unpins_nothing(self):
+        december = ":thread: HV Digest · December 2026"
+        parent = {"ts": "9.1", "text": december, "bot_id": "B1", "pinned_to": ["C1"]}
+        november = [
+            {"ts": "8.1", "text": ":thread: HV Digest · November 2026", "bot_id": "B1"}
+        ]
+        slack = FakeSlack([[parent]], previous=november)
+        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        fixed = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
+        sd.post_in_thread(slack, "C1", fixed, self.now, self.payload)
+        self.assertEqual(slack.previous_searches(), [])
+        self.assertEqual(slack.unpins(), [])
+
+    def test_unpinning_warns_only_on_real_failures(self):
+        november = [
+            {"ts": "8.1", "text": ":thread: HV Digest · November 2026", "bot_id": "B1"}
+        ]
+        for error, warns in (("no_pin", False), ("missing_scope", True)):
+            with self.subTest(error):
+                slack = FakeSlack(previous=november, unpin_error=error)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+                self.assertEqual(len(slack.posts()), 2)
+                self.assertEqual(
+                    "::warning::Couldn't unpin last month's Slack thread"
+                    in out.getvalue(),
+                    warns,
                 )
 
     def test_ignores_the_title_from_anyone_else(self):

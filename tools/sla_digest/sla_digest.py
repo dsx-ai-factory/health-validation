@@ -1629,12 +1629,19 @@ def thread_title(cfg: Config, now: datetime) -> tuple[str, datetime | None]:
 
 
 def find_thread(
-    slack: SlackClient, channel: str, text: str, bot_id: str, oldest: datetime | None
+    slack: SlackClient,
+    channel: str,
+    text: str,
+    bot_id: str,
+    oldest: datetime | None,
+    latest: datetime | None = None,
 ) -> dict | None:
     """This bot's top-level message `text` in `channel`, if there is one."""
     params = {"channel": channel, "limit": "200"}
     if oldest:
         params["oldest"] = f"{oldest.timestamp():.6f}"
+    if latest:
+        params["latest"] = f"{latest.timestamp():.6f}"
     for _ in range(THREAD_SEARCH_PAGES):
         page = slack.call("conversations.history", params, read=True)
         for m in page.get("messages", []):
@@ -1660,12 +1667,27 @@ def pin(slack: SlackClient, channel: str, ts: str) -> None:
             print(f"::warning::Couldn't pin the Slack thread: {e}")
 
 
+def unpin_previous(
+    slack: SlackClient, channel: str, cfg: Config, start: datetime, bot_id: str
+) -> None:
+    """Unpin last month's thread, since Slack allows 100 pins per channel."""
+    title, oldest = thread_title(cfg, start - timedelta(microseconds=1))
+    try:
+        parent = find_thread(slack, channel, slack_escape(title), bot_id, oldest, start)
+        if parent:
+            slack.call("pins.remove", {"channel": channel, "timestamp": parent["ts"]})
+    except SLACK_ERRORS as e:
+        if "failed: no_pin" not in str(e):
+            print(f"::warning::Couldn't unpin last month's Slack thread: {e}")
+
+
 def post_in_thread(
     slack: SlackClient, channel: str, cfg: Config, now: datetime, payload: dict
 ) -> bool:
     """Reply with `payload` in the digest thread, starting and pinning it if needed.
 
-    Returns whether a new thread was started.
+    A new month's thread replaces last month's pin. Returns whether a new
+    thread was started.
     """
     title, oldest = thread_title(cfg, now)
     text = slack_escape(title)
@@ -1679,6 +1701,8 @@ def post_in_thread(
     slack.call("chat.postMessage", {**payload, "channel": channel, "thread_ts": ts})
     if started or channel not in parent.get("pinned_to", []):
         pin(slack, channel, ts)
+    if started and oldest:
+        unpin_previous(slack, channel, cfg, oldest, bot_id)
     return started
 
 
