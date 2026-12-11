@@ -187,7 +187,8 @@ service that runs `nv-hostengine`, follow NVIDIA's
 [installation](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#installation),
 and
 [post-install](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#post-install)
-steps). For a hostengine run by the GPU Operator, see [DCGM modes](#dcgm-modes). Place the binary on each node (config-management, image bake, or a
+steps). For the DCGM and driver releases the checks need, see
+[DCGM and driver compatibility](compatibility.md). For a hostengine run by the GPU Operator, see [DCGM modes](#dcgm-modes). Place the binary on each node (config-management, image bake, or a
 shared mount) alongside any override config (below).
 
 ### Local verdict service
@@ -792,6 +793,9 @@ binding requests version 1, so that field currently reports unsupported rather
 than presenting rack GUID bytes as a chassis serial.
 
 ### DCGM modes
+
+The DCGM release a library caller needs depends on which signals it requests;
+see [DCGM and driver compatibility](compatibility.md#the-collect-library-and-extended-catalogs).
 
 `source/dcgm` has two constructors. Each returns the same `*dcgm.Source`, so
 the DCGM sensor emits the same signals in both modes:

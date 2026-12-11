@@ -272,7 +272,7 @@ Warning-class Xids are individual `gpu_xid_<code>` checks.
 - go 1.27.3
 - Linux sysfs exposing `/sys/devices/system/cpu/{possible,online}` and `/sys/devices/system/node/online` (required for CPU collection)
 - NVIDIA driver with NVML (libnvidia-ml), for GPU inventory, compute processes, NVLink, and PCIe device matching (not required if you supply measurements directly)
-- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`.
+- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`. [docs/compatibility.md](docs/compatibility.md) lists which DCGM releases and driver branches the checks need.
 - For the `rdma_topo` check: `rdma_topo` on `PATH` (see [requirements](docs/integration.md))
 
 OS: Linux (x86_64, aarch64). CPU collection reads sysfs directly without sudo or an external executable. The toolkit GPU sensor is Linux-only; the catalog package compiles and runs on any platform.
@@ -711,15 +711,16 @@ this config has no field for it.
 ## Where to go for more
 
 1. [docs/integration.md](docs/integration.md): deploy to a GPU cluster, wire into the workload lifecycle, act on verdicts, collect results across the fleet
-2. [docs/remediation.md](docs/remediation.md): the remediation action catalog and how to work through a check's remediation sequence
-3. [docs/architecture.md](docs/architecture.md): package roles, data flow, adding checks and sensors
-4. [docs/extending.md](docs/extending.md): extend the catalog with your own private checks
-5. [docs/developer.md](docs/developer.md): build, CI, container images, publishing
-6. [docs/faq.md](docs/faq.md)
-7. [catalog/health/node-verdict.schema.json](catalog/health/node-verdict.schema.json): JSON Schema for the node verdict output
-8. [CONTRIBUTING.md](CONTRIBUTING.md)
-9. [ROADMAP.md](ROADMAP.md): development focus areas and related work
-10. [Design proposals](docs/design/index.md): propose and review substantial changes before implementation
+2. [docs/compatibility.md](docs/compatibility.md): DCGM and driver versions the binary and the collect library require
+3. [docs/remediation.md](docs/remediation.md): the remediation action catalog and how to work through a check's remediation sequence
+4. [docs/architecture.md](docs/architecture.md): package roles, data flow, adding checks and sensors
+5. [docs/extending.md](docs/extending.md): extend the catalog with your own private checks
+6. [docs/developer.md](docs/developer.md): build, CI, container images, publishing
+7. [docs/faq.md](docs/faq.md)
+8. [catalog/health/node-verdict.schema.json](catalog/health/node-verdict.schema.json): JSON Schema for the node verdict output
+9. [CONTRIBUTING.md](CONTRIBUTING.md)
+10. [ROADMAP.md](ROADMAP.md): development focus areas and related work
+11. [Design proposals](docs/design/index.md): propose and review substantial changes before implementation
 
 ## Maintainers
 
