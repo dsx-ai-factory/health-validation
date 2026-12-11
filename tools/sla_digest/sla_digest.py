@@ -1123,13 +1123,15 @@ PRIORITY_TITLE = "Fix deadlines"
 
 
 def priority_summary(r: Report, s: Style) -> str:
-    """For example "None due within 30 days · 8 due later · View issues"."""
+    """For example "2 overdue · None due within 30 calendar days · 8 due later · View issues"."""
     if not r.priority:
         return "No open issues with a fix deadline."
     if r.priority_within:
-        due = len(r.priority_shown)
+        overdue = sum(p.status == BREACHED for p in r.priority_shown)
+        due = len(r.priority_shown) - overdue
         within = plural(r.priority_within, "calendar day")
-        parts = [f"{due or 'None'} due within {within}"]
+        parts = [f"{overdue} overdue"] if overdue else []
+        parts.append(f"{due or 'None'} due within {within}")
         if r.priority_later:
             parts.append(f"{r.priority_later} due later")
     else:

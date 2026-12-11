@@ -821,7 +821,8 @@ class ReportTest(unittest.TestCase):
         self.assertIn(sd.mrkdwn("*Fix deadlines*"), blocks)
         self.assertIn(
             sd.mrkdwn(
-                f"2 due within 30 calendar days · 1 due later · <{FIX_URL}|View issues>"
+                "1 overdue · 1 due within 30 calendar days · 1 due later · "
+                f"<{FIX_URL}|View issues>"
             ),
             blocks,
         )
@@ -831,10 +832,25 @@ class ReportTest(unittest.TestCase):
         markdown = sd.to_markdown(r)
         self.assertIn(
             "### Fix deadlines\n"
-            f"- 2 due within 30 calendar days · 1 due later · [View issues]({FIX_URL})\n",
+            "- 1 overdue · 1 due within 30 calendar days · 1 due later · "
+            f"[View issues]({FIX_URL})\n",
             markdown,
         )
         self.assertNotIn("Issue #2]", markdown)
+
+    def test_overdue_is_not_counted_as_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=30))
+        late = [
+            prioritized(n, pt(2026, 11, day, 9), status=sd.BREACHED)
+            for n, day in ((3, 20), (4, 1))
+        ]
+        far = prioritized(2, pt(2027, 5, 25, 9))
+        r = report(priority=[*late, far], cfg=cfg)
+        self.assertEqual(
+            sd.priority_summary(r, sd.MARKDOWN),
+            "2 overdue · None due within 30 calendar days · 1 due later · "
+            f"[View issues]({FIX_URL})",
+        )
 
     def test_nothing_due_within(self):
         cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=7))
