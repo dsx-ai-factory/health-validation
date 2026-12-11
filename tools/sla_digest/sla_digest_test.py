@@ -305,7 +305,10 @@ class PullRequestTest(unittest.TestCase):
         self.assertIsNone(evaluate_pr(p, events, pt(2026, 11, 20, 11)))
 
     def test_team_prs_have_the_same_deadline(self):
-        for author in ("outside-maintainer", "Team-Dev"):
+        for author, teammate in (
+            ("outside-maintainer", "Team-Dev"),
+            ("Team-Dev", "outside-maintainer"),
+        ):
             with self.subTest(author):
                 p = pr(user=user(author))
                 q = evaluate_pr(p, [], pt(2026, 11, 23, 11))
@@ -313,14 +316,27 @@ class PullRequestTest(unittest.TestCase):
                     (q.missing, q.due, q.status),
                     (sd.NO_REPLY, pt(2026, 11, 20, 10), sd.BREACHED),
                 )
-                own = [comment(author, pt(2026, 11, 17, 9), "NONE")]
-                self.assertIsNone(evaluate_pr(p, own, pt(2026, 11, 23, 11)))
+                other = [comment(teammate, pt(2026, 11, 17, 9), "NONE")]
+                self.assertIsNone(evaluate_pr(p, other, pt(2026, 11, 23, 11)))
 
-    def test_outside_authors_own_replies_do_not_count(self):
-        own = [comment("author", pt(2026, 11, 17, 9), "MEMBER")]
-        self.assertIsNotNone(evaluate_pr(pr(), own, pt(2026, 11, 23, 11)))
-        q, _ = evaluate_issue(issue(user=user("author")), own, pt(2026, 11, 18))
-        self.assertTrue(q.no_reply)
+    def test_authors_own_replies_never_count(self):
+        for author in ("author", "Team-Dev"):
+            own = [
+                comment(author.upper(), pt(2026, 11, 17, 9), "MEMBER"),
+                comment(author, pt(2026, 11, 17, 10), "MEMBER", "@coderabbitai review"),
+                review(author, pt(2026, 11, 17, 11), "commented"),
+            ]
+            with self.subTest(author):
+                q = evaluate_pr(pr(user=user(author)), own, pt(2026, 11, 23, 11))
+                self.assertEqual(q.missing, sd.NO_REPLY)
+                q, _ = evaluate_issue(issue(user=user(author)), own, pt(2026, 11, 18))
+                self.assertTrue(q.no_reply)
+                _, p = evaluate_issue(
+                    issue(user=user(author), priority="Medium"),
+                    own,
+                    pt(2026, 11, 18),
+                )
+                self.assertIsNone(p.last_reply)
 
 
 class IssueTest(unittest.TestCase):

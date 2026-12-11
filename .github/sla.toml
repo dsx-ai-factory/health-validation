@@ -11,8 +11,8 @@ business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 
 [maintainers]
 # A comment or review counts as a team reply when its author is listed in
-# `users` or has one of the `associations` below. Bots never count. The person
-# who opened the item counts only if listed in `users`.
+# `users` or has one of the `associations` below. Bots, and the person who
+# opened the item, never count.
 #
 # Turned off for now: org members keep their membership private, so the
 # workflow's token can't see who is a MEMBER. Turn it back on once a GitHub App

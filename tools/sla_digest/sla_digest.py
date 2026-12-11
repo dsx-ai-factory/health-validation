@@ -552,10 +552,10 @@ def is_response(a: Activity, author: str, cfg: Config) -> bool:
     if a.kind not in ("comment", "review") or a.bot or not a.login:
         return False
     login = a.login.lower()
-    # A listed team member's reply counts even on their own PR or issue.
-    if not cfg.is_team(login):
-        if login == author.lower() or a.association not in cfg.associations:
-            return False
+    if login == author.lower():
+        return False
+    if not cfg.is_team(login) and a.association not in cfg.associations:
+        return False
     if a.kind == "comment" and any(
         p.search(a.body) for p in cfg.ignore_comment_patterns
     ):
