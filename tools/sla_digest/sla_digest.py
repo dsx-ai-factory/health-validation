@@ -1647,11 +1647,15 @@ def find_thread(
     return None
 
 
+# Slack API failures: an `ok: false` reply, or a timeout, HTTP error, or bad body.
+SLACK_ERRORS = (RuntimeError, urllib.error.URLError, OSError, ValueError, KeyError)
+
+
 def pin(slack: SlackClient, channel: str, ts: str) -> None:
     """Pin a message, warning rather than failing: the digest is already posted."""
     try:
         slack.call("pins.add", {"channel": channel, "timestamp": ts})
-    except RuntimeError as e:
+    except SLACK_ERRORS as e:
         if "failed: already_pinned" not in str(e):
             print(f"::warning::Couldn't pin the Slack thread: {e}")
 
@@ -1720,13 +1724,7 @@ def find_on_call(key: str, schedule: str, slack: SlackClient | None) -> OnCall |
                 "users.lookupByEmail", {"email": on_call.email}, read=True
             )["user"]
             on_call = replace(on_call, slack_id=user["id"])
-        except (
-            RuntimeError,
-            urllib.error.URLError,
-            OSError,
-            ValueError,
-            KeyError,
-        ) as e:
+        except SLACK_ERRORS as e:
             print(f"::warning::Couldn't find the on-call person in Slack: {e}")
     return on_call
 

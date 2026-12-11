@@ -1209,6 +1209,8 @@ class FakeSlack:
             return {"ok": True, "ts": f"{len(self.calls)}.000100"}
         if method == "pins.add":
             if self.pin_error:
+                if isinstance(self.pin_error, Exception):
+                    raise self.pin_error
                 raise RuntimeError(f"Slack pins.add failed: {self.pin_error}")
             return {"ok": True}
         raise AssertionError(method)
@@ -1300,6 +1302,24 @@ class ThreadTest(unittest.TestCase):
             "missing_scope (needs pins:write)",
             out.getvalue(),
         )
+
+    def test_a_pin_timeout_or_rate_limit_warns_after_the_digest_is_posted(self):
+        for error in (
+            sd.urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None),
+            sd.urllib.error.URLError("timed out"),
+            TimeoutError("The read operation timed out"),
+        ):
+            with self.subTest(type(error).__name__):
+                slack = FakeSlack(pin_error=error)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    started = sd.post_in_thread(
+                        slack, "C1", self.cfg, self.now, self.payload
+                    )
+                self.assertTrue(started)
+                self.assertEqual(len(slack.posts()), 2)
+                self.assertIn(
+                    "::warning::Couldn't pin the Slack thread: ", out.getvalue()
+                )
 
     def test_ignores_the_title_from_anyone_else(self):
         title = ":thread: HV Digest · December 2026"
