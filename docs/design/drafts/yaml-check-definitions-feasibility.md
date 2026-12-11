@@ -326,8 +326,9 @@ Decided: coverage is designed to work under either derivation mechanism,
 today's `DerivedSignaler` or the accumulators that design 0002
 ([#318](https://github.com/dsx-ai-factory/health-validation/pull/318),
 [#302](https://github.com/dsx-ai-factory/health-validation/pull/302)) proposes,
-so it does not wait on that choice. Open: the declaration's shape, overlap with
-built-ins, and which checks claim codes, recommended below. Expands H2.
+so it does not wait on that choice. Also decided: a `covers` field owned by
+domains, every registered check claims its codes, and overlap with a built-in
+is additive. Expands H2.
 
 ### What coverage drives
 
@@ -344,7 +345,7 @@ YAML check on an unlisted code never sees it in the system's map, the signal
 every DCGM code check indexes. It also runs inside `Set`, which the toolkit
 adapter calls during collection, before any check is known.
 
-### The declaration (recommended)
+### The declaration
 
 A `covers` field on `CheckDefinition`, and in files: a map from a coverage key
 to a list of values, where each key belongs to a domain.
@@ -375,14 +376,14 @@ to a list of values, where each key belongs to a domain.
 - The Go type of the values (strings in a canonical spelling, or scalars) is
   decided with the schema.
 
-### Which checks claim (recommended)
+### Which checks claim
 
 Every registered check, whether or not it applies to the node: disabled,
 architecture-skipped and experimental checks still claim their codes, as
 today. A code outside a check's architectures is not expected on that node,
 and disabling a check should not bring its code back as "unknown".
 
-### Overlap with a built-in (recommended)
+### Overlap with a built-in
 
 Additive. A consumer's `acme.gpu_xid_79` and the built-in `gpu_xid_79` both
 report; to replace the built-in, the operator disables it, and lint warns about
@@ -439,7 +440,6 @@ it is a pre-1.0 Go API break; if not, it can be dropped from #302.
 
 ### Still open
 
-- Confirm the three recommendations above.
 - The Go type of `covers` values.
 - Whether DCGM checks need a scoper once their maps carry every code.
 - The Xid section's idea of scoping events before rules run, so per-code
@@ -1411,8 +1411,6 @@ config's flat layout, and the first stable schema version (`v1`).
 
 ## Open questions
 
-- Coverage: the `covers` shape, overlap with built-ins, and which checks claim
-  codes. See [Decision: declarative coverage](#decision-declarative-coverage).
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
