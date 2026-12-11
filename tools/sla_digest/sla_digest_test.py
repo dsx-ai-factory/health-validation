@@ -5,12 +5,13 @@ import contextlib
 import copy
 import dataclasses
 import io
+import json
 import os
 import sys
 import tempfile
 import tomllib
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -31,23 +32,21 @@ RAW_CONFIG = {
     },
     "pr_first_response": {"duration": 4, "unit": "business_days", "due_soon": 1},
     "issue_priority": {
-        "labels": ["priority/P0", "priority/P1", "priority/P2"],
         "field": "Priority",
-        "field_values": {
-            "Urgent": "priority/P0",
-            "High": "priority/P0",
-            "Medium": "priority/P1",
-            "Low": "priority/P2",
+        "levels": {
+            "Urgent/High": ["Urgent", "High"],
+            "Medium": ["Medium"],
+            "Low": ["Low"],
         },
         "duration": 7,
         "unit": "calendar_days",
         "due_soon": 2,
     },
     "issue_fix": {
-        "clock_starts": "label_applied",
+        "clock_starts": "priority_set",
         "targets": {
-            "priority/P0": {"duration": 30, "unit": "calendar_days", "due_soon": 7},
-            "priority/P1": {
+            "Urgent/High": {"duration": 30, "unit": "calendar_days", "due_soon": 7},
+            "Medium": {
                 "duration": 6,
                 "unit": "months",
                 "due_soon": 30,
@@ -109,8 +108,8 @@ def actor_event(event: str, login: str, at: datetime, **extra) -> dict:
     return {"event": event, "created_at": iso(at), "actor": user(login), **extra}
 
 
-def labeled(label: str, at: datetime) -> dict:
-    return actor_event("labeled", "maint", at, label={"name": label})
+def field_changed(at: datetime) -> dict:
+    return actor_event("issue_field_changed", "maint", at)
 
 
 def priority_field(value: str, name: str = "Priority") -> list[dict]:
@@ -168,7 +167,7 @@ def pr(number: int = 1, opened: datetime = pt(2026, 11, 16, 10), **extra) -> dic
 
 
 def issue(
-    number: int = 10, opened: datetime = pt(2026, 11, 10, 10), labels=(), **extra
+    number: int = 10, opened: datetime = pt(2026, 11, 10, 10), priority="", **extra
 ) -> dict:
     return {
         "number": number,
@@ -176,8 +175,9 @@ def issue(
         "title": f"[Bug]: problem {number}",
         "created_at": iso(opened),
         "user": user("reporter"),
-        "labels": [{"name": label} for label in labels],
+        "labels": [],
         "assignees": [],
+        "issue_field_values": priority_field(priority) if priority else [],
         **extra,
     }
 
@@ -240,7 +240,7 @@ class PullRequestTest(unittest.TestCase):
         self.assertEqual(q.missing, sd.NO_REPLY)
         self.assertEqual(q.due, pt(2026, 11, 20, 10))
         self.assertEqual(q.status, "")
-        self.assertEqual((q.owner, q.author, q.team), ("none", "author", False))
+        self.assertEqual((q.owner, q.author), ("none", "author"))
 
     def test_status_tracks_the_deadline(self):
         self.assertEqual(
@@ -304,9 +304,39 @@ class PullRequestTest(unittest.TestCase):
         events.append(comment("maint", pt(2026, 11, 20, 9)))
         self.assertIsNone(evaluate_pr(p, events, pt(2026, 11, 20, 11)))
 
-    def test_team_prs_never_wait(self):
-        for author in ("outside-maintainer", "team-dev"):
-            self.assertIsNone(evaluate_pr(pr(user=user(author)), [], pt(2026, 11, 30)))
+    def test_team_prs_have_the_same_deadline(self):
+        for author, teammate in (
+            ("outside-maintainer", "Team-Dev"),
+            ("Team-Dev", "outside-maintainer"),
+        ):
+            with self.subTest(author):
+                p = pr(user=user(author))
+                q = evaluate_pr(p, [], pt(2026, 11, 23, 11))
+                self.assertEqual(
+                    (q.missing, q.due, q.status),
+                    (sd.NO_REPLY, pt(2026, 11, 20, 10), sd.BREACHED),
+                )
+                other = [comment(teammate, pt(2026, 11, 17, 9), "NONE")]
+                self.assertIsNone(evaluate_pr(p, other, pt(2026, 11, 23, 11)))
+
+    def test_authors_own_replies_never_count(self):
+        for author in ("author", "Team-Dev"):
+            own = [
+                comment(author.upper(), pt(2026, 11, 17, 9), "MEMBER"),
+                comment(author, pt(2026, 11, 17, 10), "MEMBER", "@coderabbitai review"),
+                review(author, pt(2026, 11, 17, 11), "commented"),
+            ]
+            with self.subTest(author):
+                q = evaluate_pr(pr(user=user(author)), own, pt(2026, 11, 23, 11))
+                self.assertEqual(q.missing, sd.NO_REPLY)
+                q, _ = evaluate_issue(issue(user=user(author)), own, pt(2026, 11, 18))
+                self.assertTrue(q.no_reply)
+                _, p = evaluate_issue(
+                    issue(user=user(author), priority="Medium"),
+                    own,
+                    pt(2026, 11, 18),
+                )
+                self.assertIsNone(p.last_reply)
 
 
 class IssueTest(unittest.TestCase):
@@ -334,120 +364,78 @@ class IssueTest(unittest.TestCase):
         replied, _ = evaluate_issue(issue(), [comment("maint", pt(2026, 11, 11))], now)
         self.assertFalse(replied.no_reply)
         self.assertEqual(sd.waiting_for(replied), "Priority")
-        unknown, _ = evaluate_issue(
-            issue(issue_field_values=priority_field("Someday")), [], now
-        )
+        unknown, _ = evaluate_issue(issue(priority="Someday"), [], now)
         self.assertEqual(sd.waiting_for(unknown), "Fix priority + first reply")
-        team, _ = evaluate_issue(issue(user=user("Team-Dev")), [], now)
-        self.assertFalse(team.no_reply)
 
-    def test_team_issue_has_priority_deadline(self):
+    def test_team_issues_have_the_same_deadlines(self):
         for login in ("outside-maintainer", "Team-Dev"):
             with self.subTest(login):
                 q, _ = evaluate_issue(issue(user=user(login)), [], pt(2026, 11, 20, 11))
-                self.assertTrue(q.team)
                 self.assertEqual(q.missing, sd.NO_PRIORITY)
                 self.assertEqual(q.due, pt(2026, 11, 17, 10))
                 self.assertEqual(q.status, sd.BREACHED)
-                self.assertFalse(q.no_reply)
+                self.assertTrue(q.no_reply)
 
-    def test_p2_has_no_fix_commitment(self):
+    def test_low_has_no_fix_commitment(self):
         self.assertEqual(
-            evaluate_issue(issue(labels=["priority/P2"]), [], pt(2027, 6, 1)),
-            (None, None),
+            evaluate_issue(issue(priority="Low"), [], pt(2027, 6, 1)), (None, None)
         )
 
-    def test_p0_clock_starts_when_labeled(self):
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["bug", "priority/P0"])
+    def test_fix_clock_starts_when_the_priority_is_set(self):
+        i = issue(opened=pt(2026, 9, 1, 10), priority="High")
         events = [
-            labeled("priority/P0", pt(2026, 10, 1, 10)),
+            actor_event("issue_field_added", "maint", pt(2026, 9, 20, 10)),
+            field_changed(pt(2026, 10, 1, 10)),
             comment("maint", pt(2026, 10, 2, 9)),
             comment("reporter", pt(2026, 10, 3, 9)),
         ]
         q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
         self.assertIsNone(q)
-        self.assertEqual(p.priority, "P0")
+        self.assertEqual(p.priority, "Urgent/High")
         self.assertEqual(p.set_at, pt(2026, 10, 1, 10))
         self.assertEqual(p.due, pt(2026, 10, 31, 10))
         self.assertEqual(p.status, sd.BREACHED)
         self.assertEqual(p.last_reply, pt(2026, 10, 2, 9))
 
-    def test_priority_field_counts_like_a_label(self):
-        i = issue(
-            opened=pt(2026, 9, 1, 10), issue_field_values=priority_field("Medium")
-        )
-        events = [
-            actor_event("issue_field_added", "maint", pt(2026, 10, 1, 10)),
-            actor_event("issue_field_changed", "maint", pt(2026, 10, 5, 10)),
-        ]
-        q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertIsNone(q)
-        self.assertEqual(p.priority, "P1")
-        self.assertEqual(p.set_at, pt(2026, 10, 5, 10))
-        self.assertEqual(p.mismatch, "")
-        low = issue(issue_field_values=priority_field("Low"))
-        self.assertEqual(evaluate_issue(low, [], pt(2026, 11, 17)), (None, None))
+    def test_field_values_share_a_level(self):
+        for value in ("Urgent", "High"):
+            with self.subTest(value):
+                _, p = evaluate_issue(issue(priority=value), [], pt(2026, 11, 12))
+                self.assertEqual(p.priority, "Urgent/High")
+        _, p = evaluate_issue(issue(priority="Medium"), [], pt(2026, 11, 12))
+        self.assertEqual(p.priority, "Medium")
+
+    def test_labels_and_other_fields_are_not_a_priority(self):
+        labeled = issue(labels=[{"name": "priority/P0"}])
         other = issue(issue_field_values=priority_field("High", name="Effort"))
-        self.assertEqual(
-            evaluate_issue(other, [], pt(2026, 11, 12))[0].missing, sd.NO_PRIORITY
-        )
-
-    def test_label_and_field_disagree(self):
-        i = issue(
-            opened=pt(2026, 9, 1, 10),
-            labels=["priority/P1"],
-            issue_field_values=priority_field("High"),
-        )
-        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11))
-        self.assertEqual(p.priority, "P0")
-        self.assertEqual(p.mismatch, "label P1, field High")
-        i = issue(labels=["priority/P1"], issue_field_values=priority_field("Low"))
-        events = [labeled("priority/P1", pt(2026, 11, 11))]
-        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertEqual((p.priority, p.set_at), ("P1", pt(2026, 11, 11)))
-        self.assertEqual(p.mismatch, "label P1, field Low")
-        rows = sd.to_slack(report(priority=[p]))["blocks"]
-        self.assertEqual(
-            cell_texts(tables(rows)[-1]["rows"][1])[0], "P1 ⚠️ label P1, field Low"
-        )
-
-    def test_urgent_is_p0(self):
-        _, p = evaluate_issue(
-            issue(issue_field_values=priority_field("Urgent")), [], pt(2026, 11, 12)
-        )
-        self.assertEqual((p.priority, p.mismatch), ("P0", ""))
+        for i in (labeled, other):
+            q, _ = evaluate_issue(i, [], pt(2026, 11, 12))
+            self.assertEqual(q.missing, sd.NO_PRIORITY)
 
     def test_unknown_field_value_is_misprioritized(self):
-        i = issue(issue_field_values=priority_field("Someday"))
+        i = issue(priority="Someday")
         q, p = evaluate_issue(i, [], pt(2026, 11, 12, 11))
         self.assertIsNone(p)
         self.assertEqual(q.missing, "Misprioritized (Someday)")
         self.assertEqual(q.due, pt(2026, 11, 17, 10))
         row = cell_texts(tables(sd.to_slack(report([q]))["blocks"])[0]["rows"][1])
         self.assertEqual(row[3], "Fix priority + first reply")
-        labeled_too = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("Someday")
-        )
-        _, p = evaluate_issue(labeled_too, [], pt(2026, 11, 12, 11))
-        self.assertEqual((p.priority, p.mismatch), ("P1", "label P1, field Someday"))
 
-    def test_p0_clock_can_start_when_opened(self):
+    def test_fix_clock_can_start_when_opened(self):
         raw_fix = copy.deepcopy(RAW_CONFIG["issue_fix"])
         raw_fix["clock_starts"] = "opened"
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P0"])
-        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11), config(issue_fix=raw_fix))
+        i = issue(opened=pt(2026, 9, 1, 10), priority="Urgent")
+        events = [field_changed(pt(2026, 10, 1, 10))]
+        cfg = config(issue_fix=raw_fix)
+        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11), cfg)
         self.assertEqual(p.due, pt(2026, 10, 1, 10))
 
-    def test_p1_months_with_day_warning(self):
-        i = issue(opened=pt(2026, 5, 1, 10), labels=["priority/P1"])
-        events = [labeled("priority/P1", pt(2026, 6, 1, 10))]
+    def test_medium_months_with_day_warning(self):
+        i = issue(opened=pt(2026, 5, 1, 10), priority="Medium")
+        events = [field_changed(pt(2026, 6, 1, 10))]
         _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
         self.assertEqual((p.due, p.status), (pt(2026, 12, 1, 10), sd.DUE_SOON))
         self.assertEqual(evaluate_issue(i, events, pt(2026, 10, 17, 11))[1].status, "")
-
-    def test_highest_listed_priority_wins(self):
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P2", "priority/P0"])
-        self.assertEqual(evaluate_issue(i, [], pt(2026, 11, 17, 11))[1].priority, "P0")
 
     def test_linked_prs(self):
         events = [
@@ -466,7 +454,7 @@ class IssueTest(unittest.TestCase):
         self.assertEqual(q.open_prs[0].comments, 4)
         self.assertEqual(q.owner, "fixer")
 
-        i = issue(labels=["priority/P1"], assignees=[user("owner")])
+        i = issue(priority="Medium", assignees=[user("owner")])
         _, p = evaluate_issue(i, events, pt(2026, 11, 14))
         self.assertEqual(
             [(x.number, x.state) for x in p.linked], [(5, "merged"), (7, "open")]
@@ -490,7 +478,7 @@ def queued(n: int, due: datetime | None, entered: datetime, **extra) -> sd.Queue
 
 def prioritized(n: int, due: datetime, **extra) -> sd.PriorityItem:
     fields = dict(
-        priority="P1",
+        priority="Medium",
         ref=f"Issue #{n}",
         url=f"https://github.com/o/r/issues/{n}",
         title=f"problem {n}",
@@ -511,7 +499,7 @@ def report(
     now=pt(2026, 11, 24, 9),
     cfg=None,
     activity=(),
-    pr_counts=sd.PRCounts(team=3, awaiting=6, feedback=5),
+    pr_counts=sd.PRCounts(awaiting=8, feedback=6),
 ) -> sd.Report:
     cfg = cfg or config()
     start, _, window = sd.activity_window(cfg.calendar, now)
@@ -521,10 +509,7 @@ def report(
         now,
         start,
         window,
-        [
-            sd.IssuePriority(label=p, labeled=p)
-            for p in ("priority/P1", "priority/P2", "priority/P2", None)
-        ],
+        [sd.IssuePriority(level=p) for p in ("Medium", "Low", "Low", None)],
         19,
         5,
         list(queue),
@@ -532,6 +517,12 @@ def report(
         list(activity),
         pr_counts=pr_counts,
     )
+
+
+FIX_URL = (
+    "https://github.com/o/r/issues?q="
+    "is%3Aissue+is%3Aopen+field.priority%3AUrgent%2CHigh%2CMedium"
+)
 
 
 def tables(blocks: list[dict]) -> list[dict]:
@@ -565,30 +556,21 @@ class ReportTest(unittest.TestCase):
         )
         self.assertEqual(blocks[1], {"type": "divider"})
         self.assertEqual(blocks[2]["text"]["text"], sd.ALL_CLEAR)
+        self.assertEqual(sd.to_slack(r, header=False)["blocks"], blocks[2:])
         self.assertIn("- Nothing needs action.", sd.to_markdown(r))
-        self.assertIn("- No open P0/P1 issues.", sd.to_markdown(r))
+        self.assertIn("- No open issues with a fix deadline.", sd.to_markdown(r))
 
-    def test_priority_links_only_when_exact(self):
+    def test_priority_queries(self):
         cfg = config()
-
-        def queries(*issues):
-            resolved = [sd.issue_priority(i, cfg) for i in issues]
-            return dict(sd.priority_queries(cfg, resolved))
-
-        medium = issue(issue_field_values=priority_field("Medium"))
-        both = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("Medium")
+        self.assertEqual(
+            sd.field_query(cfg, ["Urgent/High"]), "field.priority:Urgent,High"
         )
-        label_only = issue(labels=["priority/P1"])
-        self.assertEqual(queries(medium, both)["priority/P1"], "field.priority:Medium")
-        self.assertEqual(queries(label_only)["priority/P1"], "label:priority/P1")
-        self.assertEqual(queries(medium, label_only)["priority/P1"], "")
-        # Label P1 with field High counts as P0, so neither P1 query is exact.
-        higher = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("High")
+        self.assertEqual(
+            sd.field_query(cfg, sd.fix_levels(cfg)),
+            "field.priority:Urgent,High,Medium",
         )
-        self.assertEqual(queries(higher)["priority/P0"], "field.priority:Urgent,High")
-        self.assertEqual(queries(higher, label_only)["priority/P1"], "")
+        self.assertEqual(sd.unset_query(cfg), "-field.priority:Urgent,High,Medium,Low")
+        self.assertEqual(report().priority_query, "field.priority:Urgent,High,Medium")
 
     def test_far_off_priority_is_not_attention(self):
         self.assertFalse(
@@ -597,14 +579,6 @@ class ReportTest(unittest.TestCase):
         due_soon = prioritized(1, pt(2026, 12, 1), status=sd.DUE_SOON)
         self.assertTrue(report(priority=[due_soon]).needs_attention)
 
-    def test_team_issues_are_not_all_clear(self):
-        r = report([queued(1, pt(2026, 11, 27, 10), pt(2026, 11, 22), team=True)])
-        self.assertEqual((r.queue, len(r.team)), ((), 1))
-        self.assertTrue(r.needs_attention)
-        self.assertNotIn(sd.ALL_CLEAR, sd.to_markdown(r))
-        texts = [b["text"]["text"] for b in sd.to_slack(r)["blocks"] if "text" in b]
-        self.assertNotIn(sd.ALL_CLEAR, texts)
-
     def test_open_now_and_summary(self):
         queue = [
             queued(1, pt(2026, 11, 20, 10), pt(2026, 11, 16), status=sd.BREACHED),
@@ -612,7 +586,6 @@ class ReportTest(unittest.TestCase):
             queued(3, pt(2026, 11, 27, 10), pt(2026, 11, 21)),
             queued(4, pt(2026, 11, 28, 10), pt(2026, 11, 22)),
             queued(5, None, pt(2026, 11, 22)),
-            queued(6, None, pt(2026, 11, 22), team=True),
         ]
         r = report(queue, [prioritized(9, pt(2026, 11, 26))])
         markdown = sd.to_markdown(r)
@@ -620,31 +593,26 @@ class ReportTest(unittest.TestCase):
         pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
         self.assertIn(
             f"- [Issues 4]({issues}) ("
-            f"[P0 0]({issues}+field.priority%3AUrgent%2CHigh) · "
-            f"[P1 1]({issues}+label%3Apriority%2FP1) · "
-            f"[P2 2]({issues}+label%3Apriority%2FP2) · "
-            f"[no priority 1]({issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
+            f"[Urgent/High 0]({issues}+field.priority%3AUrgent%2CHigh) · "
+            f"[Medium 1]({issues}+field.priority%3AMedium) · "
+            f"[Low 2]({issues}+field.priority%3ALow) · "
+            f"[no priority 1]({issues}"
+            "+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
             f"[PRs 19]({pulls}) ([5 drafts]({pulls}+is%3Adraft) · "
-            f"[3 team]({pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
-            "author%3Ateam-dev%29) · "
-            f"[11 from contributors]({pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
-            "+-author%3Ateam-dev): 6 awaiting first reply · "
-            "5 with reviewer feedback) · Total 23",
+            f"[14 ready for review]({pulls}+-is%3Adraft): 8 awaiting first reply · "
+            "6 with reviewer feedback) · Total 23",
             markdown,
         )
         self.assertIn(f"<{pulls}+is%3Adraft|5 drafts>", str(sd.to_slack(r)))
 
-    def test_queue_order_team_split_and_new_items(self):
+    def test_queue_order_and_new_items(self):
         queue = [
             queued(5, None, pt(2026, 11, 23, 12)),
             queued(3, pt(2026, 11, 27), pt(2026, 11, 23, 10)),
             queued(1, pt(2026, 11, 25), pt(2026, 11, 19)),
-            queued(4, None, pt(2026, 11, 23, 12), team=True),
         ]
         r = report(queue)
         self.assertEqual([q.ref for q in r.queue], ["PR #1", "PR #3", "PR #5"])
-        self.assertEqual([q.ref for q in r.team], ["PR #4"])
         new = r.activity[-1]
         self.assertEqual(new.name, "New in queue")
         self.assertEqual([x.ref for x in new.items], ["PR #3", "PR #5"])
@@ -696,17 +664,14 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             texts[0],
             "*Open now: 23*\n"
-            f"*<{issues}|4 issues>*  ·  🔴 <{issues}+field.priority%3AUrgent%2CHigh|0 P0>  ·  "
-            f"🟠 <{issues}+label%3Apriority%2FP1|1 P1>  ·  "
-            f"🟡 <{issues}+label%3Apriority%2FP2|2 P2>  ·  "
-            f"⚪ <{issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
+            f"*<{issues}|4 issues>*  ·  "
+            f"🔴 <{issues}+field.priority%3AUrgent%2CHigh|0 Urgent/High>  ·  "
+            f"🟠 <{issues}+field.priority%3AMedium|1 Medium>  ·  "
+            f"🟡 <{issues}+field.priority%3ALow|2 Low>  ·  "
+            f"⚪ <{issues}+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
             "|1 not prioritized>\n"
             f"*<{pulls}|19 PRs>*  ·  📝 <{pulls}+is%3Adraft|5 drafts>  ·  "
-            f"👥 <{pulls}+-is%3Adraft+%28author%3Aoutside-maintainer+OR+"
-            "author%3Ateam-dev%29|3 team>  ·  "
-            f"🌍 <{pulls}+-is%3Adraft+-author%3Aoutside-maintainer"
-            "+-author%3Ateam-dev|11 contributors>",
+            f"👀 <{pulls}+-is%3Adraft|14 ready for review>",
         )
         self.assertEqual(
             texts[1],
@@ -740,7 +705,7 @@ class ReportTest(unittest.TestCase):
             status=sd.BREACHED,
             open_prs=(linked,),
         )
-        team_issue = sd.QueueItem(
+        unprioritized = sd.QueueItem(
             "Issue #3",
             "u3",
             "idea",
@@ -749,12 +714,9 @@ class ReportTest(unittest.TestCase):
             sd.NO_PRIORITY,
             pt(2026, 11, 23),
             due=pt(2026, 11, 30),
-            team=True,
         )
-        blocks = sd.to_slack(report([q, team_issue]))["blocks"]
-        self.assertIn(sd.mrkdwn("*Needs action (1 + 1 team issue)*"), blocks)
-        alone = sd.to_slack(report([q]))["blocks"]
-        self.assertIn(sd.mrkdwn("*Needs action (1)*"), alone)
+        blocks = sd.to_slack(report([q, unprioritized]))["blocks"]
+        self.assertIn(sd.mrkdwn("*Needs action (2)*"), blocks)
         needs = tables(blocks)[0]
         self.assertEqual(needs["column_settings"], [{}, {}, {"is_wrapped": True}])
         self.assertEqual(
@@ -772,7 +734,7 @@ class ReportTest(unittest.TestCase):
                     "#7 <https://github.com/o/r/pull/7>",
                 ],
                 [
-                    "Team issue",
+                    "Issue",
                     "#3 <u3>",
                     "idea",
                     "Priority",
@@ -792,7 +754,7 @@ class ReportTest(unittest.TestCase):
         p = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
         markdown = sd.to_markdown(report(priority=[p]))
         self.assertIn(
-            "- P1 · [Issue #226](https://github.com/o/r/issues/226) problem 226 · "
+            "- Medium · [Issue #226](https://github.com/o/r/issues/226) problem 226 · "
             "owner: owner · priority set 10-27 · fix due 2027-04-27 (154 days left) · "
             "last team reply 10-23 · linked PRs: [PR #20](u20) (open, 3 comments, "
             "last activity 09-01), [PR #6](u6) (merged, 1 comment, last activity 10-06), "
@@ -811,13 +773,14 @@ class ReportTest(unittest.TestCase):
         far = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
         late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED, last_reply=None)
         blocks = sd.to_slack(report(priority=[far, late]))["blocks"]
-        self.assertIn(sd.mrkdwn("*P0/P1 on the board by fix due date (2)*"), blocks)
+        self.assertIn(sd.mrkdwn("*Fix deadlines*"), blocks)
+        self.assertIn(sd.mrkdwn(f"2 open · <{FIX_URL}|View issues>"), blocks)
         rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
         self.assertEqual(rows[0], list(sd.PRIORITY_HEADER))
         self.assertEqual(
             rows[1],
             [
-                "🔴 P1",
+                "🔴 Medium",
                 "#3 <https://github.com/o/r/issues/3>",
                 "problem 3",
                 "owner",
@@ -830,7 +793,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             rows[2],
             [
-                "P1",
+                "Medium",
                 "#226 <https://github.com/o/r/issues/226>",
                 "problem 226",
                 "owner",
@@ -845,7 +808,80 @@ class ReportTest(unittest.TestCase):
         blocks = sd.to_slack(report())["blocks"]
         self.assertEqual(tables(blocks), [])
         self.assertIn(sd.mrkdwn("Nothing needs action."), blocks)
-        self.assertIn(sd.mrkdwn("No open P0/P1 issues."), blocks)
+        self.assertIn(sd.mrkdwn("No open issues with a fix deadline."), blocks)
+
+    def test_priority_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=30))
+        late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED)
+        edge = prioritized(1, pt(2026, 12, 24, 9))
+        far = prioritized(2, pt(2026, 12, 25, 9))
+        r = report(priority=[far, edge, late], cfg=cfg)
+        self.assertEqual(r.priority_shown, (late, edge))
+
+        blocks = sd.to_slack(r)["blocks"]
+        self.assertIn(sd.mrkdwn("*Fix deadlines*"), blocks)
+        self.assertIn(
+            sd.mrkdwn(
+                "1 overdue · 1 due within 30 calendar days · 1 due later · "
+                f"<{FIX_URL}|View issues>"
+            ),
+            blocks,
+        )
+        rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
+        self.assertEqual([row[1].split()[0] for row in rows[1:]], ["#3", "#1"])
+
+        markdown = sd.to_markdown(r)
+        self.assertIn(
+            "### Fix deadlines\n"
+            "- 1 overdue · 1 due within 30 calendar days · 1 due later · "
+            f"[View issues]({FIX_URL})\n",
+            markdown,
+        )
+        self.assertNotIn("Issue #2]", markdown)
+
+    def test_overdue_is_not_counted_as_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=30))
+        late = [
+            prioritized(n, pt(2026, 11, day, 9), status=sd.BREACHED)
+            for n, day in ((3, 20), (4, 1))
+        ]
+        far = prioritized(2, pt(2027, 5, 25, 9))
+        r = report(priority=[*late, far], cfg=cfg)
+        self.assertEqual(
+            sd.priority_summary(r, sd.MARKDOWN),
+            "2 overdue · None due within 30 calendar days · 1 due later · "
+            f"[View issues]({FIX_URL})",
+        )
+
+    def test_nothing_due_within(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=7))
+        far = prioritized(2, pt(2026, 12, 25, 9))
+        r = report(priority=[far], cfg=cfg)
+        self.assertFalse(r.needs_attention)
+        blocks = sd.to_slack(r)["blocks"]
+        summary = (
+            f"None due within 7 calendar days · 1 due later · <{FIX_URL}|View issues>"
+        )
+        self.assertIn(sd.mrkdwn(summary), blocks)
+        self.assertEqual(len(tables(blocks)), 0)
+        self.assertIn(
+            f"- None due within 7 calendar days · 1 due later · [View issues]({FIX_URL})",
+            sd.to_markdown(r),
+        )
+
+        # A hidden issue that is already due soon still counts against all clear.
+        r = report(priority=[dataclasses.replace(far, status=sd.DUE_SOON)], cfg=cfg)
+        self.assertTrue(r.needs_attention)
+
+    def test_priority_due_within_unit_is_calendar_days(self):
+        digest = dict(RAW_CONFIG["digest"], priority_due_within=30)
+        config(digest=dict(digest, priority_due_within_unit="calendar_days"))
+        with self.assertRaises(sd.ConfigError):
+            config(digest=dict(digest, priority_due_within_unit="business_days"))
+
+    def test_priority_due_within_must_not_be_negative(self):
+        with self.assertRaises(sd.ConfigError):
+            config(digest=dict(RAW_CONFIG["digest"], priority_due_within=-1))
 
     def test_overdue_fix(self):
         r = report()
@@ -887,11 +923,7 @@ class ReportTest(unittest.TestCase):
             "<https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen|open PRs>",
             texts,
         )
-        self.assertIn(
-            "…and 1 more. "
-            "<https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen|Open issues>",
-            texts,
-        )
+        self.assertIn("…and 1 more not shown.", texts)
 
     def test_slack_stays_under_its_limits(self):
         queue = [
@@ -921,15 +953,14 @@ class ReportTest(unittest.TestCase):
         self.assertLessEqual(len(tables(blocks)[0]["rows"]), 100)
 
     def test_slack_tables_stay_under_the_row_limit(self):
-        queue = [queued(n, None, pt(2026, 11, 19)) for n in range(1, 61)]
-        queue += [queued(n, None, pt(2026, 11, 19), team=True) for n in range(61, 121)]
+        queue = [queued(n, None, pt(2026, 11, 19)) for n in range(1, 121)]
         priority = [prioritized(n, pt(2027, 1, 1)) for n in range(200, 320)]
         r = report(queue, priority, cfg=config(digest={"max_items_per_section": 100}))
         blocks = sd.table_blocks(r, r.max_items)
         needs, fixes = tables(blocks)
         self.assertEqual((len(needs["rows"]), len(fixes["rows"])), (100, 100))
         texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
-        self.assertEqual(sum(t.startswith("…and 21 more.") for t in texts), 2)
+        self.assertEqual(sum(t.startswith("…and 21 more") for t in texts), 2)
 
     def test_markdown_escapes_titles(self):
         q = sd.QueueItem(
@@ -1029,14 +1060,14 @@ class CollectTest(unittest.TestCase):
             pulls=[pr(1, opened=pt(2026, 11, 21)), pr(2, draft=True), pr(3)],
             issues=[
                 issue(10),
-                issue(11, pt(2026, 9, 1, 10), ["priority/P0"]),
-                issue(12, labels=["priority/P2"]),
+                issue(11, pt(2026, 9, 1, 10), "Urgent"),
+                issue(12, priority="Low"),
                 {**issue(1), "pull_request": {}},
             ],
             timelines={
                 3: [comment("maint", pt(2026, 11, 21))],
-                11: [labeled("priority/P0", pt(2026, 10, 1, 10))],
-                12: [labeled("priority/P2", pt(2026, 11, 22))],
+                11: [field_changed(pt(2026, 10, 1, 10))],
+                12: [field_changed(pt(2026, 11, 22))],
             },
             results={"is:merged": [search_item(300), search_item(301)]},
         )
@@ -1068,7 +1099,7 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(r.pr_counts, sd.PRCounts(awaiting=1, feedback=1))
         self.assertEqual(
             [(name, n) for name, n, _ in r.issue_counts],
-            [("P0", 1), ("P1", 0), ("P2", 1), ("no priority", 1)],
+            [("Urgent/High", 1), ("Medium", 0), ("Low", 1), ("no priority", 1)],
         )
         self.assertEqual([q.ref for q in r.queue], ["Issue #10", "PR #1"])
         self.assertEqual([p.ref for p in r.priority], ["Issue #11"])
@@ -1171,8 +1202,7 @@ class CollectTest(unittest.TestCase):
             f"🤖 <{pulls}+-is%3Adraft+%28author%3Aapp%2Fdependabot%29|1 bot>", slack
         )
         self.assertIn(
-            f"<{pulls}+-is%3Adraft+-author%3Aoutside-maintainer+-author%3Ateam-dev"
-            "+-author%3Aapp%2Fdependabot|1 contributor>",
+            f"👀 <{pulls}+-is%3Adraft+-author%3Aapp%2Fdependabot|1 ready for review>",
             slack,
         )
 
@@ -1185,6 +1215,299 @@ def committed_config() -> Path:
     except ImportError:
         path = None
     return Path(path or Path(__file__).resolve().parents[2] / ".github" / "sla.toml")
+
+
+class FakeSlack:
+    """Serves conversations.history in pages and records every post.
+
+    Started threads are kept, so one instance can serve several runs.
+    """
+
+    def __init__(self, pages=((),), bot_id="B1"):
+        self.pages = [list(p) for p in pages]
+        self.bot_id = bot_id
+        self.calls = []
+
+    def call(self, method, payload, read=False):
+        self.calls.append((method, dict(payload)))
+        if method == "auth.test":
+            return {"ok": True, "bot_id": self.bot_id}
+        if method == "conversations.history":
+            page = int(payload.get("cursor", 0))
+            more = page + 1 < len(self.pages)
+            return {
+                "ok": True,
+                "messages": self.pages[page],
+                "response_metadata": {"next_cursor": str(page + 1) if more else ""},
+            }
+        if method == "chat.postMessage":
+            ts = f"{len(self.calls)}.000100"
+            if "thread_ts" not in payload:
+                parent = {"ts": ts, "text": payload["text"], "bot_id": self.bot_id}
+                self.pages[0].insert(0, parent)
+            return {"ok": True, "ts": ts}
+        raise AssertionError(method)
+
+    def posts(self):
+        return [p for m, p in self.calls if m == "chat.postMessage"]
+
+
+THREAD_DIGEST = {"thread_title": ":thread: HV Digest · {date}"}
+TODAY = ":thread: HV Digest · Mon Dec 7"
+
+
+class ThreadTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(digest=dict(RAW_CONFIG["digest"], **THREAD_DIGEST))
+        self.now = pt(2026, 12, 7, 9)
+        self.payload = {"text": "digest", "blocks": [{"type": "divider"}]}
+
+    def test_title_uses_the_local_date(self):
+        title, oldest = sd.thread_title(self.cfg, self.now)
+        self.assertEqual(title, TODAY)
+        self.assertEqual(oldest, pt(2026, 12, 7))
+        # 23:00 on Dec 7 in Los Angeles is already Dec 8 in UTC.
+        late = datetime(2026, 12, 8, 7, tzinfo=timezone.utc)
+        self.assertEqual(sd.thread_title(self.cfg, late), (TODAY, pt(2026, 12, 7)))
+
+    def test_title_without_date_searches_all_history(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
+        self.assertEqual(sd.thread_title(cfg, self.now), ("HV Digest", None))
+        slack = FakeSlack()
+        sd.post_in_thread(slack, "C1", cfg, self.now, self.payload)
+        history = [p for m, p in slack.calls if m == "conversations.history"]
+        self.assertNotIn("oldest", history[0])
+
+    def test_starts_the_thread_when_missing(self):
+        slack = FakeSlack()
+        started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertTrue(started)
+        history = [p for m, p in slack.calls if m == "conversations.history"]
+        self.assertEqual(history[0]["oldest"], f"{pt(2026, 12, 7).timestamp():.6f}")
+        parent, reply = slack.posts()
+        self.assertEqual(parent, {"channel": "C1", "text": TODAY})
+        self.assertEqual(
+            reply, {**self.payload, "channel": "C1", "thread_ts": "3.000100"}
+        )
+        methods = {m for m, _ in slack.calls}
+        self.assertEqual(
+            methods, {"auth.test", "conversations.history", "chat.postMessage"}
+        )
+
+    def test_replies_in_an_existing_thread(self):
+        parent = {"ts": "9.1", "text": TODAY, "bot_id": "B1"}
+        slack = FakeSlack([[parent]])
+        started = sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        self.assertFalse(started)
+        self.assertEqual(
+            slack.posts(), [{**self.payload, "channel": "C1", "thread_ts": "9.1"}]
+        )
+
+    def test_a_rerun_replies_in_todays_thread(self):
+        slack = FakeSlack()
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        later = self.now + timedelta(hours=3)
+        self.assertFalse(sd.post_in_thread(slack, "C1", self.cfg, later, self.payload))
+        parent, first, second = slack.posts()
+        self.assertEqual(first["thread_ts"], second["thread_ts"])
+        self.assertNotIn("thread_ts", parent)
+
+    def test_the_next_day_starts_a_new_thread(self):
+        slack = FakeSlack()
+        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        tomorrow = self.now + timedelta(days=1)
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, tomorrow, self.payload)
+        )
+        parents = [p["text"] for p in slack.posts() if "thread_ts" not in p]
+        self.assertEqual(parents, [TODAY, ":thread: HV Digest · Tue Dec 8"])
+
+    def test_ignores_the_title_from_anyone_else(self):
+        others = [
+            {"ts": "9.1", "text": TODAY, "user": "U1"},
+            {"ts": "9.2", "text": TODAY, "bot_id": "B2"},
+        ]
+        slack = FakeSlack([others])
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+
+    def test_search_follows_history_pages(self):
+        slack = FakeSlack(
+            [
+                [{"ts": "1.1", "text": "other", "bot_id": "B1"}],
+                [{"ts": "2.2", "text": TODAY, "bot_id": "B1"}],
+            ]
+        )
+        self.assertFalse(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        self.assertEqual(slack.posts()[0]["thread_ts"], "2.2")
+
+    def test_search_stops_after_the_page_limit(self):
+        pages = [[]] * sd.THREAD_SEARCH_PAGES + [
+            [{"ts": "2.2", "text": TODAY, "bot_id": "B1"}]
+        ]
+        slack = FakeSlack(pages)
+        self.assertTrue(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+
+    def test_title_is_matched_as_slack_stores_it(self):
+        cfg = config(digest=dict(RAW_CONFIG["digest"], thread_title="Q&A <digest>"))
+        slack = FakeSlack(
+            [[{"ts": "9.1", "text": "Q&amp;A &lt;digest&gt;", "bot_id": "B1"}]]
+        )
+        self.assertFalse(sd.post_in_thread(slack, "C1", cfg, self.now, self.payload))
+
+    def test_slack_errors_name_the_method_and_scope(self):
+        body = io.BytesIO(
+            b'{"ok": false, "error": "missing_scope", "needed": "channels:history"}'
+        )
+        with mock.patch.object(sd.urllib.request, "urlopen", return_value=body):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"conversations.history failed: missing_scope \(needs channels:history\)",
+            ):
+                sd.SlackClient("xoxb-test").call(
+                    "conversations.history", {"channel": "C1"}, read=True
+                )
+
+    def test_reads_use_query_parameters_and_posts_use_json(self):
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            return io.BytesIO(b'{"ok": true}')
+
+        slack = sd.SlackClient("xoxb-test")
+        with mock.patch.object(sd.urllib.request, "urlopen", side_effect=urlopen):
+            slack.call("conversations.history", {"channel": "C1"}, read=True)
+            slack.call("chat.postMessage", {"channel": "C1", "text": "hi"})
+        read, post = requests
+        self.assertEqual(
+            read.full_url, "https://slack.com/api/conversations.history?channel=C1"
+        )
+        self.assertIsNone(read.data)
+        self.assertEqual(json.loads(post.data), {"channel": "C1", "text": "hi"})
+        self.assertEqual(read.get_header("Authorization"), "Bearer xoxb-test")
+
+
+def pd_response(*oncalls) -> io.BytesIO:
+    return io.BytesIO(json.dumps({"oncalls": list(oncalls)}).encode())
+
+
+def pd_entry(name: str, level: int = 1, end: str = "2026-12-14T16:00:00Z") -> dict:
+    email = f"{name.split()[0].lower()}@example.com"
+    return {
+        "escalation_level": level,
+        "end": end,
+        "user": {"name": name, "summary": name, "email": email},
+    }
+
+
+class OnCallTest(unittest.TestCase):
+    def setUp(self):
+        self.on_call = sd.OnCall(
+            "Jane <Doe>", datetime(2026, 12, 14, 16, tzinfo=timezone.utc), "j@x"
+        )
+
+    def test_fetches_the_first_escalation_level(self):
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            return pd_response(pd_entry("Second Person", 2), pd_entry("Jane Doe", 1))
+
+        with mock.patch.object(sd.urllib.request, "urlopen", side_effect=urlopen):
+            on_call = sd.fetch_on_call("pd-key", "P123")
+        self.assertEqual(
+            on_call,
+            sd.OnCall(
+                "Jane Doe",
+                datetime(2026, 12, 14, 16, tzinfo=timezone.utc),
+                "jane@example.com",
+            ),
+        )
+        (request,) = requests
+        self.assertEqual(
+            request.full_url,
+            "https://api.pagerduty.com/oncalls?schedule_ids%5B%5D=P123"
+            "&earliest=true&include%5B%5D=users",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Token token=pd-key")
+
+    def test_nobody_on_call(self):
+        with mock.patch.object(
+            sd.urllib.request, "urlopen", return_value=pd_response()
+        ):
+            self.assertIsNone(sd.fetch_on_call("pd-key", "P123"))
+
+    def test_finds_the_slack_user_by_email(self):
+        slack = mock.Mock()
+        slack.call.return_value = {"ok": True, "user": {"id": "U9"}}
+        with mock.patch.object(sd, "fetch_on_call", return_value=self.on_call):
+            on_call = sd.find_on_call("pd-key", "P123", slack)
+        self.assertEqual(on_call.slack_id, "U9")
+        slack.call.assert_called_once_with(
+            "users.lookupByEmail", {"email": "j@x"}, read=True
+        )
+
+    def test_a_failed_slack_lookup_keeps_the_name(self):
+        slack = mock.Mock()
+        slack.call.side_effect = RuntimeError(
+            "Slack users.lookupByEmail failed: users_not_found"
+        )
+        with (
+            mock.patch.object(sd, "fetch_on_call", return_value=self.on_call),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            on_call = sd.find_on_call("pd-key", "P123", slack)
+        self.assertEqual(on_call, self.on_call)
+        self.assertIn(
+            "::warning::Couldn't find the on-call person in Slack", out.getvalue()
+        )
+
+    def test_a_failed_pagerduty_request_only_warns(self):
+        error = sd.urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+        with (
+            mock.patch.object(sd.urllib.request, "urlopen", side_effect=error),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertIsNone(sd.find_on_call("pd-key", "P123", None))
+        self.assertIn(
+            "::warning::Couldn't read the PagerDuty on-call: HTTP Error 401",
+            out.getvalue(),
+        )
+
+    def test_mentions_the_on_call_at_the_end(self):
+        r = dataclasses.replace(
+            report(), on_call=dataclasses.replace(self.on_call, slack_id="U9")
+        )
+        blocks = sd.to_slack(r)["blocks"]
+        self.assertEqual(blocks[-2], {"type": "divider"})
+        self.assertEqual(
+            blocks[-1], sd.mrkdwn("📟 On call: <@U9> (until Mon Dec 14 08:00 PST)")
+        )
+        self.assertTrue(
+            sd.to_markdown(r).endswith(
+                "📟 On call: Jane &lt;Doe&gt; (until Mon Dec 14 08:00 PST)\n"
+            )
+        )
+
+    def test_without_a_slack_id_shows_the_name(self):
+        r = dataclasses.replace(report(), on_call=self.on_call)
+        self.assertEqual(
+            sd.to_slack(r)["blocks"][-1],
+            sd.mrkdwn("📟 On call: Jane &lt;Doe&gt; (until Mon Dec 14 08:00 PST)"),
+        )
+
+    def test_no_on_call_line_without_pagerduty(self):
+        r = report()
+        self.assertNotIn("On call", str(sd.to_slack(r)))
+        self.assertNotIn("On call", sd.to_markdown(r))
 
 
 class MainTest(unittest.TestCase):
@@ -1221,7 +1544,7 @@ class MainTest(unittest.TestCase):
             self.assertIn(f"::add-mask::{login}\n", out)
         self.assertEqual(
             summary,
-            "Test Repo daily digest: Tue Nov 24: 0 need action, 0 P0/P1\n\n"
+            "Test Repo daily digest: Tue Nov 24: 0 need action, 0 with a fix deadline\n\n"
             "Posted to Slack.\n",
         )
         self.assertNotIn("##", out)
@@ -1231,6 +1554,44 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 2)
         collect.assert_not_called()
         self.assertEqual(summary, "")
+
+    def test_bot_token_replies_in_the_thread(self):
+        env = {
+            "SLA_TEAM_USERS": "alice",
+            "SLACK_BOT_TOKEN": "xoxb-test",
+            "SLACK_CHANNEL_ID": "C1",
+            "SLACK_WEBHOOK_URL": "https://hooks.example/x",
+        }
+        with (
+            mock.patch.object(sd, "post_in_thread", return_value=True) as post,
+            mock.patch.object(sd, "post_slack") as webhook,
+        ):
+            code, out, _, _ = self.run_main(env)
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[1], "C1")
+        blocks = post.call_args.args[4]["blocks"]
+        self.assertNotIn("header", [b["type"] for b in blocks])
+        webhook.assert_not_called()
+        self.assertIn("Started the Slack thread ':thread: Health Validation", out)
+
+    def test_pagerduty_needs_a_key_and_a_schedule(self):
+        base = {"SLA_TEAM_USERS": "alice", "SLACK_BOT_TOKEN": "xoxb-test"}
+        with mock.patch.object(sd, "find_on_call", return_value=None) as find:
+            self.run_main({**base, "PAGERDUTY_API_KEY": "k"}, "--dry-run")
+            find.assert_not_called()
+            self.run_main(
+                {**base, "PAGERDUTY_API_KEY": "k", "PAGERDUTY_SCHEDULE_ID": "P1"},
+                "--dry-run",
+            )
+        key, schedule, slack = find.call_args.args
+        self.assertEqual((key, schedule), ("k", "P1"))
+        self.assertEqual(slack.token, "xoxb-test")
+
+    def test_bot_token_needs_a_channel(self):
+        env = {"SLA_TEAM_USERS": "alice", "SLACK_BOT_TOKEN": "xoxb-test"}
+        code, _, _, collect = self.run_main(env)
+        self.assertEqual(code, 2)
+        collect.assert_not_called()
 
     def test_local_run_prints_the_full_digest(self):
         code, out, _, _ = self.run_main({"SLA_TEAM_USERS": "alice"}, "--dry-run")
@@ -1247,8 +1608,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(
             cfg.pr_first_response, sd.Target(4, "business_days", 2, "business_days")
         )
-        self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
-        self.assertEqual(sd.field_values_for(cfg, "priority/P0"), ["Urgent", "High"])
+        self.assertEqual(cfg.priority_levels, ("Urgent/High", "Medium", "Low"))
+        self.assertEqual(set(cfg.fix_targets), {"Urgent/High", "Medium"})
+        self.assertEqual(cfg.fix_clock_starts, "priority_set")
+        self.assertEqual(cfg.priority_due_within, 30)
+        self.assertEqual(
+            sd.thread_title(cfg, pt(2026, 12, 11))[0],
+            ":thread: Health Validation — Daily Summary · Fri Dec 11",
+        )
+        self.assertEqual(sd.field_values_for(cfg, ["Urgent/High"]), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())
         self.assertEqual(
             cfg.users, frozenset(), "team logins belong in SLA_TEAM_USERS, not the repo"
@@ -1279,14 +1647,32 @@ class ConfigTest(unittest.TestCase):
             "timezone": {"timezone": "Mars/Olympus"},
             "business_days": {"business_days": ["Funday"]},
             "maintainers.users": {"maintainers": {"users": "someone"}},
-            "field_values.High: not one of": {
+            "issue_priority: unknown keys": {
                 "issue_priority": dict(
-                    RAW_CONFIG["issue_priority"], field_values={"High": "P9"}
+                    RAW_CONFIG["issue_priority"], labels=["priority/P0"]
                 )
             },
-            "field: required": {
+            "levels: expected a table": {
+                "issue_priority": dict(RAW_CONFIG["issue_priority"], levels={})
+            },
+            "levels.Medium: expected at least one": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"], levels={"Medium": []}
+                )
+            },
+            "High is already in another level": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"],
+                    levels={"Urgent/High": ["Urgent", "High"], "Medium": ["High"]},
+                )
+            },
+            "field: expected": {
                 "issue_priority": dict(RAW_CONFIG["issue_priority"], field="")
             },
+            "clock_starts: expected priority_set": {
+                "issue_fix": dict(RAW_CONFIG["issue_fix"], clock_starts="label_applied")
+            },
+            "thread_title": {"digest": dict(RAW_CONFIG["digest"], thread_title=1)},
         }
         for message, overrides in cases.items():
             with self.subTest(message):

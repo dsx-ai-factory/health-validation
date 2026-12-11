@@ -30,7 +30,7 @@ NO_REPLY = "No maintainer reply"
 NO_PRIORITY = "No priority"
 MISPRIORITIZED = "Misprioritized"
 
-# Linked pull requests listed per P0/P1 issue.
+# Linked pull requests listed per issue with a fix deadline.
 LINKED_LIMIT = 5
 
 # Slack rejects a message whose table cells add up to more than 10,000 characters
@@ -94,8 +94,10 @@ class Config:
     exempt_authors: frozenset[str]
     ignore_comment_patterns: tuple[re.Pattern[str], ...]
     pr_first_response: Target
-    priority_labels: tuple[str, ...]
+    # Most urgent first.
+    priority_levels: tuple[str, ...]
     priority_field: str
+    # Priority field value to the level it sets.
     field_priorities: dict[str, str]
     issue_priority: Target
     fix_clock_starts: str
@@ -103,6 +105,10 @@ class Config:
     title: str
     post_when_empty: bool
     max_items: int
+    # Calendar days ahead of today that fix deadlines are listed; 0 lists all.
+    priority_due_within: int = 0
+    # Title of the Slack thread the digest replies in; "" posts to the channel.
+    thread_title: str = ""
 
     def is_team(self, login: str) -> bool:
         login = login.lower()
@@ -128,14 +134,13 @@ class LinkedPR:
 
 @dataclass(frozen=True)
 class Activity:
-    kind: str  # comment, review, ready, label, field, xref
+    kind: str  # comment, review, ready, field, xref
     at: datetime
     login: str = ""
     association: str = ""
     bot: bool = False
     state: str = ""
     body: str = ""
-    label: str = ""
     linked: LinkedPR | None = None
 
 
@@ -153,7 +158,6 @@ class QueueItem:
     due: datetime | None = None
     status: str = ""
     open_prs: tuple[LinkedPR, ...] = ()
-    team: bool = False
     # An issue that also has no team reply yet.
     no_reply: bool = False
     # Started waiting within this digest's time window (marked 🆕).
@@ -174,7 +178,6 @@ class PriorityItem:
     status: str
     last_reply: datetime | None
     linked: tuple[LinkedPR, ...]
-    mismatch: str = ""
 
 
 @dataclass(frozen=True)
@@ -194,10 +197,19 @@ class Tally:
 class PRCounts:
     """Open, non-draft pull requests by where they stand."""
 
-    team: int = 0
-    awaiting: int = 0  # contributor PRs with no team reply yet
-    feedback: int = 0  # contributor PRs the team has replied to
+    awaiting: int = 0  # PRs with no team reply yet
+    feedback: int = 0  # PRs the team has replied to
     exempt: int = 0  # PRs by exempt authors, such as bots
+
+
+@dataclass(frozen=True)
+class OnCall:
+    """Who is on call in the PagerDuty schedule when the digest runs."""
+
+    name: str
+    until: datetime | None
+    email: str = ""
+    slack_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -214,11 +226,10 @@ class Report:
     open_prs: int
     drafts: int
     pr_counts: PRCounts
-    team_logins: tuple[str, ...]
     exempt_logins: tuple[str, ...]
     queue: tuple[QueueItem, ...]
-    team: tuple[QueueItem, ...]
-    priority_names: str
+    # Whether any priority level has a fix deadline.
+    has_fix_targets: bool
     priority: tuple[PriorityItem, ...]
     activity: tuple[Tally, ...]
     max_items: int
@@ -226,12 +237,27 @@ class Report:
     new_links: tuple[tuple[str, str], ...] = ()
     # (issue ref, URL for exactly its merged PRs)
     merged_links: tuple[tuple[str, str], ...] = ()
+    priority_within: int = 0
+    # Search qualifier for exactly the issues with a fix deadline.
+    priority_query: str = ""
+    on_call: OnCall | None = None
 
     @property
     def needs_attention(self) -> bool:
-        return (
-            bool(self.queue) or bool(self.team) or any(p.status for p in self.priority)
+        return bool(self.queue) or any(p.status for p in self.priority)
+
+    @property
+    def priority_shown(self) -> tuple[PriorityItem, ...]:
+        """Fix deadlines within `priority_within` days, overdue ones included."""
+        if not self.priority_within:
+            return self.priority
+        return tuple(
+            p for p in self.priority if days_until(p.due, self) <= self.priority_within
         )
+
+    @property
+    def priority_later(self) -> int:
+        return len(self.priority) - len(self.priority_shown)
 
 
 def plural(n: int, noun: str) -> str:
@@ -346,53 +372,62 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError("issue_priority: required")
     pr_target = _target(raw["pr_first_response"], "pr_first_response")
     ip = raw["issue_priority"]
-    priority_target = _target(
-        ip,
-        "issue_priority",
-        frozenset({"labels", "field", "field_values"}),
-    )
-    labels = _strings(ip.get("labels", []), "issue_priority.labels")
-    if not labels:
-        raise ConfigError("issue_priority.labels: expected at least one label")
+    priority_target = _target(ip, "issue_priority", frozenset({"field", "levels"}))
     field = ip.get("field", "")
-    if not isinstance(field, str):
-        raise ConfigError("issue_priority.field: expected a string")
-    field_values = ip.get("field_values", {})
-    if not isinstance(field_values, dict) or not all(
-        isinstance(v, str) for v in field_values.values()
-    ):
-        raise ConfigError("issue_priority.field_values: expected a table of labels")
-    for value, label in field_values.items():
-        if label not in labels:
-            raise ConfigError(
-                f"issue_priority.field_values.{value}: not one of issue_priority.labels"
-            )
-    if field_values and not field:
-        raise ConfigError("issue_priority.field: required with field_values")
+    if not isinstance(field, str) or not field:
+        raise ConfigError("issue_priority.field: expected the priority field's name")
+    levels_raw = ip.get("levels", {})
+    if not isinstance(levels_raw, dict) or not levels_raw:
+        raise ConfigError("issue_priority.levels: expected a table of levels")
+    field_priorities: dict[str, str] = {}
+    for level, values in levels_raw.items():
+        name = f"issue_priority.levels.{level}"
+        values = _strings(values, name)
+        if not values:
+            raise ConfigError(f"{name}: expected at least one field value")
+        for value in values:
+            if value in field_priorities:
+                raise ConfigError(f"{name}: {value} is already in another level")
+            field_priorities[value] = level
+    levels = tuple(levels_raw)
 
     fix = _table(raw, "issue_fix", {"clock_starts", "targets"})
-    clock_starts = fix.get("clock_starts", "label_applied")
-    if clock_starts not in ("label_applied", "opened"):
-        raise ConfigError("issue_fix.clock_starts: expected label_applied or opened")
+    clock_starts = fix.get("clock_starts", "priority_set")
+    if clock_starts not in ("priority_set", "opened"):
+        raise ConfigError("issue_fix.clock_starts: expected priority_set or opened")
     targets_raw = fix.get("targets", {})
     if not isinstance(targets_raw, dict):
         raise ConfigError("issue_fix.targets: expected a table")
     targets = {}
-    for label, value in targets_raw.items():
-        if label not in labels:
+    for level, value in targets_raw.items():
+        if level not in levels:
             raise ConfigError(
-                f"issue_fix.targets.{label}: not one of issue_priority.labels"
+                f"issue_fix.targets.{level}: not one of issue_priority.levels"
             )
-        targets[label] = _target(value, f"issue_fix.targets.{label}")
+        targets[level] = _target(value, f"issue_fix.targets.{level}")
 
     d = _table(
         raw,
         "digest",
-        {"title", "post_when_empty", "max_items_per_section"},
+        {
+            "title",
+            "post_when_empty",
+            "max_items_per_section",
+            "priority_due_within",
+            "priority_due_within_unit",
+            "thread_title",
+        },
     )
     post_when_empty = d.get("post_when_empty", True)
     if not isinstance(post_when_empty, bool):
         raise ConfigError("digest.post_when_empty: expected true or false")
+    thread_title = d.get("thread_title", "")
+    if not isinstance(thread_title, str):
+        raise ConfigError("digest.thread_title: expected a string")
+    # "Calendar days left" in the Fix deadlines table counts calendar days, so the window
+    # must too.
+    if d.get("priority_due_within_unit", "calendar_days") != "calendar_days":
+        raise ConfigError('digest.priority_due_within_unit: expected "calendar_days"')
 
     return Config(
         calendar=cal,
@@ -408,9 +443,9 @@ def parse_config(raw: dict) -> Config:
         ),
         ignore_comment_patterns=patterns,
         pr_first_response=pr_target,
-        priority_labels=labels,
+        priority_levels=levels,
         priority_field=field,
-        field_priorities=dict(field_values),
+        field_priorities=field_priorities,
         issue_priority=priority_target,
         fix_clock_starts=clock_starts,
         fix_targets=targets,
@@ -419,6 +454,12 @@ def parse_config(raw: dict) -> Config:
         max_items=_int(
             d.get("max_items_per_section", 25), "digest.max_items_per_section", 1
         ),
+        priority_due_within=_int(
+            d.get("priority_due_within", 0),
+            "digest.priority_due_within",
+            0,
+        ),
+        thread_title=thread_title.strip(),
     )
 
 
@@ -457,7 +498,6 @@ def linked_pr(source: dict, repo: str) -> LinkedPR | None:
 def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
     kinds = {
         "ready_for_review": "ready",
-        "labeled": "label",
         # These events do not say which field changed or to what.
         "issue_field_added": "field",
         "issue_field_changed": "field",
@@ -497,7 +537,6 @@ def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
                     at=parse_time(e["created_at"]),
                     login=actor.get("login", ""),
                     bot=is_bot(actor),
-                    label=(e.get("label") or {}).get("name", ""),
                 )
             )
     out.sort(key=lambda a: a.at)
@@ -515,7 +554,7 @@ def is_response(a: Activity, author: str, cfg: Config) -> bool:
     login = a.login.lower()
     if login == author.lower():
         return False
-    if login not in cfg.users and a.association not in cfg.associations:
+    if not cfg.is_team(login) and a.association not in cfg.associations:
         return False
     if a.kind == "comment" and any(
         p.search(a.body) for p in cfg.ignore_comment_patterns
@@ -564,8 +603,7 @@ def evaluate_pr(
     pr: dict, acts: list[Activity], cfg: Config, now: datetime
 ) -> QueueItem | None:
     author = login_of(pr)
-    # Drafts and team PRs have no first-reply deadline.
-    if pr.get("draft") or cfg.is_team(author):
+    if pr.get("draft"):
         return None
     start = pr_start(pr, acts)
 
@@ -592,12 +630,13 @@ def evaluate_pr(
 
 @dataclass(frozen=True)
 class IssuePriority:
-    label: str | None  # the priority label in effect, from a label or the field
-    from_field: bool = False
-    mismatch: str = ""  # set when the label and the field disagree
-    misprioritized: str = ""  # a field value that is not one of field_values
-    labeled: str | None = None  # the priority label on the issue, if any
+    level: str | None  # the level the priority field sets, if any
     field: str = ""  # the priority field value on the issue, if any
+
+    @property
+    def misprioritized(self) -> str:
+        """A field value that is not in any level."""
+        return self.field if self.level is None else ""
 
 
 def field_value(issue: dict, name: str) -> str:
@@ -608,31 +647,8 @@ def field_value(issue: dict, name: str) -> str:
 
 
 def issue_priority(issue: dict, cfg: Config) -> IssuePriority:
-    """The more urgent of the priority label and the priority field.
-
-    `priority_labels` is ordered most urgent first.
-    """
-    names = {label.get("name") for label in issue.get("labels") or []}
-    label = next((p for p in cfg.priority_labels if p in names), None)
-    value = field_value(issue, cfg.priority_field) if cfg.priority_field else ""
-    mapped = cfg.field_priorities.get(value)
-    mismatch = ""
-    if label and value and mapped != label:
-        mismatch = f"label {short_priority(label)}, field {value}"
-    found = [p for p in (label, mapped) if p]
-    best = min(found, key=cfg.priority_labels.index) if found else None
-    return IssuePriority(
-        label=best,
-        from_field=best is not None and best != label,
-        mismatch=mismatch,
-        misprioritized=value if best is None else "",
-        labeled=label,
-        field=value,
-    )
-
-
-def short_priority(label: str) -> str:
-    return label.rsplit("/", 1)[-1]
+    value = field_value(issue, cfg.priority_field)
+    return IssuePriority(level=cfg.field_priorities.get(value), field=value)
 
 
 def evaluate_issue(
@@ -640,7 +656,7 @@ def evaluate_issue(
 ) -> tuple[QueueItem | None, PriorityItem | None]:
     opened = parse_time(issue["created_at"])
     resolved = issue_priority(issue, cfg)
-    priority = resolved.label
+    priority = resolved.level
     linked = linked_prs(acts)
     open_prs = tuple(p for p in linked if p.is_open)
     owners = assignees(issue) or list(dict.fromkeys(p.author for p in open_prs))
@@ -651,7 +667,6 @@ def evaluate_issue(
 
     if priority is None:
         author = login_of(issue)
-        team = cfg.is_team(author)
         due = deadline(cfg.calendar, cfg.issue_priority, opened)
         queued = QueueItem(
             ref=ref,
@@ -666,28 +681,23 @@ def evaluate_issue(
             ),
             entered=opened,
             open_prs=open_prs,
-            team=team,
             due=due,
             status=sla_status(cfg.calendar, cfg.issue_priority, due, now),
-            # Team issues need a priority but no first reply.
-            no_reply=not team and not maintainer_responses(acts, author, cfg),
+            no_reply=not maintainer_responses(acts, author, cfg),
         )
         return queued, None
     target = cfg.fix_targets.get(priority)
     if target is None:
         return None, None
 
-    if resolved.from_field:
-        # GitHub doesn't record which field changed, so use the latest change to any field.
-        applied = [a.at for a in acts if a.kind == "field"]
-    else:
-        applied = [a.at for a in acts if a.kind == "label" and a.label == priority]
-    set_at = applied[-1] if applied else opened
-    start = set_at if cfg.fix_clock_starts == "label_applied" else opened
+    # GitHub doesn't record which field changed, so use the latest change to any field.
+    changed = [a.at for a in acts if a.kind == "field"]
+    set_at = changed[-1] if changed else opened
+    start = set_at if cfg.fix_clock_starts == "priority_set" else opened
     due = deadline(cfg.calendar, target, start)
     replies = maintainer_responses(acts, login_of(issue), cfg)
     return None, PriorityItem(
-        priority=short_priority(priority),
+        priority=priority,
         ref=ref,
         url=url,
         title=title,
@@ -697,7 +707,6 @@ def evaluate_issue(
         status=sla_status(cfg.calendar, target, due, now),
         last_reply=replies[-1].at if replies else None,
         linked=linked,
-        mismatch=resolved.mismatch,
     )
 
 
@@ -747,41 +756,24 @@ def field_qualifier(cfg: Config) -> str:
     return f"field.{search_term(cfg.priority_field.lower())}"
 
 
-def field_values_for(cfg: Config, label: str) -> list[str]:
-    return [v for v, mapped in cfg.field_priorities.items() if mapped == label]
+def field_values_for(cfg: Config, levels: Iterable[str]) -> list[str]:
+    wanted = set(levels)
+    return [v for v, level in cfg.field_priorities.items() if level in wanted]
 
 
-def priority_queries(
-    cfg: Config, priorities: list[IssuePriority]
-) -> list[tuple[str, str]]:
-    """A search qualifier per priority label that finds exactly the issues counted.
+def field_query(cfg: Config, levels: Iterable[str]) -> str:
+    """A search qualifier for the issues at any of `levels`."""
+    values = ",".join(map(search_term, field_values_for(cfg, levels)))
+    return f"{field_qualifier(cfg)}:{values}"
 
-    GitHub search mishandles OR across a label and a field, so a priority set
-    partly by label and partly by field gets no qualifier (and no link).
-    """
-    out = []
-    for label in cfg.priority_labels:
-        counted = [x.label == label for x in priorities]
-        values = field_values_for(cfg, label)
-        by_field = [x.field in values for x in priorities]
-        by_label = [x.labeled == label for x in priorities]
-        if values and counted == by_field:
-            qualifier = f"{field_qualifier(cfg)}:{','.join(map(search_term, values))}"
-        elif counted == by_label:
-            qualifier = f"label:{search_term(label)}"
-        else:
-            qualifier = ""
-        out.append((label, qualifier))
-    return out
+
+def fix_levels(cfg: Config) -> list[str]:
+    return [p for p in cfg.priority_levels if p in cfg.fix_targets]
 
 
 def unset_query(cfg: Config) -> str:
-    """Issues with no priority label and no field value that maps to one."""
-    parts = [f"-label:{search_term(p)}" for p in cfg.priority_labels]
-    if cfg.field_priorities:
-        values = ",".join(map(search_term, cfg.field_priorities))
-        parts.append(f"-{field_qualifier(cfg)}:{values}")
-    return " ".join(parts)
+    """Issues whose priority field is empty or set to a value in no level."""
+    return f"-{field_query(cfg, cfg.priority_levels)}"
 
 
 ISSUES_CLOSED = "Issues closed"
@@ -808,18 +800,19 @@ def build_report(
     local = now.astimezone(cfg.calendar.tz)
     title = cfg.title or repo
     counts = [
-        (short_priority(p), sum(x.label == p for x in priorities), qualifier)
-        for p, qualifier in priority_queries(cfg, priorities)
+        (p, sum(x.level == p for x in priorities), field_query(cfg, [p]))
+        for p in cfg.priority_levels
     ]
     counts.append(
-        ("no priority", sum(x.label is None for x in priorities), unset_query(cfg))
+        ("no priority", sum(x.level is None for x in priorities), unset_query(cfg))
     )
+    with_deadline = fix_levels(cfg)
 
     def queue_order(q: QueueItem) -> tuple:
         return (q.due is None, q.due or q.entered, q.entered)
 
     ordered = sorted(queue, key=queue_order)
-    waiting = [replace(q, new=since <= q.entered <= now) for q in ordered if not q.team]
+    waiting = [replace(q, new=since <= q.entered <= now) for q in ordered]
     new = [Ref(q.ref, q.url) for q in waiting if q.new]
     activity = activity + [Tally(NEW_WAITING, tuple(new), len(new))]
     return Report(
@@ -834,16 +827,14 @@ def build_report(
         open_prs=open_prs,
         drafts=drafts,
         pr_counts=pr_counts,
-        team_logins=tuple(sorted(cfg.users)),
         exempt_logins=tuple(sorted(cfg.exempt_authors)),
         queue=tuple(waiting),
-        team=tuple(q for q in ordered if q.team),
-        priority_names="/".join(
-            short_priority(p) for p in cfg.priority_labels if p in cfg.fix_targets
-        ),
+        has_fix_targets=bool(with_deadline),
         priority=tuple(sorted(priority, key=lambda p: p.due)),
         activity=tuple(activity),
         max_items=cfg.max_items,
+        priority_within=cfg.priority_due_within,
+        priority_query=field_query(cfg, with_deadline) if with_deadline else "",
     )
 
 
@@ -906,22 +897,12 @@ def author_term(login: str) -> str:
     return f"author:{login}"
 
 
-def author_qualifiers(r: Report) -> tuple[str, str, str]:
-    """Search qualifiers for non-draft PRs by the team, by exempt authors, and by
-    everyone else ("" when a group is empty)."""
-
-    def any_of(logins: tuple[str, ...]) -> str:
-        terms = [author_term(login) for login in logins]
-        return f"-is:draft ({' OR '.join(terms)})" if terms else ""
-
-    excluded = " ".join(
-        f"-{author_term(login)}" for login in r.team_logins + r.exempt_logins
-    )
-    return (
-        any_of(r.team_logins),
-        any_of(r.exempt_logins),
-        f"-is:draft {excluded}".strip(),
-    )
+def author_qualifiers(r: Report) -> tuple[str, str]:
+    """Search qualifiers for non-draft PRs by exempt authors ("" when there are
+    none) and by everyone else."""
+    terms = [author_term(login) for login in r.exempt_logins]
+    exempt = f"-is:draft ({' OR '.join(terms)})" if terms else ""
+    return exempt, " ".join(["-is:draft", *(f"-{t}" for t in terms)])
 
 
 def bots_part(r: Report, s: Style, exempt_q: str) -> str:
@@ -938,22 +919,19 @@ def open_now_line(r: Report, s: Style) -> str:
         for name, n, qualifier in r.issue_counts
     )
     c = r.pr_counts
-    contributors = c.awaiting + c.feedback
-    team_q, exempt_q, contributors_q = author_qualifiers(r)
-    team = f"{c.team} team"
-    team = prs_link(r, s, team, team_q) if team_q else team
+    exempt_q, ready_q = author_qualifiers(r)
+    groups = [prs_link(r, s, plural(r.drafts, "draft"), "is:draft")]
     if bots := bots_part(r, s, exempt_q):
-        team += f" · {bots}"
-    contributed = prs_link(r, s, f"{contributors} from contributors", contributors_q)
+        groups.append(bots)
+    ready = prs_link(r, s, f"{c.awaiting + c.feedback} ready for review", ready_q)
     # The reply-based groups have no GitHub search equivalent, so no links.
     standing = (
         f"{c.awaiting} awaiting first reply · {c.feedback} with reviewer feedback"
     )
+    groups.append(f"{ready}: {standing}")
     return (
         f"{issues_link(r, s, f'Issues {issues}')} ({by_priority}) · "
-        f"{prs_link(r, s, f'PRs {r.open_prs}')} "
-        f"({prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')} · {team} · "
-        f"{contributed}: {standing}) · "
+        f"{prs_link(r, s, f'PRs {r.open_prs}')} ({' · '.join(groups)}) · "
         f"Total {issues + r.open_prs}"
     )
 
@@ -1001,19 +979,11 @@ def slack_open_now(r: Report) -> str:
         for mark, name, (_, n, q) in zip(marks, names, r.issue_counts)
     ]
     c = r.pr_counts
-    team_q, exempt_q, contributors_q = author_qualifiers(r)
-    team = f"{c.team} team"
-    team = prs_link(r, s, team, team_q) if team_q else team
-    contributors = prs_link(
-        r,
-        s,
-        plural(c.awaiting + c.feedback, "contributor"),
-        contributors_q,
-    )
+    exempt_q, ready_q = author_qualifiers(r)
+    ready = prs_link(r, s, f"{c.awaiting + c.feedback} ready for review", ready_q)
     by_author = [
         f"📝 {prs_link(r, s, plural(r.drafts, 'draft'), 'is:draft')}",
-        f"👥 {team}",
-        f"🌍 {contributors}",
+        f"👀 {ready}",
     ]
     if bots := bots_part(r, s, exempt_q):
         by_author.append(f"🤖 {bots}")
@@ -1117,9 +1087,7 @@ def priority_line(p: PriorityItem, r: Report, s: Style) -> str:
     linked = linked_summary(p.linked, r, s)
     return " · ".join(
         [
-            f"{p.priority} (priority mismatch: {p.mismatch})"
-            if p.mismatch
-            else p.priority,
+            p.priority,
             f"{s.link(p.ref, p.url)} {s.text(shorten(p.title))}",
             f"owner: {s.text(p.owner)}",
             f"priority set {short_date(p.set_at, r)}",
@@ -1143,25 +1111,37 @@ def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
         (r.window, activity_lines(r, s)),
         (f"Needs action ({len(r.queue)})", capped(queue, r.max_items)),
     ]
-    if r.team:
+    if r.has_fix_targets:
+        lines = [priority_line(p, r, s) for p in r.priority_shown]
         sections.append(
-            (
-                f"Team issues without a priority ({len(r.team)})",
-                capped([queue_line(q, r, s) for q in r.team], r.max_items),
-            )
-        )
-    if r.priority_names:
-        lines = [priority_line(p, r, s) for p in r.priority]
-        sections.append(
-            (
-                f"{r.priority_names} issues by fix due date ({len(r.priority)})",
-                capped(lines, r.max_items) or [f"No open {r.priority_names} issues."],
-            )
+            (PRIORITY_TITLE, [priority_summary(r, s), *capped(lines, r.max_items)])
         )
     return sections
 
 
-ALL_CLEAR = "✅ Nothing is waiting on the team, and every P0/P1 fix is on track."
+PRIORITY_TITLE = "Fix deadlines"
+
+
+def priority_summary(r: Report, s: Style) -> str:
+    """For example "2 overdue · None due within 30 calendar days · 8 due later · View issues"."""
+    if not r.priority:
+        return "No open issues with a fix deadline."
+    if r.priority_within:
+        overdue = sum(p.status == BREACHED for p in r.priority_shown)
+        due = len(r.priority_shown) - overdue
+        within = plural(r.priority_within, "calendar day")
+        parts = [f"{overdue} overdue"] if overdue else []
+        parts.append(f"{due or 'None'} due within {within}")
+        if r.priority_later:
+            parts.append(f"{r.priority_later} due later")
+    else:
+        parts = [f"{len(r.priority)} open"]
+    query = f"is:issue is:open {r.priority_query}"
+    parts.append(s.link("View issues", search_url(r, "issues", query)))
+    return " · ".join(parts)
+
+
+ALL_CLEAR = "✅ Nothing is waiting on the team, and every fix is on track."
 
 
 def mrkdwn(text: str) -> dict:
@@ -1223,8 +1203,6 @@ def waiting_for(q: QueueItem) -> str:
 
 def queue_row(q: QueueItem, r: Report) -> list[dict]:
     kind = q.ref.split()[0]
-    if q.team:
-        kind = "Team PR" if kind == "PR" else "Team issue"
     due = short_date(q.due, r) if q.due else ""
     marks = status_marker(q.status) + ("🆕" if q.new else "")
     return [
@@ -1263,8 +1241,6 @@ def compact_linked(prs: tuple[LinkedPR, ...], merged_url: str = "") -> dict:
 
 def priority_row(p: PriorityItem, r: Report) -> list[dict]:
     priority = f"{status_marker(p.status)} {p.priority}".strip()
-    if p.mismatch:
-        priority += f" ⚠️ {p.mismatch}"
     return [
         raw_cell(priority),
         rich_cell(number_link(p.ref, p.url)),
@@ -1293,23 +1269,22 @@ PRIORITY_HEADER = (
     "Title",
     "Owner",
     "Fix due",
-    "Days left",
+    "Calendar days left",
     "Last team reply",
     "Linked PRs",
 )
 
 
 def table_blocks(r: Report, limit: int) -> list[dict]:
-    """The Needs action and P0/P1 tables, at most `limit` rows per group."""
+    """The Needs action and Fix deadlines tables, at most `limit` rows per group."""
     s = SLACK
-    team = f" + {plural(len(r.team), 'team issue')}" if r.team else ""
-    blocks = [mrkdwn(f"*Needs action ({len(r.queue)}{team})*")]
-    shown = (list(r.queue[:limit]) + list(r.team[:limit]))[:SLACK_TABLE_ROWS]
+    blocks = [mrkdwn(f"*Needs action ({len(r.queue)})*")]
+    shown = list(r.queue[: min(limit, SLACK_TABLE_ROWS)])
     if shown:
         blocks.append(table(QUEUE_HEADER, [queue_row(q, r) for q in shown], wrap=2))
     else:
         blocks.append(mrkdwn("Nothing needs action."))
-    hidden = len(r.queue) + len(r.team) - len(shown)
+    hidden = len(r.queue) - len(shown)
     if hidden:
         issues = search_url(r, "issues", "is:issue is:open")
         pulls = search_url(r, "pulls", "is:pr is:open")
@@ -1319,25 +1294,20 @@ def table_blocks(r: Report, limit: int) -> list[dict]:
                 f" · {s.link('open PRs', pulls)}"
             )
         )
-    if not r.priority_names:
+    if not r.has_fix_targets:
         return blocks
     blocks += [
         {"type": "divider"},
-        mrkdwn(
-            f"*{r.priority_names} on the board by fix due date ({len(r.priority)})*"
-        ),
+        mrkdwn(f"*{PRIORITY_TITLE}*"),
+        mrkdwn(priority_summary(r, s)),
     ]
     limit = min(limit, SLACK_TABLE_ROWS)
-    if r.priority:
-        rows = [priority_row(p, r) for p in r.priority[:limit]]
+    shown = r.priority_shown
+    if shown:
+        rows = [priority_row(p, r) for p in shown[:limit]]
         blocks.append(table(PRIORITY_HEADER, rows))
-    else:
-        blocks.append(mrkdwn(f"No open {r.priority_names} issues."))
-    if len(r.priority) > limit:
-        url = search_url(r, "issues", "is:issue is:open")
-        blocks.append(
-            mrkdwn(f"…and {len(r.priority) - limit} more. {s.link('Open issues', url)}")
-        )
+    if len(shown) > limit:
+        blocks.append(mrkdwn(f"…and {len(shown) - limit} more not shown."))
     return blocks
 
 
@@ -1357,13 +1327,16 @@ def table_chars(blocks: list[dict]) -> int:
     return sum(count(b["rows"]) for b in blocks if b["type"] == "table")
 
 
-def to_slack(r: Report) -> dict:
-    local = r.now.astimezone(r.tz)
-    header = f"📊 {r.title} — Daily Summary · {local:%a %b} {local.day}"
-    blocks: list[dict] = [
-        {"type": "header", "text": {"type": "plain_text", "text": header}},
-        {"type": "divider"},
-    ]
+def to_slack(r: Report, header: bool = True) -> dict:
+    """The digest as a Slack message; without `header` when the thread names it."""
+    blocks: list[dict] = []
+    if header:
+        local = r.now.astimezone(r.tz)
+        title = f"📊 {r.title} — Daily Summary · {local:%a %b} {local.day}"
+        blocks += [
+            {"type": "header", "text": {"type": "plain_text", "text": title}},
+            {"type": "divider"},
+        ]
     if not r.needs_attention:
         blocks.append(mrkdwn(ALL_CLEAR))
     blocks += [mrkdwn(slack_open_now(r)), mrkdwn(slack_activity(r))]
@@ -1372,7 +1345,22 @@ def to_slack(r: Report) -> dict:
     while limit > 1 and table_chars(tables) > SLACK_TABLE_LIMIT:
         limit -= 1
         tables = table_blocks(r, limit)
-    return {"text": r.heading, "blocks": blocks + tables}
+    blocks += tables
+    if r.on_call:
+        blocks += [{"type": "divider"}, mrkdwn(on_call_line(r, SLACK))]
+    return {"text": r.heading, "blocks": blocks}
+
+
+def on_call_line(r: Report, s: Style) -> str:
+    """For example "📟 On call: @Jane (until Mon Dec 14 08:00 PST)"."""
+    oc = r.on_call
+    assert oc is not None
+    who = f"<@{oc.slack_id}>" if s is SLACK and oc.slack_id else s.text(oc.name)
+    until = ""
+    if oc.until:
+        local = oc.until.astimezone(r.tz)
+        until = f" (until {slack_time(local)} {local:%Z})"
+    return f"📟 On call: {who}{until}"
 
 
 def to_markdown(r: Report) -> str:
@@ -1383,6 +1371,8 @@ def to_markdown(r: Report) -> str:
         out.append(f"### {heading}")
         out += [f"- {line}" for line in lines]
         out.append("")
+    if r.on_call:
+        out += [on_call_line(r, MARKDOWN), ""]
     return "\n".join(out)
 
 
@@ -1483,14 +1473,14 @@ MERGED_SEARCHES = 20
 def merged_links(
     client: GitHubClient, repo: str, r: Report
 ) -> tuple[tuple[str, str], ...]:
-    """(issue ref, link to its merged PRs) for the P0/P1 rows shown.
+    """(issue ref, link to its merged PRs) for the Fix deadlines rows shown.
 
     Falls back to the issue itself, which lists its linked PRs, when no search
     finds exactly the merged ones.
     """
     links = []
     searches = 0
-    for p in r.priority[: r.max_items]:
+    for p in r.priority_shown[: r.max_items]:
         merged = [x for x in p.linked if x.state == "merged"]
         if not merged:
             continue
@@ -1533,7 +1523,7 @@ def collect(
     queue: list[QueueItem] = []
     priority: list[PriorityItem] = []
     open_prs = drafts = 0
-    standing = {"team": 0, "awaiting": 0, "feedback": 0, "exempt": 0}
+    standing = {"awaiting": 0, "feedback": 0, "exempt": 0}
     for pr in client.paginate(f"/repos/{repo}/pulls", page):
         open_prs += 1
         if pr.get("draft"):
@@ -1541,9 +1531,6 @@ def collect(
             continue
         if cfg.is_exempt(login_of(pr)):
             standing["exempt"] += 1
-            continue
-        if cfg.is_team(login_of(pr)):
-            standing["team"] += 1
             continue
         acts = timeline(pr["number"], pull=True)
         item = evaluate_pr(pr, acts, cfg, now)
@@ -1603,13 +1590,143 @@ def post_slack(webhook_url: str, payload: dict) -> None:
             raise RuntimeError(f"Slack webhook returned HTTP {response.status}")
 
 
+class SlackClient:
+    """The few Slack Web API methods the digest uses, with a bot token."""
+
+    def __init__(self, token: str, api_url: str = "https://slack.com/api") -> None:
+        self.api_url = api_url.rstrip("/")
+        self.token = token
+
+    def call(self, method: str, payload: dict, read: bool = False) -> dict:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        url = f"{self.api_url}/{method}"
+        if read:
+            url += f"?{urllib.parse.urlencode(payload)}"
+            data = None
+        else:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            data = json.dumps(payload).encode()
+        request = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = json.load(response)
+        if not body.get("ok"):
+            needed = f" (needs {body['needed']})" if body.get("needed") else ""
+            raise RuntimeError(f"Slack {method} failed: {body.get('error')}{needed}")
+        return body
+
+
+# Most history pages read while looking for the thread; Slack returns up to 200
+# messages per page.
+THREAD_SEARCH_PAGES = 10
+
+
+def thread_title(cfg: Config, now: datetime) -> tuple[str, datetime | None]:
+    """The thread's title for `now`, and the earliest time its parent can be from.
+
+    "{date}" in the title starts a new thread each day, so only today's
+    messages are searched.
+    """
+    if "{date}" not in cfg.thread_title:
+        return cfg.thread_title, None
+    local = now.astimezone(cfg.calendar.tz)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return cfg.thread_title.replace("{date}", f"{local:%a %b} {local.day}"), start
+
+
+def find_thread(
+    slack: SlackClient, channel: str, text: str, bot_id: str, oldest: datetime | None
+) -> dict | None:
+    """This bot's top-level message `text` in `channel`, if there is one."""
+    params = {"channel": channel, "limit": "200"}
+    if oldest:
+        params["oldest"] = f"{oldest.timestamp():.6f}"
+    for _ in range(THREAD_SEARCH_PAGES):
+        page = slack.call("conversations.history", params, read=True)
+        for m in page.get("messages", []):
+            if m.get("bot_id") == bot_id and m.get("text") == text:
+                return m
+        cursor = page.get("response_metadata", {}).get("next_cursor")
+        if not cursor:
+            break
+        params["cursor"] = cursor
+    return None
+
+
+# Slack API failures: an `ok: false` reply, or a timeout, HTTP error, or bad body.
+SLACK_ERRORS = (RuntimeError, urllib.error.URLError, OSError, ValueError, KeyError)
+
+
+def post_in_thread(
+    slack: SlackClient, channel: str, cfg: Config, now: datetime, payload: dict
+) -> bool:
+    """Reply with `payload` in the digest thread, starting it if needed.
+
+    Returns whether a new thread was started.
+    """
+    title, oldest = thread_title(cfg, now)
+    text = slack_escape(title)
+    bot_id = slack.call("auth.test", {})["bot_id"]
+    parent = find_thread(slack, channel, text, bot_id, oldest)
+    if parent:
+        ts = parent["ts"]
+    else:
+        ts = slack.call("chat.postMessage", {"channel": channel, "text": text})["ts"]
+    slack.call("chat.postMessage", {**payload, "channel": channel, "thread_ts": ts})
+    return parent is None
+
+
+def fetch_on_call(
+    key: str, schedule: str, api_url: str = "https://api.pagerduty.com"
+) -> OnCall | None:
+    """Who is on call in `schedule` now, or None if nobody is."""
+    params = urllib.parse.urlencode(
+        [("schedule_ids[]", schedule), ("earliest", "true"), ("include[]", "users")]
+    )
+    request = urllib.request.Request(
+        f"{api_url.rstrip('/')}/oncalls?{params}",
+        headers={
+            "Accept": "application/vnd.pagerduty+json;version=2",
+            "Authorization": f"Token token={key}",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        oncalls = json.load(response).get("oncalls") or []
+    if not oncalls:
+        return None
+    # One entry per escalation policy level that uses the schedule.
+    first = min(oncalls, key=lambda o: o.get("escalation_level") or 1)
+    user = first["user"]
+    end = first.get("end")
+    return OnCall(
+        name=user.get("name") or user.get("summary", ""),
+        until=parse_time(end) if end else None,
+        email=user.get("email", ""),
+    )
+
+
+def find_on_call(key: str, schedule: str, slack: SlackClient | None) -> OnCall | None:
+    """The on-call person with their Slack ID, warning rather than failing."""
+    try:
+        on_call = fetch_on_call(key, schedule)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        print(f"::warning::Couldn't read the PagerDuty on-call: {e}")
+        return None
+    if on_call and on_call.email and slack:
+        try:
+            user = slack.call(
+                "users.lookupByEmail", {"email": on_call.email}, read=True
+            )["user"]
+            on_call = replace(on_call, slack_id=user["id"])
+        except SLACK_ERRORS as e:
+            print(f"::warning::Couldn't find the on-call person in Slack: {e}")
+    return on_call
+
+
 def status_line(r: Report) -> str:
     """The digest's counts, without any item or login."""
     parts = [f"{len(r.queue)} need action"]
-    if r.team:
-        parts.append(plural(len(r.team), "team issue"))
-    if r.priority_names:
-        parts.append(f"{len(r.priority)} {r.priority_names}")
+    if r.has_fix_targets:
+        parts.append(f"{len(r.priority)} with a fix deadline")
     return f"{r.heading}: {', '.join(parts)}"
 
 
@@ -1641,6 +1758,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     now = datetime.now(timezone.utc)
 
+    bot_token = os.environ.get("SLACK_BOT_TOKEN", "")
+    channel = os.environ.get("SLACK_CHANNEL_ID", "")
+    if bot_token and not channel and not args.dry_run:
+        print("SLACK_CHANNEL_ID must be set with SLACK_BOT_TOKEN.", file=sys.stderr)
+        return 2
+
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GITHUB_TOKEN", "")
     if not repo or not token:
@@ -1651,18 +1774,38 @@ def main(argv: list[str] | None = None) -> int:
     )
     server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     report = collect(client, repo, cfg, now, server_url)
+    slack = SlackClient(bot_token) if bot_token else None
+    pd_key = os.environ.get("PAGERDUTY_API_KEY", "")
+    schedule = os.environ.get("PAGERDUTY_SCHEDULE_ID", "")
+    if pd_key and schedule:
+        report = replace(report, on_call=find_on_call(pd_key, schedule, slack))
 
     webhook = os.environ.get("SLACK_WEBHOOK_URL", "")
     if args.dry_run:
         outcome = "Dry run: not posted to Slack."
     elif not report.needs_attention and not cfg.post_when_empty:
         outcome = "Nothing needs attention: not posted to Slack."
+    elif slack:
+        if cfg.thread_title:
+            payload = to_slack(report, header=False)
+            started = post_in_thread(slack, channel, cfg, now, payload)
+            title, _ = thread_title(cfg, now)
+            verb = "Started" if started else "Replied in"
+            outcome = f"{verb} the Slack thread {title!r}."
+        else:
+            slack.call("chat.postMessage", {**to_slack(report), "channel": channel})
+            outcome = "Posted to Slack."
     elif webhook:
+        if cfg.thread_title:
+            print("::warning::thread_title needs SLACK_BOT_TOKEN; posted unthreaded.")
         post_slack(webhook, to_slack(report))
         outcome = "Posted to Slack."
     else:
-        print("::warning::SLACK_WEBHOOK_URL is not set; the digest was not posted.")
-        outcome = "Not posted: SLACK_WEBHOOK_URL is not set."
+        print(
+            "::warning::Neither SLACK_BOT_TOKEN nor SLACK_WEBHOOK_URL is set; "
+            "the digest was not posted."
+        )
+        outcome = "Not posted: no Slack credentials are set."
 
     body = status_line(report) if in_actions else to_markdown(report)
     text = f"{body}\n\n{outcome}\n"
