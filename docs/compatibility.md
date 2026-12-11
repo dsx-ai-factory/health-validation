@@ -2,13 +2,13 @@
 
 Health Validation reads part of its GPU domain from a DCGM hostengine and the
 rest from NVML. This page says which DCGM releases and NVIDIA driver branches
-the checks depend on, separates what the `health-validation` binary needs from
-what the `collect` library and a catalog extension can need, and records which
-combinations have actually been validated.
+the checks depend on, and separates what the `health-validation` binary needs
+from what the `collect` library and a catalog extension can need.
 
 The requirements below come from this repository's code and from NVIDIA's DCGM
-and datacenter-driver documentation. They are not a tested guarantee: see
-[Validated combinations](#validated-combinations).
+and datacenter-driver documentation. Support is defined by the requirements
+documented on this page; Health Validation does not publish a matrix of tested
+DCGM and driver combinations.
 
 ## Two audiences, two requirements
 
@@ -181,21 +181,6 @@ NSCQ and NVSDM pairing), DCGM's
 
 NVIDIA lists only long term support and production branches. The NVML-backed
 checks follow whichever driver the node runs.
-
-## Validated combinations
-
-No DCGM release and driver branch pairing has been recorded as validated for
-Health Validation yet. Until it is, treat the tables above as the requirements
-the code and NVIDIA's documentation imply, not as a support commitment.
-
-A validation entry should record the DCGM hostengine release (`dcgmi --version`),
-the client library release, the driver version (`nvidia-smi`), the GPU model,
-the Health Validation release, and the result of `health-validation run` on the
-node, including any `skipped_checks` and UNKNOWN results.
-
-| DCGM hostengine | Driver | GPU | Health Validation | Result |
-|---|---|---|---|---|
-| | | | | |
 
 ## Related
 
