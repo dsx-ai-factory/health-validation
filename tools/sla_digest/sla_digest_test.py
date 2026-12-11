@@ -11,7 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -1220,6 +1220,8 @@ class FakeSlack:
     """Serves conversations.history in pages and records every post.
 
     A search bounded by `latest`, for last month's thread, gets `previous`.
+    Started threads, pins, and unpins are kept, so one instance can serve
+    several runs.
     """
 
     def __init__(
@@ -1247,18 +1249,33 @@ class FakeSlack:
                 "response_metadata": {"next_cursor": str(page + 1) if more else ""},
             }
         if method == "chat.postMessage":
-            return {"ok": True, "ts": f"{len(self.calls)}.000100"}
+            ts = f"{len(self.calls)}.000100"
+            if "thread_ts" not in payload:
+                parent = {"ts": ts, "text": payload["text"], "bot_id": self.bot_id}
+                self.pages[0].insert(0, parent)
+            return {"ok": True, "ts": ts}
         if method == "pins.add":
             if self.pin_error:
                 if isinstance(self.pin_error, Exception):
                     raise self.pin_error
                 raise RuntimeError(f"Slack pins.add failed: {self.pin_error}")
+            self._set_pinned(self.pages[0], payload, True)
             return {"ok": True}
         if method == "pins.remove":
             if self.unpin_error:
+                if isinstance(self.unpin_error, Exception):
+                    raise self.unpin_error
                 raise RuntimeError(f"Slack pins.remove failed: {self.unpin_error}")
+            self._set_pinned(self.previous, payload, False)
             return {"ok": True}
         raise AssertionError(method)
+
+    @staticmethod
+    def _set_pinned(messages, payload, pinned):
+        for m in messages:
+            if m["ts"] == payload["timestamp"]:
+                others = [c for c in m.get("pinned_to", []) if c != payload["channel"]]
+                m["pinned_to"] = others + [payload["channel"]] if pinned else others
 
     def posts(self):
         return [p for m, p in self.calls if m == "chat.postMessage"]
@@ -1374,13 +1391,16 @@ class ThreadTest(unittest.TestCase):
                     "::warning::Couldn't pin the Slack thread: ", out.getvalue()
                 )
 
+    def november(self, pinned=True):
+        """This bot's November thread, pinned in C1 unless `pinned` is False."""
+        title = ":thread: HV Digest · November 2026"
+        thread = {"ts": "8.1", "text": title, "bot_id": "B1"}
+        if pinned:
+            thread["pinned_to"] = ["C1"]
+        return [{"ts": "8.2", "text": title, "user": "U1", "pinned_to": ["C1"]}, thread]
+
     def test_a_new_thread_unpins_last_months(self):
-        november = ":thread: HV Digest · November 2026"
-        previous = [
-            {"ts": "8.2", "text": november, "user": "U1"},
-            {"ts": "8.1", "text": november, "bot_id": "B1"},
-        ]
-        slack = FakeSlack(previous=previous)
+        slack = FakeSlack(previous=self.november())
         self.assertTrue(
             sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
         )
@@ -1394,32 +1414,59 @@ class ThreadTest(unittest.TestCase):
         )
         self.assertEqual(slack.unpins(), [{"channel": "C1", "timestamp": "8.1"}])
 
-    def test_no_unpin_without_last_months_thread(self):
-        slack = FakeSlack()
-        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
-        self.assertEqual(len(slack.previous_searches()), 1)
-        self.assertEqual(slack.unpins(), [])
+    def test_no_unpin_when_last_months_thread_is_missing_or_unpinned(self):
+        for previous in ((), self.november(pinned=False)):
+            with self.subTest(len(previous)):
+                slack = FakeSlack(previous=previous)
+                sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+                self.assertEqual(len(slack.previous_searches()), 1)
+                self.assertEqual(slack.unpins(), [])
 
-    def test_replying_or_a_fixed_title_unpins_nothing(self):
+    def test_replying_still_unpins_last_months_thread(self):
         december = ":thread: HV Digest · December 2026"
         parent = {"ts": "9.1", "text": december, "bot_id": "B1", "pinned_to": ["C1"]}
-        november = [
-            {"ts": "8.1", "text": ":thread: HV Digest · November 2026", "bot_id": "B1"}
-        ]
-        slack = FakeSlack([[parent]], previous=november)
-        sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        slack = FakeSlack([[parent]], previous=self.november())
+        self.assertFalse(
+            sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+        )
+        self.assertEqual(slack.unpins(), [{"channel": "C1", "timestamp": "8.1"}])
+
+    def test_a_fixed_title_unpins_nothing(self):
         fixed = config(digest=dict(RAW_CONFIG["digest"], thread_title="HV Digest"))
+        slack = FakeSlack(previous=self.november())
         sd.post_in_thread(slack, "C1", fixed, self.now, self.payload)
         self.assertEqual(slack.previous_searches(), [])
         self.assertEqual(slack.unpins(), [])
 
+    def test_a_failed_unpin_is_retried_on_the_next_run(self):
+        slack = FakeSlack(
+            previous=self.november(),
+            unpin_error=TimeoutError("The read operation timed out"),
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(
+                sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
+            )
+        self.assertIn(
+            "::warning::Couldn't unpin last month's Slack thread", out.getvalue()
+        )
+
+        slack.unpin_error = ""
+        tomorrow = self.now + timedelta(days=1)
+        self.assertFalse(
+            sd.post_in_thread(slack, "C1", self.cfg, tomorrow, self.payload)
+        )
+        self.assertEqual(len(slack.unpins()), 2)
+        self.assertEqual(slack.previous[1]["pinned_to"], [])
+
+        # Once it is unpinned, later runs only look.
+        sd.post_in_thread(slack, "C1", self.cfg, tomorrow, self.payload)
+        self.assertEqual(len(slack.unpins()), 2)
+
     def test_unpinning_warns_only_on_real_failures(self):
-        november = [
-            {"ts": "8.1", "text": ":thread: HV Digest · November 2026", "bot_id": "B1"}
-        ]
         for error, warns in (("no_pin", False), ("missing_scope", True)):
             with self.subTest(error):
-                slack = FakeSlack(previous=november, unpin_error=error)
+                slack = FakeSlack(previous=self.november(), unpin_error=error)
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     sd.post_in_thread(slack, "C1", self.cfg, self.now, self.payload)
                 self.assertEqual(len(slack.posts()), 2)

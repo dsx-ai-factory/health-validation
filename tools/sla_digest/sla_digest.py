@@ -1676,7 +1676,7 @@ def unpin_previous(
     title, oldest = thread_title(cfg, start - timedelta(microseconds=1))
     try:
         parent = find_thread(slack, channel, slack_escape(title), bot_id, oldest, start)
-        if parent:
+        if parent and channel in parent.get("pinned_to", []):
             slack.call("pins.remove", {"channel": channel, "timestamp": parent["ts"]})
     except SLACK_ERRORS as e:
         if "failed: no_pin" not in str(e):
@@ -1688,8 +1688,8 @@ def post_in_thread(
 ) -> bool:
     """Reply with `payload` in the digest thread, starting and pinning it if needed.
 
-    A new month's thread replaces last month's pin. Returns whether a new
-    thread was started.
+    Each run also unpins last month's thread if it is still pinned, so a failed
+    unpin is retried the next day. Returns whether a new thread was started.
     """
     title, oldest = thread_title(cfg, now)
     text = slack_escape(title)
@@ -1703,7 +1703,7 @@ def post_in_thread(
     slack.call("chat.postMessage", {**payload, "channel": channel, "thread_ts": ts})
     if started or channel not in parent.get("pinned_to", []):
         pin(slack, channel, ts)
-    if started and oldest:
+    if oldest:
         unpin_previous(slack, channel, cfg, oldest, bot_id)
     return started
 
