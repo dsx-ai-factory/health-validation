@@ -24,8 +24,7 @@ business_days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 # everyone else's.
 users = []
 # Pull requests and issues by these accounts have no reply or prioritization
-# deadline and are left out of Needs action. Their P0/P1 issues still have fix
-# deadlines.
+# deadline and are left out of Needs action. Their prioritized issues still have fix deadlines.
 exempt_authors = ["dependabot[bot]"]
 # Comments matching any of these regular expressions are not a response.
 ignore_comment_patterns = ['^\s*/ok to test\b']
@@ -38,35 +37,32 @@ duration = 4
 unit = "business_days"
 due_soon = 2
 
-# Priority on an issue, measured from when the issue was opened. A priority
-# label or the organization's Priority issue field counts; when both are set
-# and disagree, the more urgent one applies and the mismatch is shown.
+# Priority on an issue, set through the organization's Priority issue field and
+# measured from when the issue was opened.
 [issue_priority]
-# Most urgent first.
-labels = ["priority/P0", "priority/P1", "priority/P2"]
 field = "Priority"
-# Any other field value is not a priority; the issue is listed as misprioritized
-# until it gets one of these.
-field_values = { Urgent = "priority/P0", High = "priority/P0", Medium = "priority/P1", Low = "priority/P2" }
+# Each level and the field values that set it, most urgent first. Any other
+# field value is not a priority; the issue is listed as misprioritized until it
+# gets one of these.
+levels = { "Urgent/High" = ["Urgent", "High"], Medium = ["Medium"], Low = ["Low"] }
 duration = 7
 unit = "calendar_days"
 due_soon = 2
 
 [issue_fix]
-# When the fix deadline starts: "label_applied" counts from when the priority
-# was last set, "opened" from when the issue was opened. For a priority set only
-# through the field, GitHub doesn't record which field changed, so the latest
-# change to any issue field is used.
-clock_starts = "label_applied"
+# When the fix deadline starts: "priority_set" counts from when the priority was
+# last set, "opened" from when the issue was opened. GitHub doesn't record which
+# field changed, so the latest change to any issue field is used.
+clock_starts = "priority_set"
 
-# Priorities not listed here, such as P2, have no fix deadline.
-[issue_fix.targets."priority/P0"]
+# Levels not listed here, such as Low, have no fix deadline.
+[issue_fix.targets."Urgent/High"]
 duration = 30
 unit = "calendar_days"
 due_soon = 7
 due_soon_unit = "calendar_days"
 
-[issue_fix.targets."priority/P1"]
+[issue_fix.targets.Medium]
 duration = 6
 unit = "months"
 due_soon = 30
@@ -76,7 +72,7 @@ due_soon_unit = "calendar_days"
 title = "Health Validation"
 post_when_empty = true
 max_items_per_section = 25
-# The P0/P1 section lists only issues whose fix deadline is at most this far
+# The Fix deadlines section lists only issues whose fix deadline is at most this far
 # away, plus overdue ones. Remove it to list all of them.
 priority_due_within = 30
 priority_due_within_unit = "calendar_days"

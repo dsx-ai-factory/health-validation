@@ -30,7 +30,7 @@ NO_REPLY = "No maintainer reply"
 NO_PRIORITY = "No priority"
 MISPRIORITIZED = "Misprioritized"
 
-# Linked pull requests listed per P0/P1 issue.
+# Linked pull requests listed per issue with a fix deadline.
 LINKED_LIMIT = 5
 
 # Slack rejects a message whose table cells add up to more than 10,000 characters
@@ -94,8 +94,10 @@ class Config:
     exempt_authors: frozenset[str]
     ignore_comment_patterns: tuple[re.Pattern[str], ...]
     pr_first_response: Target
-    priority_labels: tuple[str, ...]
+    # Most urgent first.
+    priority_levels: tuple[str, ...]
     priority_field: str
+    # Priority field value to the level it sets.
     field_priorities: dict[str, str]
     issue_priority: Target
     fix_clock_starts: str
@@ -103,7 +105,7 @@ class Config:
     title: str
     post_when_empty: bool
     max_items: int
-    # Calendar days ahead of today that P0/P1 fix deadlines are listed; 0 lists all.
+    # Calendar days ahead of today that fix deadlines are listed; 0 lists all.
     priority_due_within: int = 0
     # Title of the Slack thread the digest replies in; "" posts to the channel.
     thread_title: str = ""
@@ -132,14 +134,13 @@ class LinkedPR:
 
 @dataclass(frozen=True)
 class Activity:
-    kind: str  # comment, review, ready, label, field, xref
+    kind: str  # comment, review, ready, field, xref
     at: datetime
     login: str = ""
     association: str = ""
     bot: bool = False
     state: str = ""
     body: str = ""
-    label: str = ""
     linked: LinkedPR | None = None
 
 
@@ -177,7 +178,6 @@ class PriorityItem:
     status: str
     last_reply: datetime | None
     linked: tuple[LinkedPR, ...]
-    mismatch: str = ""
 
 
 @dataclass(frozen=True)
@@ -228,7 +228,8 @@ class Report:
     pr_counts: PRCounts
     exempt_logins: tuple[str, ...]
     queue: tuple[QueueItem, ...]
-    priority_names: str
+    # Whether any priority level has a fix deadline.
+    has_fix_targets: bool
     priority: tuple[PriorityItem, ...]
     activity: tuple[Tally, ...]
     max_items: int
@@ -237,7 +238,7 @@ class Report:
     # (issue ref, URL for exactly its merged PRs)
     merged_links: tuple[tuple[str, str], ...] = ()
     priority_within: int = 0
-    # Search qualifier for exactly the open P0/P1 issues, or "" if none is exact.
+    # Search qualifier for exactly the issues with a fix deadline.
     priority_query: str = ""
     on_call: OnCall | None = None
 
@@ -247,7 +248,7 @@ class Report:
 
     @property
     def priority_shown(self) -> tuple[PriorityItem, ...]:
-        """P0/P1 issues due within `priority_within` days, overdue ones included."""
+        """Fix deadlines within `priority_within` days, overdue ones included."""
         if not self.priority_within:
             return self.priority
         return tuple(
@@ -371,44 +372,39 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError("issue_priority: required")
     pr_target = _target(raw["pr_first_response"], "pr_first_response")
     ip = raw["issue_priority"]
-    priority_target = _target(
-        ip,
-        "issue_priority",
-        frozenset({"labels", "field", "field_values"}),
-    )
-    labels = _strings(ip.get("labels", []), "issue_priority.labels")
-    if not labels:
-        raise ConfigError("issue_priority.labels: expected at least one label")
+    priority_target = _target(ip, "issue_priority", frozenset({"field", "levels"}))
     field = ip.get("field", "")
-    if not isinstance(field, str):
-        raise ConfigError("issue_priority.field: expected a string")
-    field_values = ip.get("field_values", {})
-    if not isinstance(field_values, dict) or not all(
-        isinstance(v, str) for v in field_values.values()
-    ):
-        raise ConfigError("issue_priority.field_values: expected a table of labels")
-    for value, label in field_values.items():
-        if label not in labels:
-            raise ConfigError(
-                f"issue_priority.field_values.{value}: not one of issue_priority.labels"
-            )
-    if field_values and not field:
-        raise ConfigError("issue_priority.field: required with field_values")
+    if not isinstance(field, str) or not field:
+        raise ConfigError("issue_priority.field: expected the priority field's name")
+    levels_raw = ip.get("levels", {})
+    if not isinstance(levels_raw, dict) or not levels_raw:
+        raise ConfigError("issue_priority.levels: expected a table of levels")
+    field_priorities: dict[str, str] = {}
+    for level, values in levels_raw.items():
+        name = f"issue_priority.levels.{level}"
+        values = _strings(values, name)
+        if not values:
+            raise ConfigError(f"{name}: expected at least one field value")
+        for value in values:
+            if value in field_priorities:
+                raise ConfigError(f"{name}: {value} is already in another level")
+            field_priorities[value] = level
+    levels = tuple(levels_raw)
 
     fix = _table(raw, "issue_fix", {"clock_starts", "targets"})
-    clock_starts = fix.get("clock_starts", "label_applied")
-    if clock_starts not in ("label_applied", "opened"):
-        raise ConfigError("issue_fix.clock_starts: expected label_applied or opened")
+    clock_starts = fix.get("clock_starts", "priority_set")
+    if clock_starts not in ("priority_set", "opened"):
+        raise ConfigError("issue_fix.clock_starts: expected priority_set or opened")
     targets_raw = fix.get("targets", {})
     if not isinstance(targets_raw, dict):
         raise ConfigError("issue_fix.targets: expected a table")
     targets = {}
-    for label, value in targets_raw.items():
-        if label not in labels:
+    for level, value in targets_raw.items():
+        if level not in levels:
             raise ConfigError(
-                f"issue_fix.targets.{label}: not one of issue_priority.labels"
+                f"issue_fix.targets.{level}: not one of issue_priority.levels"
             )
-        targets[label] = _target(value, f"issue_fix.targets.{label}")
+        targets[level] = _target(value, f"issue_fix.targets.{level}")
 
     d = _table(
         raw,
@@ -428,7 +424,7 @@ def parse_config(raw: dict) -> Config:
     thread_title = d.get("thread_title", "")
     if not isinstance(thread_title, str):
         raise ConfigError("digest.thread_title: expected a string")
-    # "Calendar days left" in the P0/P1 table counts calendar days, so the window
+    # "Calendar days left" in the Fix deadlines table counts calendar days, so the window
     # must too.
     if d.get("priority_due_within_unit", "calendar_days") != "calendar_days":
         raise ConfigError('digest.priority_due_within_unit: expected "calendar_days"')
@@ -447,9 +443,9 @@ def parse_config(raw: dict) -> Config:
         ),
         ignore_comment_patterns=patterns,
         pr_first_response=pr_target,
-        priority_labels=labels,
+        priority_levels=levels,
         priority_field=field,
-        field_priorities=dict(field_values),
+        field_priorities=field_priorities,
         issue_priority=priority_target,
         fix_clock_starts=clock_starts,
         fix_targets=targets,
@@ -502,7 +498,6 @@ def linked_pr(source: dict, repo: str) -> LinkedPR | None:
 def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
     kinds = {
         "ready_for_review": "ready",
-        "labeled": "label",
         # These events do not say which field changed or to what.
         "issue_field_added": "field",
         "issue_field_changed": "field",
@@ -542,7 +537,6 @@ def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
                     at=parse_time(e["created_at"]),
                     login=actor.get("login", ""),
                     bot=is_bot(actor),
-                    label=(e.get("label") or {}).get("name", ""),
                 )
             )
     out.sort(key=lambda a: a.at)
@@ -636,12 +630,13 @@ def evaluate_pr(
 
 @dataclass(frozen=True)
 class IssuePriority:
-    label: str | None  # the priority label in effect, from a label or the field
-    from_field: bool = False
-    mismatch: str = ""  # set when the label and the field disagree
-    misprioritized: str = ""  # a field value that is not one of field_values
-    labeled: str | None = None  # the priority label on the issue, if any
+    level: str | None  # the level the priority field sets, if any
     field: str = ""  # the priority field value on the issue, if any
+
+    @property
+    def misprioritized(self) -> str:
+        """A field value that is not in any level."""
+        return self.field if self.level is None else ""
 
 
 def field_value(issue: dict, name: str) -> str:
@@ -652,31 +647,8 @@ def field_value(issue: dict, name: str) -> str:
 
 
 def issue_priority(issue: dict, cfg: Config) -> IssuePriority:
-    """The more urgent of the priority label and the priority field.
-
-    `priority_labels` is ordered most urgent first.
-    """
-    names = {label.get("name") for label in issue.get("labels") or []}
-    label = next((p for p in cfg.priority_labels if p in names), None)
-    value = field_value(issue, cfg.priority_field) if cfg.priority_field else ""
-    mapped = cfg.field_priorities.get(value)
-    mismatch = ""
-    if label and value and mapped != label:
-        mismatch = f"label {short_priority(label)}, field {value}"
-    found = [p for p in (label, mapped) if p]
-    best = min(found, key=cfg.priority_labels.index) if found else None
-    return IssuePriority(
-        label=best,
-        from_field=best is not None and best != label,
-        mismatch=mismatch,
-        misprioritized=value if best is None else "",
-        labeled=label,
-        field=value,
-    )
-
-
-def short_priority(label: str) -> str:
-    return label.rsplit("/", 1)[-1]
+    value = field_value(issue, cfg.priority_field)
+    return IssuePriority(level=cfg.field_priorities.get(value), field=value)
 
 
 def evaluate_issue(
@@ -684,7 +656,7 @@ def evaluate_issue(
 ) -> tuple[QueueItem | None, PriorityItem | None]:
     opened = parse_time(issue["created_at"])
     resolved = issue_priority(issue, cfg)
-    priority = resolved.label
+    priority = resolved.level
     linked = linked_prs(acts)
     open_prs = tuple(p for p in linked if p.is_open)
     owners = assignees(issue) or list(dict.fromkeys(p.author for p in open_prs))
@@ -718,17 +690,14 @@ def evaluate_issue(
     if target is None:
         return None, None
 
-    if resolved.from_field:
-        # GitHub doesn't record which field changed, so use the latest change to any field.
-        applied = [a.at for a in acts if a.kind == "field"]
-    else:
-        applied = [a.at for a in acts if a.kind == "label" and a.label == priority]
-    set_at = applied[-1] if applied else opened
-    start = set_at if cfg.fix_clock_starts == "label_applied" else opened
+    # GitHub doesn't record which field changed, so use the latest change to any field.
+    changed = [a.at for a in acts if a.kind == "field"]
+    set_at = changed[-1] if changed else opened
+    start = set_at if cfg.fix_clock_starts == "priority_set" else opened
     due = deadline(cfg.calendar, target, start)
     replies = maintainer_responses(acts, login_of(issue), cfg)
     return None, PriorityItem(
-        priority=short_priority(priority),
+        priority=priority,
         ref=ref,
         url=url,
         title=title,
@@ -738,7 +707,6 @@ def evaluate_issue(
         status=sla_status(cfg.calendar, target, due, now),
         last_reply=replies[-1].at if replies else None,
         linked=linked,
-        mismatch=resolved.mismatch,
     )
 
 
@@ -788,53 +756,24 @@ def field_qualifier(cfg: Config) -> str:
     return f"field.{search_term(cfg.priority_field.lower())}"
 
 
-def field_values_for(cfg: Config, label: str) -> list[str]:
-    return [v for v, mapped in cfg.field_priorities.items() if mapped == label]
+def field_values_for(cfg: Config, levels: Iterable[str]) -> list[str]:
+    wanted = set(levels)
+    return [v for v, level in cfg.field_priorities.items() if level in wanted]
 
 
-def priority_queries(
-    cfg: Config, priorities: list[IssuePriority]
-) -> list[tuple[str, str]]:
-    """A search qualifier per priority label that finds exactly the issues counted.
-
-    GitHub search mishandles OR across a label and a field, so a priority set
-    partly by label and partly by field gets no qualifier (and no link).
-    """
-    out = []
-    for label in cfg.priority_labels:
-        counted = [x.label == label for x in priorities]
-        values = field_values_for(cfg, label)
-        by_field = [x.field in values for x in priorities]
-        by_label = [x.labeled == label for x in priorities]
-        if values and counted == by_field:
-            qualifier = f"{field_qualifier(cfg)}:{','.join(map(search_term, values))}"
-        elif counted == by_label:
-            qualifier = f"label:{search_term(label)}"
-        else:
-            qualifier = ""
-        out.append((label, qualifier))
-    return out
+def field_query(cfg: Config, levels: Iterable[str]) -> str:
+    """A search qualifier for the issues at any of `levels`."""
+    values = ",".join(map(search_term, field_values_for(cfg, levels)))
+    return f"{field_qualifier(cfg)}:{values}"
 
 
-def fix_query(cfg: Config, priorities: list[IssuePriority]) -> str:
-    """A search qualifier for exactly the issues with a fix deadline, or ""."""
-    labels = [p for p in cfg.priority_labels if p in cfg.fix_targets]
-    counted = [x.label in labels for x in priorities]
-    values = [v for p in labels for v in field_values_for(cfg, p)]
-    if values and counted == [x.field in values for x in priorities]:
-        return f"{field_qualifier(cfg)}:{','.join(map(search_term, values))}"
-    if labels and counted == [x.labeled in labels for x in priorities]:
-        return f"label:{','.join(map(search_term, labels))}"
-    return ""
+def fix_levels(cfg: Config) -> list[str]:
+    return [p for p in cfg.priority_levels if p in cfg.fix_targets]
 
 
 def unset_query(cfg: Config) -> str:
-    """Issues with no priority label and no field value that maps to one."""
-    parts = [f"-label:{search_term(p)}" for p in cfg.priority_labels]
-    if cfg.field_priorities:
-        values = ",".join(map(search_term, cfg.field_priorities))
-        parts.append(f"-{field_qualifier(cfg)}:{values}")
-    return " ".join(parts)
+    """Issues whose priority field is empty or set to a value in no level."""
+    return f"-{field_query(cfg, cfg.priority_levels)}"
 
 
 ISSUES_CLOSED = "Issues closed"
@@ -861,12 +800,13 @@ def build_report(
     local = now.astimezone(cfg.calendar.tz)
     title = cfg.title or repo
     counts = [
-        (short_priority(p), sum(x.label == p for x in priorities), qualifier)
-        for p, qualifier in priority_queries(cfg, priorities)
+        (p, sum(x.level == p for x in priorities), field_query(cfg, [p]))
+        for p in cfg.priority_levels
     ]
     counts.append(
-        ("no priority", sum(x.label is None for x in priorities), unset_query(cfg))
+        ("no priority", sum(x.level is None for x in priorities), unset_query(cfg))
     )
+    with_deadline = fix_levels(cfg)
 
     def queue_order(q: QueueItem) -> tuple:
         return (q.due is None, q.due or q.entered, q.entered)
@@ -889,14 +829,12 @@ def build_report(
         pr_counts=pr_counts,
         exempt_logins=tuple(sorted(cfg.exempt_authors)),
         queue=tuple(waiting),
-        priority_names="/".join(
-            short_priority(p) for p in cfg.priority_labels if p in cfg.fix_targets
-        ),
+        has_fix_targets=bool(with_deadline),
         priority=tuple(sorted(priority, key=lambda p: p.due)),
         activity=tuple(activity),
         max_items=cfg.max_items,
         priority_within=cfg.priority_due_within,
-        priority_query=fix_query(cfg, priorities),
+        priority_query=field_query(cfg, with_deadline) if with_deadline else "",
     )
 
 
@@ -1149,9 +1087,7 @@ def priority_line(p: PriorityItem, r: Report, s: Style) -> str:
     linked = linked_summary(p.linked, r, s)
     return " · ".join(
         [
-            f"{p.priority} (priority mismatch: {p.mismatch})"
-            if p.mismatch
-            else p.priority,
+            p.priority,
             f"{s.link(p.ref, p.url)} {s.text(shorten(p.title))}",
             f"owner: {s.text(p.owner)}",
             f"priority set {short_date(p.set_at, r)}",
@@ -1175,22 +1111,21 @@ def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
         (r.window, activity_lines(r, s)),
         (f"Needs action ({len(r.queue)})", capped(queue, r.max_items)),
     ]
-    if r.priority_names:
+    if r.has_fix_targets:
         lines = [priority_line(p, r, s) for p in r.priority_shown]
         sections.append(
-            (priority_title(r), [priority_summary(r, s), *capped(lines, r.max_items)])
+            (PRIORITY_TITLE, [priority_summary(r, s), *capped(lines, r.max_items)])
         )
     return sections
 
 
-def priority_title(r: Report) -> str:
-    return f"{r.priority_names} deadlines"
+PRIORITY_TITLE = "Fix deadlines"
 
 
 def priority_summary(r: Report, s: Style) -> str:
     """For example "None due within 30 days · 8 due later · View issues"."""
     if not r.priority:
-        return f"No open {r.priority_names} issues."
+        return "No open issues with a fix deadline."
     if r.priority_within:
         due = len(r.priority_shown)
         within = plural(r.priority_within, "calendar day")
@@ -1199,12 +1134,12 @@ def priority_summary(r: Report, s: Style) -> str:
             parts.append(f"{r.priority_later} due later")
     else:
         parts = [f"{len(r.priority)} open"]
-    query = f"is:issue is:open {r.priority_query}".strip()
+    query = f"is:issue is:open {r.priority_query}"
     parts.append(s.link("View issues", search_url(r, "issues", query)))
     return " · ".join(parts)
 
 
-ALL_CLEAR = "✅ Nothing is waiting on the team, and every P0/P1 fix is on track."
+ALL_CLEAR = "✅ Nothing is waiting on the team, and every fix is on track."
 
 
 def mrkdwn(text: str) -> dict:
@@ -1304,8 +1239,6 @@ def compact_linked(prs: tuple[LinkedPR, ...], merged_url: str = "") -> dict:
 
 def priority_row(p: PriorityItem, r: Report) -> list[dict]:
     priority = f"{status_marker(p.status)} {p.priority}".strip()
-    if p.mismatch:
-        priority += f" ⚠️ {p.mismatch}"
     return [
         raw_cell(priority),
         rich_cell(number_link(p.ref, p.url)),
@@ -1341,7 +1274,7 @@ PRIORITY_HEADER = (
 
 
 def table_blocks(r: Report, limit: int) -> list[dict]:
-    """The Needs action and P0/P1 tables, at most `limit` rows per group."""
+    """The Needs action and Fix deadlines tables, at most `limit` rows per group."""
     s = SLACK
     blocks = [mrkdwn(f"*Needs action ({len(r.queue)})*")]
     shown = list(r.queue[: min(limit, SLACK_TABLE_ROWS)])
@@ -1359,11 +1292,11 @@ def table_blocks(r: Report, limit: int) -> list[dict]:
                 f" · {s.link('open PRs', pulls)}"
             )
         )
-    if not r.priority_names:
+    if not r.has_fix_targets:
         return blocks
     blocks += [
         {"type": "divider"},
-        mrkdwn(f"*{priority_title(r)}*"),
+        mrkdwn(f"*{PRIORITY_TITLE}*"),
         mrkdwn(priority_summary(r, s)),
     ]
     limit = min(limit, SLACK_TABLE_ROWS)
@@ -1535,7 +1468,7 @@ MERGED_SEARCHES = 20
 def merged_links(
     client: GitHubClient, repo: str, r: Report
 ) -> tuple[tuple[str, str], ...]:
-    """(issue ref, link to its merged PRs) for the P0/P1 rows shown.
+    """(issue ref, link to its merged PRs) for the Fix deadlines rows shown.
 
     Falls back to the issue itself, which lists its linked PRs, when no search
     finds exactly the merged ones.
@@ -1801,8 +1734,8 @@ def find_on_call(key: str, schedule: str, slack: SlackClient | None) -> OnCall |
 def status_line(r: Report) -> str:
     """The digest's counts, without any item or login."""
     parts = [f"{len(r.queue)} need action"]
-    if r.priority_names:
-        parts.append(f"{len(r.priority)} {r.priority_names}")
+    if r.has_fix_targets:
+        parts.append(f"{len(r.priority)} with a fix deadline")
     return f"{r.heading}: {', '.join(parts)}"
 
 

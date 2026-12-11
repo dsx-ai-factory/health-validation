@@ -32,23 +32,21 @@ RAW_CONFIG = {
     },
     "pr_first_response": {"duration": 4, "unit": "business_days", "due_soon": 1},
     "issue_priority": {
-        "labels": ["priority/P0", "priority/P1", "priority/P2"],
         "field": "Priority",
-        "field_values": {
-            "Urgent": "priority/P0",
-            "High": "priority/P0",
-            "Medium": "priority/P1",
-            "Low": "priority/P2",
+        "levels": {
+            "Urgent/High": ["Urgent", "High"],
+            "Medium": ["Medium"],
+            "Low": ["Low"],
         },
         "duration": 7,
         "unit": "calendar_days",
         "due_soon": 2,
     },
     "issue_fix": {
-        "clock_starts": "label_applied",
+        "clock_starts": "priority_set",
         "targets": {
-            "priority/P0": {"duration": 30, "unit": "calendar_days", "due_soon": 7},
-            "priority/P1": {
+            "Urgent/High": {"duration": 30, "unit": "calendar_days", "due_soon": 7},
+            "Medium": {
                 "duration": 6,
                 "unit": "months",
                 "due_soon": 30,
@@ -110,8 +108,8 @@ def actor_event(event: str, login: str, at: datetime, **extra) -> dict:
     return {"event": event, "created_at": iso(at), "actor": user(login), **extra}
 
 
-def labeled(label: str, at: datetime) -> dict:
-    return actor_event("labeled", "maint", at, label={"name": label})
+def field_changed(at: datetime) -> dict:
+    return actor_event("issue_field_changed", "maint", at)
 
 
 def priority_field(value: str, name: str = "Priority") -> list[dict]:
@@ -169,7 +167,7 @@ def pr(number: int = 1, opened: datetime = pt(2026, 11, 16, 10), **extra) -> dic
 
 
 def issue(
-    number: int = 10, opened: datetime = pt(2026, 11, 10, 10), labels=(), **extra
+    number: int = 10, opened: datetime = pt(2026, 11, 10, 10), priority="", **extra
 ) -> dict:
     return {
         "number": number,
@@ -177,8 +175,9 @@ def issue(
         "title": f"[Bug]: problem {number}",
         "created_at": iso(opened),
         "user": user("reporter"),
-        "labels": [{"name": label} for label in labels],
+        "labels": [],
         "assignees": [],
+        "issue_field_values": priority_field(priority) if priority else [],
         **extra,
     }
 
@@ -349,9 +348,7 @@ class IssueTest(unittest.TestCase):
         replied, _ = evaluate_issue(issue(), [comment("maint", pt(2026, 11, 11))], now)
         self.assertFalse(replied.no_reply)
         self.assertEqual(sd.waiting_for(replied), "Priority")
-        unknown, _ = evaluate_issue(
-            issue(issue_field_values=priority_field("Someday")), [], now
-        )
+        unknown, _ = evaluate_issue(issue(priority="Someday"), [], now)
         self.assertEqual(sd.waiting_for(unknown), "Fix priority + first reply")
 
     def test_team_issues_have_the_same_deadlines(self):
@@ -363,103 +360,66 @@ class IssueTest(unittest.TestCase):
                 self.assertEqual(q.status, sd.BREACHED)
                 self.assertTrue(q.no_reply)
 
-    def test_p2_has_no_fix_commitment(self):
+    def test_low_has_no_fix_commitment(self):
         self.assertEqual(
-            evaluate_issue(issue(labels=["priority/P2"]), [], pt(2027, 6, 1)),
-            (None, None),
+            evaluate_issue(issue(priority="Low"), [], pt(2027, 6, 1)), (None, None)
         )
 
-    def test_p0_clock_starts_when_labeled(self):
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["bug", "priority/P0"])
+    def test_fix_clock_starts_when_the_priority_is_set(self):
+        i = issue(opened=pt(2026, 9, 1, 10), priority="High")
         events = [
-            labeled("priority/P0", pt(2026, 10, 1, 10)),
+            actor_event("issue_field_added", "maint", pt(2026, 9, 20, 10)),
+            field_changed(pt(2026, 10, 1, 10)),
             comment("maint", pt(2026, 10, 2, 9)),
             comment("reporter", pt(2026, 10, 3, 9)),
         ]
         q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
         self.assertIsNone(q)
-        self.assertEqual(p.priority, "P0")
+        self.assertEqual(p.priority, "Urgent/High")
         self.assertEqual(p.set_at, pt(2026, 10, 1, 10))
         self.assertEqual(p.due, pt(2026, 10, 31, 10))
         self.assertEqual(p.status, sd.BREACHED)
         self.assertEqual(p.last_reply, pt(2026, 10, 2, 9))
 
-    def test_priority_field_counts_like_a_label(self):
-        i = issue(
-            opened=pt(2026, 9, 1, 10), issue_field_values=priority_field("Medium")
-        )
-        events = [
-            actor_event("issue_field_added", "maint", pt(2026, 10, 1, 10)),
-            actor_event("issue_field_changed", "maint", pt(2026, 10, 5, 10)),
-        ]
-        q, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertIsNone(q)
-        self.assertEqual(p.priority, "P1")
-        self.assertEqual(p.set_at, pt(2026, 10, 5, 10))
-        self.assertEqual(p.mismatch, "")
-        low = issue(issue_field_values=priority_field("Low"))
-        self.assertEqual(evaluate_issue(low, [], pt(2026, 11, 17)), (None, None))
+    def test_field_values_share_a_level(self):
+        for value in ("Urgent", "High"):
+            with self.subTest(value):
+                _, p = evaluate_issue(issue(priority=value), [], pt(2026, 11, 12))
+                self.assertEqual(p.priority, "Urgent/High")
+        _, p = evaluate_issue(issue(priority="Medium"), [], pt(2026, 11, 12))
+        self.assertEqual(p.priority, "Medium")
+
+    def test_labels_and_other_fields_are_not_a_priority(self):
+        labeled = issue(labels=[{"name": "priority/P0"}])
         other = issue(issue_field_values=priority_field("High", name="Effort"))
-        self.assertEqual(
-            evaluate_issue(other, [], pt(2026, 11, 12))[0].missing, sd.NO_PRIORITY
-        )
-
-    def test_label_and_field_disagree(self):
-        i = issue(
-            opened=pt(2026, 9, 1, 10),
-            labels=["priority/P1"],
-            issue_field_values=priority_field("High"),
-        )
-        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11))
-        self.assertEqual(p.priority, "P0")
-        self.assertEqual(p.mismatch, "label P1, field High")
-        i = issue(labels=["priority/P1"], issue_field_values=priority_field("Low"))
-        events = [labeled("priority/P1", pt(2026, 11, 11))]
-        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
-        self.assertEqual((p.priority, p.set_at), ("P1", pt(2026, 11, 11)))
-        self.assertEqual(p.mismatch, "label P1, field Low")
-        rows = sd.to_slack(report(priority=[p]))["blocks"]
-        self.assertEqual(
-            cell_texts(tables(rows)[-1]["rows"][1])[0], "P1 ⚠️ label P1, field Low"
-        )
-
-    def test_urgent_is_p0(self):
-        _, p = evaluate_issue(
-            issue(issue_field_values=priority_field("Urgent")), [], pt(2026, 11, 12)
-        )
-        self.assertEqual((p.priority, p.mismatch), ("P0", ""))
+        for i in (labeled, other):
+            q, _ = evaluate_issue(i, [], pt(2026, 11, 12))
+            self.assertEqual(q.missing, sd.NO_PRIORITY)
 
     def test_unknown_field_value_is_misprioritized(self):
-        i = issue(issue_field_values=priority_field("Someday"))
+        i = issue(priority="Someday")
         q, p = evaluate_issue(i, [], pt(2026, 11, 12, 11))
         self.assertIsNone(p)
         self.assertEqual(q.missing, "Misprioritized (Someday)")
         self.assertEqual(q.due, pt(2026, 11, 17, 10))
         row = cell_texts(tables(sd.to_slack(report([q]))["blocks"])[0]["rows"][1])
         self.assertEqual(row[3], "Fix priority + first reply")
-        labeled_too = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("Someday")
-        )
-        _, p = evaluate_issue(labeled_too, [], pt(2026, 11, 12, 11))
-        self.assertEqual((p.priority, p.mismatch), ("P1", "label P1, field Someday"))
 
-    def test_p0_clock_can_start_when_opened(self):
+    def test_fix_clock_can_start_when_opened(self):
         raw_fix = copy.deepcopy(RAW_CONFIG["issue_fix"])
         raw_fix["clock_starts"] = "opened"
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P0"])
-        _, p = evaluate_issue(i, [], pt(2026, 11, 17, 11), config(issue_fix=raw_fix))
+        i = issue(opened=pt(2026, 9, 1, 10), priority="Urgent")
+        events = [field_changed(pt(2026, 10, 1, 10))]
+        cfg = config(issue_fix=raw_fix)
+        _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11), cfg)
         self.assertEqual(p.due, pt(2026, 10, 1, 10))
 
-    def test_p1_months_with_day_warning(self):
-        i = issue(opened=pt(2026, 5, 1, 10), labels=["priority/P1"])
-        events = [labeled("priority/P1", pt(2026, 6, 1, 10))]
+    def test_medium_months_with_day_warning(self):
+        i = issue(opened=pt(2026, 5, 1, 10), priority="Medium")
+        events = [field_changed(pt(2026, 6, 1, 10))]
         _, p = evaluate_issue(i, events, pt(2026, 11, 17, 11))
         self.assertEqual((p.due, p.status), (pt(2026, 12, 1, 10), sd.DUE_SOON))
         self.assertEqual(evaluate_issue(i, events, pt(2026, 10, 17, 11))[1].status, "")
-
-    def test_highest_listed_priority_wins(self):
-        i = issue(opened=pt(2026, 9, 1, 10), labels=["priority/P2", "priority/P0"])
-        self.assertEqual(evaluate_issue(i, [], pt(2026, 11, 17, 11))[1].priority, "P0")
 
     def test_linked_prs(self):
         events = [
@@ -478,7 +438,7 @@ class IssueTest(unittest.TestCase):
         self.assertEqual(q.open_prs[0].comments, 4)
         self.assertEqual(q.owner, "fixer")
 
-        i = issue(labels=["priority/P1"], assignees=[user("owner")])
+        i = issue(priority="Medium", assignees=[user("owner")])
         _, p = evaluate_issue(i, events, pt(2026, 11, 14))
         self.assertEqual(
             [(x.number, x.state) for x in p.linked], [(5, "merged"), (7, "open")]
@@ -502,7 +462,7 @@ def queued(n: int, due: datetime | None, entered: datetime, **extra) -> sd.Queue
 
 def prioritized(n: int, due: datetime, **extra) -> sd.PriorityItem:
     fields = dict(
-        priority="P1",
+        priority="Medium",
         ref=f"Issue #{n}",
         url=f"https://github.com/o/r/issues/{n}",
         title=f"problem {n}",
@@ -533,10 +493,7 @@ def report(
         now,
         start,
         window,
-        [
-            sd.IssuePriority(label=p, labeled=p)
-            for p in ("priority/P1", "priority/P2", "priority/P2", None)
-        ],
+        [sd.IssuePriority(level=p) for p in ("Medium", "Low", "Low", None)],
         19,
         5,
         list(queue),
@@ -546,9 +503,9 @@ def report(
     )
 
 
-P0_P1_URL = (
+FIX_URL = (
     "https://github.com/o/r/issues?q="
-    "is%3Aissue+is%3Aopen+label%3Apriority%2FP0%2Cpriority%2FP1"
+    "is%3Aissue+is%3Aopen+field.priority%3AUrgent%2CHigh%2CMedium"
 )
 
 
@@ -584,29 +541,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(blocks[1], {"type": "divider"})
         self.assertEqual(blocks[2]["text"]["text"], sd.ALL_CLEAR)
         self.assertIn("- Nothing needs action.", sd.to_markdown(r))
-        self.assertIn("- No open P0/P1 issues.", sd.to_markdown(r))
+        self.assertIn("- No open issues with a fix deadline.", sd.to_markdown(r))
 
-    def test_priority_links_only_when_exact(self):
+    def test_priority_queries(self):
         cfg = config()
-
-        def queries(*issues):
-            resolved = [sd.issue_priority(i, cfg) for i in issues]
-            return dict(sd.priority_queries(cfg, resolved))
-
-        medium = issue(issue_field_values=priority_field("Medium"))
-        both = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("Medium")
+        self.assertEqual(
+            sd.field_query(cfg, ["Urgent/High"]), "field.priority:Urgent,High"
         )
-        label_only = issue(labels=["priority/P1"])
-        self.assertEqual(queries(medium, both)["priority/P1"], "field.priority:Medium")
-        self.assertEqual(queries(label_only)["priority/P1"], "label:priority/P1")
-        self.assertEqual(queries(medium, label_only)["priority/P1"], "")
-        # Label P1 with field High counts as P0, so neither P1 query is exact.
-        higher = issue(
-            labels=["priority/P1"], issue_field_values=priority_field("High")
+        self.assertEqual(
+            sd.field_query(cfg, sd.fix_levels(cfg)),
+            "field.priority:Urgent,High,Medium",
         )
-        self.assertEqual(queries(higher)["priority/P0"], "field.priority:Urgent,High")
-        self.assertEqual(queries(higher, label_only)["priority/P1"], "")
+        self.assertEqual(sd.unset_query(cfg), "-field.priority:Urgent,High,Medium,Low")
+        self.assertEqual(report().priority_query, "field.priority:Urgent,High,Medium")
 
     def test_far_off_priority_is_not_attention(self):
         self.assertFalse(
@@ -629,11 +576,11 @@ class ReportTest(unittest.TestCase):
         pulls = "https://github.com/o/r/pulls?q=is%3Apr+is%3Aopen"
         self.assertIn(
             f"- [Issues 4]({issues}) ("
-            f"[P0 0]({issues}+field.priority%3AUrgent%2CHigh) · "
-            f"[P1 1]({issues}+label%3Apriority%2FP1) · "
-            f"[P2 2]({issues}+label%3Apriority%2FP2) · "
-            f"[no priority 1]({issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
+            f"[Urgent/High 0]({issues}+field.priority%3AUrgent%2CHigh) · "
+            f"[Medium 1]({issues}+field.priority%3AMedium) · "
+            f"[Low 2]({issues}+field.priority%3ALow) · "
+            f"[no priority 1]({issues}"
+            "+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow)) · "
             f"[PRs 19]({pulls}) ([5 drafts]({pulls}+is%3Adraft) · "
             f"[14 ready for review]({pulls}+-is%3Adraft): 8 awaiting first reply · "
             "6 with reviewer feedback) · Total 23",
@@ -700,11 +647,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             texts[0],
             "*Open now: 23*\n"
-            f"*<{issues}|4 issues>*  ·  🔴 <{issues}+field.priority%3AUrgent%2CHigh|0 P0>  ·  "
-            f"🟠 <{issues}+label%3Apriority%2FP1|1 P1>  ·  "
-            f"🟡 <{issues}+label%3Apriority%2FP2|2 P2>  ·  "
-            f"⚪ <{issues}+-label%3Apriority%2FP0+-label%3Apriority%2FP1"
-            "+-label%3Apriority%2FP2+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
+            f"*<{issues}|4 issues>*  ·  "
+            f"🔴 <{issues}+field.priority%3AUrgent%2CHigh|0 Urgent/High>  ·  "
+            f"🟠 <{issues}+field.priority%3AMedium|1 Medium>  ·  "
+            f"🟡 <{issues}+field.priority%3ALow|2 Low>  ·  "
+            f"⚪ <{issues}+-field.priority%3AUrgent%2CHigh%2CMedium%2CLow"
             "|1 not prioritized>\n"
             f"*<{pulls}|19 PRs>*  ·  📝 <{pulls}+is%3Adraft|5 drafts>  ·  "
             f"👀 <{pulls}+-is%3Adraft|14 ready for review>",
@@ -790,7 +737,7 @@ class ReportTest(unittest.TestCase):
         p = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
         markdown = sd.to_markdown(report(priority=[p]))
         self.assertIn(
-            "- P1 · [Issue #226](https://github.com/o/r/issues/226) problem 226 · "
+            "- Medium · [Issue #226](https://github.com/o/r/issues/226) problem 226 · "
             "owner: owner · priority set 10-27 · fix due 2027-04-27 (154 days left) · "
             "last team reply 10-23 · linked PRs: [PR #20](u20) (open, 3 comments, "
             "last activity 09-01), [PR #6](u6) (merged, 1 comment, last activity 10-06), "
@@ -809,14 +756,14 @@ class ReportTest(unittest.TestCase):
         far = prioritized(226, pt(2027, 4, 27, 9), linked=linked)
         late = prioritized(3, pt(2026, 11, 21, 9), status=sd.BREACHED, last_reply=None)
         blocks = sd.to_slack(report(priority=[far, late]))["blocks"]
-        self.assertIn(sd.mrkdwn("*P0/P1 deadlines*"), blocks)
-        self.assertIn(sd.mrkdwn(f"2 open · <{P0_P1_URL}|View issues>"), blocks)
+        self.assertIn(sd.mrkdwn("*Fix deadlines*"), blocks)
+        self.assertIn(sd.mrkdwn(f"2 open · <{FIX_URL}|View issues>"), blocks)
         rows = [cell_texts(row) for row in tables(blocks)[-1]["rows"]]
         self.assertEqual(rows[0], list(sd.PRIORITY_HEADER))
         self.assertEqual(
             rows[1],
             [
-                "🔴 P1",
+                "🔴 Medium",
                 "#3 <https://github.com/o/r/issues/3>",
                 "problem 3",
                 "owner",
@@ -829,7 +776,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             rows[2],
             [
-                "P1",
+                "Medium",
                 "#226 <https://github.com/o/r/issues/226>",
                 "problem 226",
                 "owner",
@@ -844,7 +791,7 @@ class ReportTest(unittest.TestCase):
         blocks = sd.to_slack(report())["blocks"]
         self.assertEqual(tables(blocks), [])
         self.assertIn(sd.mrkdwn("Nothing needs action."), blocks)
-        self.assertIn(sd.mrkdwn("No open P0/P1 issues."), blocks)
+        self.assertIn(sd.mrkdwn("No open issues with a fix deadline."), blocks)
 
     def test_priority_due_within(self):
         cfg = config(digest=dict(RAW_CONFIG["digest"], priority_due_within=30))
@@ -855,10 +802,10 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(r.priority_shown, (late, edge))
 
         blocks = sd.to_slack(r)["blocks"]
-        self.assertIn(sd.mrkdwn("*P0/P1 deadlines*"), blocks)
+        self.assertIn(sd.mrkdwn("*Fix deadlines*"), blocks)
         self.assertIn(
             sd.mrkdwn(
-                f"2 due within 30 calendar days · 1 due later · <{P0_P1_URL}|View issues>"
+                f"2 due within 30 calendar days · 1 due later · <{FIX_URL}|View issues>"
             ),
             blocks,
         )
@@ -867,8 +814,8 @@ class ReportTest(unittest.TestCase):
 
         markdown = sd.to_markdown(r)
         self.assertIn(
-            "### P0/P1 deadlines\n"
-            f"- 2 due within 30 calendar days · 1 due later · [View issues]({P0_P1_URL})\n",
+            "### Fix deadlines\n"
+            f"- 2 due within 30 calendar days · 1 due later · [View issues]({FIX_URL})\n",
             markdown,
         )
         self.assertNotIn("Issue #2]", markdown)
@@ -880,40 +827,18 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(r.needs_attention)
         blocks = sd.to_slack(r)["blocks"]
         summary = (
-            f"None due within 7 calendar days · 1 due later · <{P0_P1_URL}|View issues>"
+            f"None due within 7 calendar days · 1 due later · <{FIX_URL}|View issues>"
         )
         self.assertIn(sd.mrkdwn(summary), blocks)
         self.assertEqual(len(tables(blocks)), 0)
         self.assertIn(
-            f"- None due within 7 calendar days · 1 due later · [View issues]({P0_P1_URL})",
+            f"- None due within 7 calendar days · 1 due later · [View issues]({FIX_URL})",
             sd.to_markdown(r),
         )
 
         # A hidden issue that is already due soon still counts against all clear.
         r = report(priority=[dataclasses.replace(far, status=sd.DUE_SOON)], cfg=cfg)
         self.assertTrue(r.needs_attention)
-
-    def test_fix_query_finds_exactly_the_issues_with_deadlines(self):
-        cfg = config()
-        P0, P1, P2 = "priority/P0", "priority/P1", "priority/P2"
-        by_field = [
-            sd.IssuePriority(label=P0, field="High"),
-            sd.IssuePriority(label=P1, field="Medium"),
-            sd.IssuePriority(label=P2, field="Low"),
-        ]
-        self.assertEqual(
-            sd.fix_query(cfg, by_field), "field.priority:Urgent,High,Medium"
-        )
-        by_label = [
-            sd.IssuePriority(label=P1, labeled=P1),
-            sd.IssuePriority(label=None),
-        ]
-        self.assertEqual(sd.fix_query(cfg, by_label), "label:priority/P0,priority/P1")
-        mixed = [
-            sd.IssuePriority(label=P0, labeled=P0),
-            sd.IssuePriority(label=P1, field="Medium"),
-        ]
-        self.assertEqual(sd.fix_query(cfg, mixed), "")
 
     def test_priority_due_within_unit_is_calendar_days(self):
         digest = dict(RAW_CONFIG["digest"], priority_due_within=30)
@@ -1102,14 +1027,14 @@ class CollectTest(unittest.TestCase):
             pulls=[pr(1, opened=pt(2026, 11, 21)), pr(2, draft=True), pr(3)],
             issues=[
                 issue(10),
-                issue(11, pt(2026, 9, 1, 10), ["priority/P0"]),
-                issue(12, labels=["priority/P2"]),
+                issue(11, pt(2026, 9, 1, 10), "Urgent"),
+                issue(12, priority="Low"),
                 {**issue(1), "pull_request": {}},
             ],
             timelines={
                 3: [comment("maint", pt(2026, 11, 21))],
-                11: [labeled("priority/P0", pt(2026, 10, 1, 10))],
-                12: [labeled("priority/P2", pt(2026, 11, 22))],
+                11: [field_changed(pt(2026, 10, 1, 10))],
+                12: [field_changed(pt(2026, 11, 22))],
             },
             results={"is:merged": [search_item(300), search_item(301)]},
         )
@@ -1141,7 +1066,7 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(r.pr_counts, sd.PRCounts(awaiting=1, feedback=1))
         self.assertEqual(
             [(name, n) for name, n, _ in r.issue_counts],
-            [("P0", 1), ("P1", 0), ("P2", 1), ("no priority", 1)],
+            [("Urgent/High", 1), ("Medium", 0), ("Low", 1), ("no priority", 1)],
         )
         self.assertEqual([q.ref for q in r.queue], ["Issue #10", "PR #1"])
         self.assertEqual([p.ref for p in r.priority], ["Issue #11"])
@@ -1599,7 +1524,7 @@ class MainTest(unittest.TestCase):
             self.assertIn(f"::add-mask::{login}\n", out)
         self.assertEqual(
             summary,
-            "Test Repo daily digest: Tue Nov 24: 0 need action, 0 P0/P1\n\n"
+            "Test Repo daily digest: Tue Nov 24: 0 need action, 0 with a fix deadline\n\n"
             "Posted to Slack.\n",
         )
         self.assertNotIn("##", out)
@@ -1661,13 +1586,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(
             cfg.pr_first_response, sd.Target(4, "business_days", 2, "business_days")
         )
-        self.assertEqual(set(cfg.fix_targets), {"priority/P0", "priority/P1"})
+        self.assertEqual(cfg.priority_levels, ("Urgent/High", "Medium", "Low"))
+        self.assertEqual(set(cfg.fix_targets), {"Urgent/High", "Medium"})
+        self.assertEqual(cfg.fix_clock_starts, "priority_set")
         self.assertEqual(cfg.priority_due_within, 30)
         self.assertEqual(
             sd.thread_title(cfg, pt(2026, 12, 7))[0],
             ":thread: Health Validation SLA Daily Digest · December 2026",
         )
-        self.assertEqual(sd.field_values_for(cfg, "priority/P0"), ["Urgent", "High"])
+        self.assertEqual(sd.field_values_for(cfg, ["Urgent/High"]), ["Urgent", "High"])
         self.assertEqual(cfg.associations, frozenset())
         self.assertEqual(
             cfg.users, frozenset(), "team logins belong in SLA_TEAM_USERS, not the repo"
@@ -1698,13 +1625,30 @@ class ConfigTest(unittest.TestCase):
             "timezone": {"timezone": "Mars/Olympus"},
             "business_days": {"business_days": ["Funday"]},
             "maintainers.users": {"maintainers": {"users": "someone"}},
-            "field_values.High: not one of": {
+            "issue_priority: unknown keys": {
                 "issue_priority": dict(
-                    RAW_CONFIG["issue_priority"], field_values={"High": "P9"}
+                    RAW_CONFIG["issue_priority"], labels=["priority/P0"]
                 )
             },
-            "field: required": {
+            "levels: expected a table": {
+                "issue_priority": dict(RAW_CONFIG["issue_priority"], levels={})
+            },
+            "levels.Medium: expected at least one": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"], levels={"Medium": []}
+                )
+            },
+            "High is already in another level": {
+                "issue_priority": dict(
+                    RAW_CONFIG["issue_priority"],
+                    levels={"Urgent/High": ["Urgent", "High"], "Medium": ["High"]},
+                )
+            },
+            "field: expected": {
                 "issue_priority": dict(RAW_CONFIG["issue_priority"], field="")
+            },
+            "clock_starts: expected priority_set": {
+                "issue_fix": dict(RAW_CONFIG["issue_fix"], clock_starts="label_applied")
             },
             "thread_title": {"digest": dict(RAW_CONFIG["digest"], thread_title=1)},
         }
