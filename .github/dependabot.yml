@@ -32,3 +32,17 @@ updates:
       nvidia-go:
         patterns:
           - "github.com/NVIDIA/*"
+
+  - package-ecosystem: bazel
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "0 9 1,15 * *"
+    open-pull-requests-limit: 5
+    groups:
+      bazel-rules:
+        patterns:
+          - "rules_*"
+          - "aspect_*"
+          - "gazelle"
+          - "bazel_skylib"
