@@ -7,5 +7,7 @@ py_test(
         "waiting_on_author.py",
         "waiting_on_author_test.py",
     ],
+    data = ["//:.github/workflows/waiting-on-author.yml"],
     main = "waiting_on_author_test.py",
+    deps = ["@rules_python//python/runfiles"],
 )
