@@ -40,11 +40,13 @@ type Catalog struct {
 // Option configures a Catalog during construction.
 type Option func(*Catalog)
 
-// EvaluationOptions configures one batch evaluation. Its zero value requests
-// no cadence window.
+// EvaluationOptions configures one batch evaluation. Its zero value skips
+// active checks and applies no cadence filter.
 type EvaluationOptions struct {
-	// Cadence selects the run window; nil evaluates every registered check.
+	// Cadence selects the run window; nil applies no cadence filter.
 	Cadence *health.SchedulingCadence
+	// IncludeActive lets active checks run when they meet the other criteria.
+	IncludeActive bool
 }
 
 // WithOverrides supplies operator threshold overrides.
@@ -279,6 +281,7 @@ type paramsSnapshot struct {
 	host               health.Host
 	executionContext   health.ExecutionContext
 	experimentalAll    bool
+	includeActive      bool
 }
 
 // forCheck specializes the snapshot for a single check. Both the
@@ -294,6 +297,7 @@ func (s paramsSnapshot) forCheck(checkID string) evaluation.Params {
 		ExperimentalEnabled: s.experimentalAll || s.experimentalChecks[checkID],
 		Overrides:           s.overrides.ForCheck(checkID),
 		Cadence:             s.cadence,
+		IncludeActive:       s.includeActive,
 	}
 }
 
@@ -340,10 +344,12 @@ func (c *Catalog) Evaluate(checkID string, m health.Measurement) (health.CheckVe
 	}
 
 	snap := c.snapshotParams()
+	// The caller explicitly selected this check and supplied its measurement.
+	snap.includeActive = true
 	return c.evaluationEngine.EvaluateCheck(cd, m, snap.host, snap.forCheck(checkID))
 }
 
-// EvaluateAll runs all checks whose Category matches the provided
+// EvaluateAll runs eligible passive checks whose Category matches the provided
 // measurements and aggregates into a node-level verdict.
 //
 // Each measurement is matched to checks by Category: GPU measurements
@@ -365,9 +371,8 @@ func (c *Catalog) EvaluateAll(measurements ...health.Measurement) (health.NodeVe
 }
 
 // EvaluateAllWithOptions is [Catalog.EvaluateAll] with per-run evaluation
-// configuration. A zero-value EvaluationOptions evaluates every registered
-// check. A requested cadence skips checks whose declared cadence does not
-// cover that window.
+// configuration. IncludeActive enables active checks. A requested cadence
+// skips checks whose declared cadence does not cover that window.
 func (c *Catalog) EvaluateAllWithOptions(opts EvaluationOptions, measurements ...health.Measurement) (health.NodeVerdict, error) {
 	verdicts, err := c.evaluateAllRaw(opts, measurements...)
 	if err != nil {
@@ -412,8 +417,8 @@ func (c *Catalog) evaluateAllRaw(opts EvaluationOptions, measurements ...health.
 // RunnableChecks returns the registered checks that [Catalog.EvaluateAllWithOptions]
 // would not skip before reading any measurement: checks that are not
 // disabled, are in the cadence window, match the architecture and execution
-// context, and have their required thresholds. Use it to collect only the
-// signals these checks need. A returned check can still skip during
+// context, have the required opt-ins, and have their required thresholds.
+// Use it to collect only the signals these checks need. A check can still skip during
 // evaluation, for example when no measurement of its category arrives or a
 // dependency was skipped.
 func (c *Catalog) RunnableChecks(opts EvaluationOptions) ([]*health.CheckDefinition, error) {
@@ -440,6 +445,7 @@ func (c *Catalog) batchSnapshot(opts EvaluationOptions) (map[string]*health.Chec
 	}
 	return checks, paramsSnapshot{
 		cadence:            opts.Cadence,
+		includeActive:      opts.IncludeActive,
 		overrides:          c.overrides,
 		disabledChecks:     c.disabledChecks,
 		experimentalChecks: c.experimentalChecks,

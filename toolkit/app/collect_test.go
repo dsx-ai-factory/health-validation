@@ -594,6 +594,39 @@ func TestWithCollectRetainsCadenceAndDependencyEvaluation(t *testing.T) {
 	}
 }
 
+func TestRunOnlyCollectsActiveSourceOnOptIn(t *testing.T) {
+	source := &collectAppSensor{}
+	check := mixedChecks()[2]
+	check.ExecutionClass = health.Active
+	a := cadenceRunApp().WithChecks(check).WithCollect(source, claimAll(source)...).WithCollectAdapters(customCountAdapter())
+
+	for _, tc := range []struct {
+		flags  []string
+		reason health.SkipReason
+		calls  int
+	}{
+		{reason: health.ActiveNotRequested},
+		{reason: health.CadenceMismatch, flags: []string{"--include-active", "--cadence=CONTINUOUS"}},
+		{reason: health.NotSkipped, flags: []string{"--include-active"}, calls: 1},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := a.Run(append([]string{"run"}, tc.flags...), &stdout, &stderr); code == exitError {
+			t.Fatalf("Run %v: %s", tc.flags, stderr.String())
+		}
+		var verdict health.NodeVerdict
+		if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
+			t.Fatal(err)
+		}
+		want := checkOutcome{reason: tc.reason, skipped: tc.reason != health.NotSkipped}
+		if got, ok := mixedOutcomes(verdict)[check.ID]; !ok || got.skipped != want.skipped || got.reason != want.reason {
+			t.Fatalf("Run %v: %s outcome = %+v (present=%t), want skip reason %s", tc.flags, check.ID, got, ok, tc.reason)
+		}
+		if len(source.cycles) != tc.calls {
+			t.Fatalf("Run %v collected active source %d times, want %d", tc.flags, len(source.cycles), tc.calls)
+		}
+	}
+}
+
 // keepOpenHost fails a run that closes the host: the caller owns that close.
 type keepOpenHost struct{ hostBackend }
 
@@ -1365,6 +1398,80 @@ type eccMeasurement struct {
 
 func (eccMeasurement) Category() health.Category { return health.GPU }
 func (m eccMeasurement) EntityID() string        { return m.GPUID }
+
+func TestRawCollectSkipsActiveGPUProbe(t *testing.T) {
+	probeSignal := collect.NewSignal("test.gpu.probe", "1")
+	adapter, err := GPUAdapter[eccMeasurement]("probe", map[string]string{
+		probeSignal.ID():                 "ecc_double_bit",
+		gpusignals.PerformanceState.ID(): "pstate",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := health.CheckDefinition{
+		ID: "gpu_probe", Name: "GPU probe", Category: health.GPU, ExecutionClass: health.Active,
+		RequiredSignals: []string{"ecc_double_bit", gpu.SignalGPUPstate},
+		Rules:           []health.Rule{{Expression: "ecc_double_bit > 0", Severity: health.Critical}},
+	}
+	for _, tc := range []struct {
+		name, config string
+		notice       bool
+		activeOnly   bool
+	}{
+		{name: "default", notice: true},
+		{name: "passive sibling", config: "checks: {gpu_performance_state: {}}"},
+		{name: "mixed", config: "checks: {gpu_performance_state: {}, gpu_probe: {}}", notice: true},
+		{name: "disabled probe", config: "disabled_checks: [gpu_probe]"},
+		{name: "active only", config: "checks: {gpu_probe: {}}", notice: true, activeOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := &recordingSensor{id: "test.probe", signals: collect.Signals{probeSignal}}
+			a := cadenceRunApp().WithChecks(check).WithCollect(probe, probeSignal.ID()).WithCollectAdapters(adapter)
+			if tc.activeOnly {
+				a.host = panicHost{}
+			}
+			args := []string{"collect", "--node-id", testNodeID}
+			if tc.config != "" {
+				path := filepath.Join(t.TempDir(), "config.yaml")
+				if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--config", path)
+			}
+			var stdout, stderr bytes.Buffer
+			code := a.Run(args, &stdout, &stderr)
+			if len(probe.selected) != 0 {
+				t.Fatalf("active source was called with %v", probe.selected)
+			}
+			if got := strings.Contains(stderr.String(), "gpu_probe") && strings.Contains(stderr.String(), "run --include-active"); got != tc.notice {
+				t.Fatalf("stderr = %q, want active notice: %t", stderr.String(), tc.notice)
+			}
+			if tc.activeOnly {
+				if code != exitError || stdout.Len() != 0 {
+					t.Fatalf("active-only collect exit=%d stdout=%q", code, stdout.String())
+				}
+				return
+			}
+			var batch observation.ObservationBatch
+			if code != exitOK || protojson.Unmarshal(stdout.Bytes(), &batch) != nil {
+				t.Fatalf("collect exit=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+			}
+			fields := map[string]bool{}
+			for _, o := range batch.GetObservations() {
+				if o.GetSignalId() == "gpu.ecc_double_bit" {
+					t.Fatal("active-only field leaked into replay batch")
+				}
+				fields[o.GetSignalId()] = o.GetValue() != nil
+			}
+			// Shared input, custom replay field without a check, and unrelated passive input.
+			for _, field := range []string{"gpu.gpu_pstate", "gpu.pstate", "gpu.power_limit_w"} {
+				if !fields[field] {
+					t.Errorf("missing passive value for %s", field)
+				}
+			}
+		})
+	}
+}
 
 // eccHost adds a built-in source of the ECC signal, as the linux NVML sensor
 // declares, to fakeHost's DCGM-shaped GPU source.

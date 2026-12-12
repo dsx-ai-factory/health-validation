@@ -35,6 +35,7 @@ func TestRunnableChecks_MatchesEvaluateAllSkips(t *testing.T) {
 	}
 	defs := []health.CheckDefinition{
 		check("runs", nil),
+		check("active", func(cd *health.CheckDefinition) { cd.ExecutionClass = health.Active }),
 		check("disabled", nil),
 		check("maintenance_only", func(cd *health.CheckDefinition) { cd.SchedulingCadence = health.MaintenanceWindow }),
 		check("other_architecture", func(cd *health.CheckDefinition) { cd.Architectures = []string{"not-this-one"} }),
@@ -88,7 +89,7 @@ func TestRunnableChecks_MatchesEvaluateAllSkips(t *testing.T) {
 	// Guard the fixture: every measurement-independent reason must occur, or
 	// the comparison above stops covering it.
 	for _, r := range []health.SkipReason{
-		health.CheckDisabled, health.CadenceMismatch,
+		health.CheckDisabled, health.CadenceMismatch, health.ActiveNotRequested,
 		health.ArchitectureUnsupported, health.DeploymentUnsupported, health.ThresholdUnconfigured,
 	} {
 		if !reasons[r] {

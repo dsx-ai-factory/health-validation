@@ -21,6 +21,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `--xid-to` accepts only decimal Unix seconds, like `--xid-from`. It no longer
   accepts hexadecimal, octal, binary, or underscore-separated values, and reads
   a leading zero as decimal. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- Active checks run only on opt-in: `run --include-active`, `include_active` on
+  a verdict API request, or `IncludeActive` in the options. Otherwise they skip
+  as `ACTIVE_NOT_REQUESTED`. Verdict schema 0.8. ([#429](https://github.com/dsx-ai-factory/health-validation/pull/429))
 
 ### Added
 

@@ -40,7 +40,7 @@ const testNodeID = "node-123"
 
 func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.T) {
 	cat := catalog.New()
-	categories, _, err := collectionCategories(cat, &Config{})
+	selection, err := selectForCollection(cat, &Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,18 +48,18 @@ func TestCollectionCategoriesWithoutConfigIncludesEveryBuiltinDomain(t *testing.
 	want := 0
 	for _, category := range cat.Categories() {
 		if slices.ContainsFunc(cat.List(catalog.Filter{}), func(cd *health.CheckDefinition) bool {
-			return cd.Category == category && cd.MaturityLevel != health.Experimental
+			return cd.Category == category && cd.MaturityLevel != health.Experimental && cd.ExecutionClass == health.Passive
 		}) {
 			want++
 		}
 	}
-	if len(categories) != want {
-		t.Fatalf("categories = %v, want every built-in domain with a stable check (%d of %v)", categories, want, cat.Categories())
+	if len(selection.categories) != want {
+		t.Fatalf("categories = %v, want every built-in domain with a stable passive check (%d of %v)", selection.categories, want, cat.Categories())
 	}
 }
 
 func TestCollectionCategories(t *testing.T) {
-	categories, _, err := collectionCategories(catalog.New(), &Config{
+	selection, err := selectForCollection(catalog.New(), &Config{
 		Checks: map[string]map[string]any{
 			"gpu_count":     {},
 			"nvlink_active": {},
@@ -68,6 +68,7 @@ func TestCollectionCategories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	categories := selection.categories
 	if len(categories) != 2 || !categories[health.Node] || !categories[health.NVLink] {
 		t.Fatalf("categories = %v, want node and nvlink", categories)
 	}
@@ -79,7 +80,7 @@ func TestCollectionCategories(t *testing.T) {
 func TestCollectionOutputEmitsObservationBatch(t *testing.T) {
 	partial := gpu.GPUMeasurement{GPUID: "GPU-0", PowerLimitW: 700}
 	partial.AddError(errors.New("pstate unavailable"), gpu.SignalGPUPstate)
-	batch, err := collectionOutput("cycle-1", testNodeID, []toolkit.SensorMeasurements{
+	batch, err := (rawCollection{}).collectionOutput("cycle-1", testNodeID, []toolkit.SensorMeasurements{
 		{Sensor: "gpu", Measurements: []health.Measurement{partial}},
 		{Sensor: "cpu", Measurements: []health.Measurement{cpu.CPUMeasurement{PossibleCPUCount: 1}}},
 	})

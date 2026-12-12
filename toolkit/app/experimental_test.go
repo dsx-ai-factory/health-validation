@@ -218,16 +218,17 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
-			wanted, _, err := collectionCategories(cat, tc.cfg)
+			selection, err := selectForCollection(cat, tc.cfg)
+			wanted := selection.categories
 			if tc.wantErr {
 				// The error says why the selection came to nothing, not only that it did.
 				if err == nil || !strings.Contains(err.Error(), "selects no checks") || !strings.Contains(err.Error(), portCheck) {
-					t.Fatalf("collectionCategories = %v, %v; want the no-checks error naming %s", wanted, err, portCheck)
+					t.Fatalf("selectForCollection = %v, %v; want the no-checks error naming %s", wanted, err, portCheck)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("collectionCategories: %v", err)
+				t.Fatalf("selectForCollection: %v", err)
 			}
 			if !wanted[health.InfiniBand] {
 				t.Errorf("wanted = %v, want InfiniBand", wanted)
@@ -242,8 +243,8 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := collectionCategories(cat, cfg); err != nil {
-		t.Errorf("collectionCategories with the default selection: %v", err)
+	if _, err := selectForCollection(cat, cfg); err != nil {
+		t.Errorf("selectForCollection with the default selection: %v", err)
 	}
 }
 
@@ -427,15 +428,16 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
-			wanted, skipped, err := collectionCategories(cat, tc.cfg)
+			selection, err := selectForCollection(cat, tc.cfg)
+			wanted, skipped := selection.categories, selection.dcgmHealth
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("collectionCategories = %v, %v; want an error containing %q", wanted, err, tc.wantErr)
+					t.Fatalf("selectForCollection = %v, %v; want an error containing %q", wanted, err, tc.wantErr)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("collectionCategories: %v", err)
+				t.Fatalf("selectForCollection: %v", err)
 			}
 			if !slices.Equal(skipped, tc.wantSkipped) {
 				t.Errorf("skipped = %v, want %v", skipped, tc.wantSkipped)

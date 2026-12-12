@@ -25,7 +25,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.7",
+  "schema_version": "0.8",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-05T14:32:01Z",
   "trace_id": "6f1f6f2c-2a70-4d3e-9d1a-0b8f1a3c5d21",
@@ -54,7 +54,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.7",
+  "schema_version": "0.8",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-10T14:31:12.337336529-05:00",
   "trace_id": "0c9a4b83-7e5d-4a11-93f6-2c8b5e1470af",
@@ -346,7 +346,10 @@ The verdict's `node_id` defaults to the configured system hostname. Use
 `--node-id <id>` to supply a scheduler or inventory identifier instead.
 Optional `--cadence CONTINUOUS|PROLOG|MAINTENANCE`
 runs checks scheduled for that window and reports the others as
-`CADENCE_MISMATCH` skips; omit it to run the full stock catalog.
+`CADENCE_MISMATCH` skips. Omitting it applies no cadence filter.
+Active diagnostics require `run --include-active` or `include_active: true`
+on a verdict API request. An otherwise eligible active check appears as
+`ACTIVE_NOT_REQUESTED` when the caller omits the opt-in.
 The execution context defaults to `TENANT_GUEST`. Use
 `--execution-context OPERATOR_INFRA|TENANT_GUEST|OUT_OF_BAND` to select checks
 for a different execution context.
@@ -406,7 +409,7 @@ Collect sensor measurements without evaluating checks:
 ./health-validation collect > observations.json
 ```
 
-For `collect`, an optional config's check IDs select the sensor domains to run. Without one, every built-in sensor domain runs. The output is one `ObservationBatch` (`collect/proto/health/v1/observation.proto`) in protojson form, with observations for the measurement fields. Signal IDs normally use the domain plus the field name (e.g. `nvlink.inactive_count`); `rdma_topo` uses canonical `pcie.rdma_topo.*` IDs. GPU measurements target the GPU and host-wide ones target the node (`--node-id`, defaulting to the hostname). Xid measurements target their GPU by UUID when known, by PCI address (a `pci` target) when only the address is known, and the node otherwise; two GPUs whose printed addresses do not parse both land on the node target. Each observation carries a `value`, a `collectionError`, or a `noValue`; map and list fields are JSON-encoded strings. A signal the source reports as unsupported is a `noValue` with reason `NO_VALUE_REASON_NOT_SUPPORTED`, never a zero value. Sensor failures remain structured data and do not change the successful exit code. Threshold values in that config are validated but not applied, and `collect` records no override audit entries.
+For `collect`, an optional config's check IDs select the sensor domains to run. Without one, every built-in sensor domain runs. Fields only active checks read are omitted, and a config that selects only active checks exits `2`; run those with `run --include-active`. The output is one `ObservationBatch` (`collect/proto/health/v1/observation.proto`) in protojson form, with observations for the measurement fields. Signal IDs normally use the domain plus the field name (e.g. `nvlink.inactive_count`); `rdma_topo` uses canonical `pcie.rdma_topo.*` IDs. GPU measurements target the GPU and host-wide ones target the node (`--node-id`, defaulting to the hostname). Xid measurements target their GPU by UUID when known, by PCI address (a `pci` target) when only the address is known, and the node otherwise; two GPUs whose printed addresses do not parse both land on the node target. Each observation carries a `value`, a `collectionError`, or a `noValue`; map and list fields are JSON-encoded strings. A signal the source reports as unsupported is a `noValue` with reason `NO_VALUE_REASON_NOT_SUPPORTED`, never a zero value. Sensor failures remain structured data and do not change the successful exit code. Threshold values in that config are validated but not applied, and `collect` records no override audit entries.
 
 Slurm prolog integration:
 
@@ -553,7 +556,7 @@ experimental:
     - ib_port_state
 ```
 
-The two settings add up: `enabled: true` runs every experimental check, so a list
+Setting `enabled: true` makes every experimental check eligible, so a list
 beside it adds nothing, and `checks` never narrows `enabled`. Leave `enabled` off
 and name the checks if you want an upgrade never to start running a new
 experimental check, since `enabled: true` also covers ones a later release adds.
@@ -561,7 +564,8 @@ The list is validated either way. An ID that matches no
 registered check is an error, like `disabled_checks`. Naming a check that has
 since become stable is not, so a config keeps working when a check graduates. A
 check listed under `disabled_checks` stays off however it is enabled. Read
-`skipped_checks` to see which experimental checks did not run.
+`skipped_checks` to see which experimental checks did not run. An active experimental
+check also requires `run --include-active` or `include_active: true` on its verdict API request.
 
 ### DCGM health sampling
 

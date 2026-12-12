@@ -450,8 +450,8 @@ spec:
 A `cron` entry or `systemd` timer running `health-validation run` and piping
 stdout to your log shipper is a complete integration for non-scheduler fleets.
 
-> **Cadence note.** Omit `--cadence` and all registered
-> checks run on every invocation. Pass `--cadence=CONTINUOUS|PROLOG|MAINTENANCE`
+> **Cadence note.** Omit `--cadence` to apply no cadence filter. Active checks
+> require `--include-active`. Pass `--cadence=CONTINUOUS|PROLOG|MAINTENANCE`
 > to run checks whose declared cadence covers that window (Continuous
 > ⊂ Prolog ⊂ Maintenance); checks outside it are reported as
 > `CADENCE_MISMATCH` skips. A job-time run that must not evaluate Prolog checks

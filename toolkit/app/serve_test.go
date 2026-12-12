@@ -284,6 +284,42 @@ func TestAgentRequestOverridesDoNotChangeDefaults(t *testing.T) {
 	}
 }
 
+func TestAgentOnlyCollectsActiveSourceForOptedInRequest(t *testing.T) {
+	source := &collectAppSensor{}
+	check := mixedChecks()[2]
+	check.ExecutionClass = health.Active
+	a := cadenceRunApp().WithChecks(check).WithCollect(source, claimAll(source)...).WithCollectAdapters(customCountAdapter())
+	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+
+	for _, include := range []bool{false, true, false} {
+		before := len(source.cycles)
+		request := &healthv1.EvaluateRequest{}
+		if include {
+			request.IncludeActive = proto.Bool(true)
+		}
+		verdict, err := agent.evaluate(context.Background(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if include {
+			if len(source.cycles) != before+1 {
+				t.Fatal("opted-in request did not collect active source once")
+			}
+			continue
+		}
+		if len(source.cycles) != before {
+			t.Fatal("default request collected active source")
+		}
+		found := false
+		for _, skip := range verdict.GetSkippedChecks() {
+			found = found || (skip.GetCheckId() == check.ID && skip.GetSkipReason() == healthv1.SkipReason_ACTIVE_NOT_REQUESTED)
+		}
+		if !found {
+			t.Fatalf("missing active skip for %s: %v", check.ID, verdict.GetSkippedChecks())
+		}
+	}
+}
+
 type closeObservedHost struct {
 	hostBackend
 	closed chan struct{}
