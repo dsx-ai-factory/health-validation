@@ -32,6 +32,10 @@ def labeled(at: datetime = LABELED_AT, name: str = woa.LABEL) -> dict:
     }
 
 
+def unlabeled(at: datetime, name: str = woa.LABEL) -> dict:
+    return {**labeled(at, name), "event": "unlabeled"}
+
+
 def commented(login: str, at: datetime) -> dict:
     return {
         "event": "commented",
@@ -168,6 +172,41 @@ class DecideTest(unittest.TestCase):
                 woa.SKIP,
             ),
             (
+                "a label removed after the run listed the issue is not closed",
+                issue(),
+                [labeled(), unlabeled(later)],
+                DUE,
+                woa.SKIP,
+            ),
+            (
+                "a label removed and applied again counts from the new label",
+                issue(),
+                [labeled(), unlabeled(later), labeled(later + timedelta(days=1))],
+                DUE + timedelta(days=3),
+                woa.CLOSE,
+            ),
+            (
+                "a label applied again in the same second as its removal stays on",
+                issue(),
+                [labeled(), unlabeled(later), labeled(later)],
+                later + woa.WAIT,
+                woa.CLOSE,
+            ),
+            (
+                "a removal in the same second as the label takes it off",
+                issue(),
+                [labeled(), labeled(later), unlabeled(later)],
+                later + woa.WAIT,
+                woa.SKIP,
+            ),
+            (
+                "removing another label does not count",
+                issue(),
+                [labeled(), unlabeled(later, name="needs-triage")],
+                DUE,
+                woa.CLOSE,
+            ),
+            (
                 "lifecycle/frozen keeps a due issue open",
                 issue(labels=(woa.LABEL, "Lifecycle/Frozen")),
                 [labeled()],
@@ -246,6 +285,7 @@ class DecideTest(unittest.TestCase):
                 "the conversation is locked",
             ),
             ([], DUE, issue(), "no record of when the label was applied"),
+            ([labeled(), unlabeled(DUE)], DUE, issue(), "the label was removed"),
             (
                 [labeled()],
                 DUE,
@@ -450,6 +490,97 @@ class FailureTest(unittest.TestCase):
         client = FailingClient([issue(1)], {1: [labeled()]}, {1}, http_error(404))
         decisions, _ = self.run_tool(client)
         self.assertEqual([d.action for d in decisions], [woa.FAILED])
+
+
+CLOSED = {"state": "closed", "state_reason": "not_planned"}
+
+
+class ChangingClient(FakeClient):
+    """Serves `after` as an issue's timeline once the job has closed it.
+
+    With `label_gone`, removing the label answers 404, as it does when the
+    reply job removed it first.
+    """
+
+    def __init__(self, issues, timelines, after, label_gone=False):
+        super().__init__(issues, timelines)
+        self.after = after
+        self.label_gone = label_gone
+
+    def send(self, method, path, body=None):
+        if method == "DELETE" and self.label_gone:
+            raise http_error(404)
+        super().send(method, path, body)
+        if body == CLOSED:
+            self.timelines.update(self.after)
+
+
+CLOSE_THEN_REOPEN = [
+    ("POST", "/repos/o/r/issues/1/comments", {"body": woa.CLOSE_MESSAGE}),
+    ("PATCH", "/repos/o/r/issues/1", CLOSED),
+    ("PATCH", "/repos/o/r/issues/1", {"state": "open"}),
+    ("DELETE", "/repos/o/r/issues/1/labels/waiting%20on%20author", None),
+]
+
+
+class CloseRaceTest(unittest.TestCase):
+    def run_tool(self, client):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            decisions = woa.run(client, "o/r", DUE, False)
+        return decisions, out.getvalue()
+
+    def test_a_reply_during_the_close_reopens_the_issue(self):
+        after = {1: [labeled(), commented("reporter", DUE)]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after)
+        decisions, out = self.run_tool(client)
+        self.assertEqual(
+            decisions,
+            [woa.Decision(1, woa.REOPENED, "the reporter replied during the close")],
+        )
+        self.assertEqual(client.sent(), CLOSE_THEN_REOPEN)
+        self.assertEqual(out, "#1: Reopened: the reporter replied during the close\n")
+
+    def test_a_reply_the_reply_job_already_unlabeled_still_reopens(self):
+        after = {1: [labeled(), commented("reporter", DUE), unlabeled(DUE)]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after, label_gone=True)
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.REOPENED])
+        self.assertEqual(client.sent(), CLOSE_THEN_REOPEN[:3])
+
+    def test_a_label_removed_during_the_close_reopens_the_issue(self):
+        after = {1: [labeled(), unlabeled(DUE)]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after, label_gone=True)
+        decisions, _ = self.run_tool(client)
+        self.assertEqual(
+            decisions,
+            [woa.Decision(1, woa.REOPENED, "the label was removed during the close")],
+        )
+
+    def test_a_close_with_no_reply_since_stands(self):
+        after = {1: [labeled(), commented("maintainer", DUE)]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after)
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.CLOSE])
+        self.assertEqual(
+            [c[0] for c in client.calls if c[0] not in ("list", "listed")],
+            ["timeline", "POST", "PATCH", "timeline"],
+        )
+
+    def test_a_failed_check_after_the_close_says_it_closed(self):
+        class SecondReadFails(FakeClient):
+            def paginate(self, path, params):
+                closed = any(c[0] == "PATCH" for c in self.calls)
+                if path.endswith("/timeline") and closed:
+                    raise woa.urllib.error.URLError("timed out")
+                return super().paginate(path, params)
+
+        decisions, out = self.run_tool(SecondReadFails([issue(1)], {1: [labeled()]}))
+        self.assertEqual([d.action for d in decisions], [woa.FAILED])
+        self.assertIn(
+            "#1: Failed: closed, but checking for a late reply failed: "
+            "<urlopen error timed out>\n",
+            out,
+        )
 
 
 class HelperTest(unittest.TestCase):
