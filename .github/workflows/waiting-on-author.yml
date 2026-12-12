@@ -96,6 +96,12 @@ jobs:
           ours=$(gh api "repos/$GH_REPO/issues/$NUMBER" --jq \
             '.state == "closed" and .state_reason == "not_planned" and (.closed_by.login // "") == "github-actions[bot]"')
           if [[ "$ours" == "true" ]]; then
+            # The stale workflow closes the same way, after its own comment, so
+            # the bot's last comment must carry the script's CLOSE_MARKER.
+            ours=$(gh api --paginate "repos/$GH_REPO/issues/$NUMBER/comments?per_page=100" --jq \
+              '.[] | select(.user.login == "github-actions[bot]") | .body | contains("<!-- waiting-on-author:close -->")' | tail -n 1)
+          fi
+          if [[ "$ours" == "true" ]]; then
             gh issue reopen "$NUMBER"
           fi
           gh issue edit "$NUMBER" --remove-label "waiting on author"

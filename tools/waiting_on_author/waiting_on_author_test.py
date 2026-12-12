@@ -9,11 +9,26 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import waiting_on_author as woa  # noqa: E402
+
+try:
+    from python.runfiles import runfiles
+except ImportError:  # run with python3 directly, outside Bazel
+    runfiles = None
+
+
+def workflow_text() -> str:
+    name = ".github/workflows/waiting-on-author.yml"
+    path = runfiles.Create().Rlocation(f"_main/{name}") if runfiles else None
+    return Path(path or Path(__file__).resolve().parents[2] / name).read_text(
+        encoding="utf-8"
+    )
+
 
 LABELED_AT = datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)
 DUE = LABELED_AT + timedelta(days=30)
@@ -599,6 +614,13 @@ class HelperTest(unittest.TestCase):
         self.assertIn("If you opened it", woa.CLOSE_MESSAGE)
         self.assertIn("add a comment", woa.CLOSE_MESSAGE)
         self.assertIn("reopen", woa.CLOSE_MESSAGE)
+
+    def test_close_message_ends_with_a_hidden_marker(self):
+        self.assertTrue(woa.CLOSE_MESSAGE.endswith("\n\n" + woa.CLOSE_MARKER))
+        self.assertRegex(woa.CLOSE_MARKER, r"^<!-- \S+ -->$")
+
+    def test_the_reply_job_reopens_only_on_the_marker(self):
+        self.assertIn(f'contains("{woa.CLOSE_MARKER}")', workflow_text())
 
 
 class SummaryTest(unittest.TestCase):

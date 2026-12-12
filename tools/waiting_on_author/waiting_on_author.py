@@ -24,6 +24,11 @@ LABEL = "waiting on author"
 FROZEN_LABEL = "lifecycle/frozen"
 WAIT = timedelta(days=30)
 
+# The reply job in waiting-on-author.yml reopens an issue only when the bot's
+# last comment on it carries this. The stale workflow also closes as
+# github-actions[bot] after a comment of its own, and its closes stay closed.
+CLOSE_MARKER = "<!-- waiting-on-author:close -->"
+
 # Outside reporters cannot reopen an issue that someone else closed, so the
 # comment asks for a reply, which the waiting-on-author workflow turns into a
 # reopen. Only the reporter's comment does that, hence "if you opened it".
@@ -31,7 +36,7 @@ CLOSE_MESSAGE = (
     f"We asked for more information and have not heard back in {WAIT.days} "
     "days, so we are closing this issue for now. If you opened it and can "
     "still provide the details, add a comment and the issue will reopen "
-    "automatically. Thank you for the report."
+    f"automatically. Thank you for the report.\n\n{CLOSE_MARKER}"
 )
 
 CLOSE = "close"
