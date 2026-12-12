@@ -36,6 +36,7 @@ CLOSE_MESSAGE = (
 
 CLOSE = "close"
 UNLABEL = "unlabel"
+REOPENED = "reopened"
 WAITING = "waiting"
 SKIP = "skip"
 FAILED = "failed"
@@ -44,6 +45,7 @@ FAILED = "failed"
 ACTION_TEXT = {
     CLOSE: ("Closed", "Would close"),
     UNLABEL: ("Removed the label", "Would remove the label"),
+    REOPENED: ("Reopened", "Would reopen"),
     WAITING: ("Waiting", "Waiting"),
     SKIP: ("Skipped", "Skipped"),
     FAILED: ("Failed", "Failed"),
@@ -71,15 +73,32 @@ def login_of(user: dict | None) -> str:
     return ((user or {}).get("login") or "").lower()
 
 
+def is_label(e: dict) -> bool:
+    return ((e.get("label") or {}).get("name") or "").lower() == LABEL
+
+
 def label_applied_at(events: Sequence[dict]) -> datetime | None:
     """When the label was last applied, which starts the reporter's 30 days."""
     times = [
         parse_time(e["created_at"])
         for e in events
-        if e.get("event") == "labeled"
-        and ((e.get("label") or {}).get("name") or "").lower() == LABEL
+        if e.get("event") == "labeled" and is_label(e)
     ]
     return max(times, default=None)
+
+
+def label_removed(events: Sequence[dict]) -> bool:
+    """Whether the label's latest change took it off the issue."""
+    # sorted() is stable, so changes in the same second keep the timeline's order.
+    changes = sorted(
+        (
+            e
+            for e in events
+            if e.get("event") in ("labeled", "unlabeled") and is_label(e)
+        ),
+        key=lambda e: parse_time(e["created_at"]),
+    )
+    return bool(changes) and changes[-1]["event"] == "unlabeled"
 
 
 def replied_since(events: Sequence[dict], reporter: str, since: datetime) -> bool:
@@ -115,6 +134,10 @@ def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
     applied = label_applied_at(events)
     if applied is None:
         return Decision(number, SKIP, "no record of when the label was applied")
+    # The issue list is read before any timeline, so a label removed since
+    # then shows only here.
+    if label_removed(events):
+        return Decision(number, SKIP, "the label was removed")
     # Normally the workflow removes the label as soon as the reporter replies.
     # This catches replies it missed, such as a failed run, so the label
     # stays accurate.
@@ -134,6 +157,21 @@ def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
     return Decision(number, CLOSE, f"no reply since {started:%Y-%m-%d}")
 
 
+def timeline(client: Client, repo: str, number: int) -> list[dict]:
+    return list(
+        client.paginate(f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"})
+    )
+
+
+def remove_label(client: Client, path: str) -> None:
+    try:
+        client.send("DELETE", f"{path}/labels/{urllib.parse.quote(LABEL, safe='')}")
+    except urllib.error.HTTPError as err:
+        # The reply job removed it between our read and this request.
+        if err.code != 404:
+            raise
+
+
 def apply(client: Client, repo: str, d: Decision) -> None:
     path = f"/repos/{repo}/issues/{d.number}"
     if d.action == CLOSE:
@@ -142,12 +180,31 @@ def apply(client: Client, repo: str, d: Decision) -> None:
         client.send("POST", f"{path}/comments", {"body": CLOSE_MESSAGE})
         client.send("PATCH", path, {"state": "closed", "state_reason": "not_planned"})
     elif d.action == UNLABEL:
-        try:
-            client.send("DELETE", f"{path}/labels/{urllib.parse.quote(LABEL, safe='')}")
-        except urllib.error.HTTPError as err:
-            # The reply job removed it between our read and this request.
-            if err.code != 404:
-                raise
+        remove_label(client, path)
+
+
+def recheck(client: Client, repo: str, issue: dict, d: Decision) -> Decision:
+    """Reopen a just-closed issue if the reporter replied or the label came off.
+
+    A reporter comment between the timeline read and the close lets the reply
+    job see an open issue and only remove the label. The close then lands, and
+    no later run lists the issue again.
+    """
+    path = f"/repos/{repo}/issues/{d.number}"
+    try:
+        events = timeline(client, repo, d.number)
+        applied = label_applied_at(events)
+        if applied and replied_since(events, login_of(issue.get("user")), applied):
+            reason = "the reporter replied during the close"
+        elif label_removed(events):
+            reason = "the label was removed during the close"
+        else:
+            return d
+        client.send("PATCH", path, {"state": "open"})
+        remove_label(client, path)
+    except OSError as err:
+        raise OSError(f"closed, but checking for a late reply failed: {err}") from err
+    return Decision(d.number, REOPENED, reason)
 
 
 def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decision]:
@@ -166,14 +223,11 @@ def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decisio
         number = int(issue["number"])
         # One issue's failure must not stop the others; main reports it.
         try:
-            events = list(
-                client.paginate(
-                    f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"}
-                )
-            )
-            d = decide(issue, events, now)
+            d = decide(issue, timeline(client, repo, number), now)
             if not dry_run:
                 apply(client, repo, d)
+                if d.action == CLOSE:
+                    d = recheck(client, repo, issue, d)
         except OSError as err:
             d = Decision(number, FAILED, str(err))
         print(f"#{d.number}: {action_text(d, dry_run)}: {d.reason}", flush=True)
