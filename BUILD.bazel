@@ -5,6 +5,7 @@
 
 exports_files([
     ".github/sla.toml",
+    ".github/workflows/waiting-on-author.yml",
     "MODULE.bazel",
     "fern/docs.yml",
 ])
