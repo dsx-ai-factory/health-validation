@@ -88,5 +88,5 @@ func completePorts(measurements []health.Measurement) []health.Measurement {
 	}) {
 		return measurements
 	}
-	return append(measurements, erroredPorts(errors.New("no InfiniBand port observations were collected"))...)
+	return append(measurements, erroredPorts(errors.New("no NVIDIA RDMA port was found; check that the mlx5 driver is loaded, or disable the InfiniBand port and fabric checks on a node without RDMA devices"))...)
 }

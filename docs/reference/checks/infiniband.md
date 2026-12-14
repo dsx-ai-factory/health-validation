@@ -19,7 +19,7 @@ Sums the negotiated rates of unique active east/west physical ports and divides 
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`fabric_active_gbps`</nobr>, <nobr>`fabric_gpu_count`</nobr>, <nobr>`fabric_active_gbps_per_gpu`</nobr> |
+| Required signals | <nobr>`fabric_active_gbps`</nobr>, <nobr>`fabric_gpu_count`</nobr>, <nobr>`fabric_active_gbps_per_gpu`</nobr>, <nobr>`fabric_down_ports`</nobr> |
 
 **Thresholds**
 
@@ -30,7 +30,7 @@ Sums the negotiated rates of unique active east/west physical ports and divides 
 **Rules**
 
 - **CRITICAL** when `fabric_active_gbps_per_gpu < min_fabric_gbps_per_gpu`
-  - Message: Active east/west bandwidth is $\{fabric_active_gbps_per_gpu\} Gb/s per GPU ($\{fabric_active_gbps\} Gb/s over $\{fabric_gpu_count\} GPUs), below the minimum of $\{min_fabric_gbps_per_gpu\} Gb/s per GPU.
+  - Message: Active east/west bandwidth is $\{fabric_active_gbps_per_gpu\} Gb/s per GPU ($\{fabric_active_gbps\} Gb/s over $\{fabric_gpu_count\} GPUs), below the minimum of $\{min_fabric_gbps_per_gpu\} Gb/s per GPU. Down ports: $\{fabric_down_ports\}. Restore down ports, check for links that trained below their rated speed, or set min_fabric_gbps_per_gpu if this node has fewer or slower rails by design.
 
 **Recommended action:** operational state `drain`; remediation `service_required`
 
@@ -49,14 +49,14 @@ Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_link_layers`</nobr>, <nobr>`fabric_port_link_layers`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_link_layers`</nobr>, <nobr>`fabric_port_link_layers`</nobr>, <nobr>`fabric_excluded_devices`</nobr> |
 
 **Rules**
 
 - **CRITICAL** when `size(fabric_ports) == 0`
-  - Message: No east/west compute-fabric port was identified, so no link layer was verified.
+  - Message: No east/west compute-fabric port was identified. NVIDIA RDMA devices found, and why each was left out: $\{fabric_excluded_devices\}. If this node has no compute fabric, list the three ib_fabric checks in disabled_checks.
 - **CRITICAL** when `size(fabric_link_layers) > 1`
-  - Message: East/west ports disagree on link layer ($\{fabric_link_layers\}): $\{fabric_port_link_layers\}.
+  - Message: East/west ports report more than one link layer ($\{fabric_link_layers\}): $\{fabric_port_link_layers\}. Every compute-fabric port must use the same one: reconfigure the link type of the ports that differ.
 
 **Recommended action:** operational state `drain`; remediation `service_required`
 
@@ -75,7 +75,7 @@ Requires at least one east/west compute-fabric port and checks that every non-ex
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr>, <nobr>`fabric_port_states`</nobr>, <nobr>`fabric_port_physical_states`</nobr> |
 
 **Thresholds**
 
@@ -86,9 +86,11 @@ Requires at least one east/west compute-fabric port and checks that every non-ex
 **Rules**
 
 - **CRITICAL** when `size(fabric_ports) == 0`
-  - Message: No east/west compute-fabric port was identified. Devices excluded: $\{fabric_excluded_devices\}.
-- **CRITICAL** when `size(fabric_down_ports.filter(p, !(p in excluded_ports))) > 0`
-  - Message: East/west ports down: $\{fabric_down_ports\}. Active ports: $\{fabric_active_ports\}.
+  - Message: No east/west compute-fabric port was identified. NVIDIA RDMA devices found, and why each was left out: $\{fabric_excluded_devices\}. If this node has no compute fabric, list the three ib_fabric checks in disabled_checks.
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`
+  - Message: At least one east/west port does not have its physical link up; physical states: $\{fabric_port_physical_states\}. Check that the port is enabled on the host, then its cable, transceiver and switch port.
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp")`
+  - Message: At least one east/west port has its link up but is not ACTIVE; port states: $\{fabric_port_states\}. A port left in INIT or ARMED has not been activated by a subnet manager: check that one is running on this fabric and can reach this node.
 
 **Recommended action:** operational state `drain`; remediation `service_required`
 

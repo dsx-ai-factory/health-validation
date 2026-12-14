@@ -177,7 +177,7 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 		{
 			name:     "east/west device without ports",
 			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0")),
-			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "no port measurements",
+			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "state and rate were not collected",
 		},
 		{
 			name: "port state unreadable",
@@ -190,7 +190,7 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 				}),
 			gpuCount: fourGPUs, ports: []string{"mlx5_0/1", "mlx5_1/1"},
 			failed:  []string{infiniband.SignalFabricActivePorts, infiniband.SignalFabricDownPorts, infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU},
-			message: "port mlx5_1/1: ib_state",
+			message: "port mlx5_1/1: state unreadable",
 		},
 		{
 			name: "port rate unreadable",
@@ -203,7 +203,7 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 				}),
 			gpuCount: fourGPUs, ports: []string{"mlx5_0/1", "mlx5_1/1"},
 			failed:  []string{infiniband.SignalFabricPortRatesGbps, infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU},
-			message: "port mlx5_1/1: ib_rate_gbps",
+			message: "port mlx5_1/1: rate unreadable",
 		},
 		{
 			name:     "unknown link layer",

@@ -52,6 +52,14 @@ var identityDerived = slices.DeleteFunc(infiniband.FabricMeasurementSignals(), f
 	return s == infiniband.SignalFabricGPUCount
 })
 
+// portFieldNames words a port signal for a collection-failure message.
+var portFieldNames = map[string]string{
+	infiniband.SignalIBState:         "state",
+	infiniband.SignalIBPhysicalState: "physical state",
+	infiniband.SignalIBRateGbps:      "rate",
+	infiniband.SignalIBLinkLayer:     "link layer",
+}
+
 // fabricLinkLayers are the link layers a compute-fabric port may report.
 var fabricLinkLayers = []string{"InfiniBand", "Ethernet"}
 
@@ -122,7 +130,7 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		}
 		if port.Device == "" {
 			// No port could be read at all: the whole set is unknown.
-			return infiniband.ErroredFabric(firstError(port.Errors(), errors.New("no InfiniBand port was read")))
+			return infiniband.ErroredFabric(firstError(port.Errors(), errors.New("no RDMA port was read")))
 		}
 		if byDevice[port.Device] == nil {
 			byDevice[port.Device] = make(map[int64]infiniband.PortMeasurement)
@@ -167,14 +175,14 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		role, reason := infiniband.ClassifyDevice(id.boardID, id.hcaType)
 		if role == infiniband.RoleVirtualFunction {
 			if inventoryErr == nil {
-				fabric.AddError(fmt.Errorf("device %s: sensor did not report its physical port inventory", device), identityDerived...)
+				fabric.AddError(fmt.Errorf("device %s is a virtual function, and the sensor reported no physical port for it", device), identityDerived...)
 			}
 			continue
 		}
 		if role == infiniband.RoleBoardUnknown && id.boardErr != nil {
 			// The PSID was not read, so the board may be east/west. An
 			// empty PSID is excluded below.
-			fabric.AddError(fmt.Errorf("device %s: %w", device, id.boardErr), identityDerived...)
+			fabric.AddError(fmt.Errorf("device %s: PSID unreadable, so its role cannot be determined: %w", device, id.boardErr), identityDerived...)
 			continue
 		}
 		if role != infiniband.RoleEastWest {
@@ -190,7 +198,7 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		}
 		ethernet := id.physicalDevice.GetValue().GetEthernetUplinks()
 		if len(id.physicalPorts) == 0 && len(ethernet.GetPorts()) == 0 {
-			fabric.AddError(fmt.Errorf("east/west device %s: no physical port was observed", device), identityDerived...)
+			fabric.AddError(fmt.Errorf("east/west device %s: no physical port was reported", device), identityDerived...)
 			continue
 		}
 		// The first RDMA name to expose a port labels it; names are sorted,
@@ -212,17 +220,17 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		for _, number := range slices.Sorted(maps.Keys(id.physicalPorts)) {
 			member := id.physicalPorts[number]
 			if member.GetValue() == nil {
-				fabric.AddError(fmt.Errorf("physical port %s/%d: %s", device, number, describeOutcome(member)), identityDerived...)
+				fabric.AddError(fmt.Errorf("port %s/%d: cannot identify its physical port: %s", device, number, describeOutcome(member)), identityDerived...)
 				continue
 			}
 			address, err := observation.CanonicalPCIAddress(member.GetValue().GetStringValue())
 			if err != nil {
-				fabric.AddError(fmt.Errorf("physical port %s/%d: %w", device, number, err), identityDerived...)
+				fabric.AddError(fmt.Errorf("port %s/%d: cannot identify its physical port: %w", device, number, err), identityDerived...)
 				continue
 			}
 			port, measured := byDevice[device][number]
 			if !measured {
-				fabric.AddError(fmt.Errorf("physical port %s/%d: no port measurements", device, number), identityDerived...)
+				fabric.AddError(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number), identityDerived...)
 				continue
 			}
 			record(fmt.Sprintf("pci/%s/%d", address, number), port.EntityID(), port)
@@ -237,14 +245,14 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			}
 			address, err := observation.CanonicalPCIAddress(uplink.GetPciAddress())
 			if err != nil {
-				fabric.AddError(fmt.Errorf("device %s uplink %s: %w", device, uplink.GetNetdev(), err), identityDerived...)
+				fabric.AddError(fmt.Errorf("device %s uplink %s: cannot identify its physical port: %w", device, uplink.GetNetdev(), err), identityDerived...)
 				continue
 			}
 			port := ethernetPort(uplink)
 			if number := uplink.GetRdmaPort(); number != 0 {
 				measured, ok := byDevice[device][int64(number)]
 				if !ok {
-					fabric.AddError(fmt.Errorf("physical port %s/%d: no port measurements", device, number), identityDerived...)
+					fabric.AddError(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number), identityDerived...)
 					continue
 				}
 				port = measured
@@ -270,7 +278,7 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 
 	switch count, err := countGPUs(gpuCount); {
 	case err != nil:
-		fabric.AddError(fmt.Errorf("GPU count: %w", err), infiniband.SignalFabricGPUCount, infiniband.SignalFabricActiveGbpsPerGPU)
+		fabric.AddError(fmt.Errorf("GPU count unavailable, so bandwidth per GPU is undefined: %w", err), infiniband.SignalFabricGPUCount, infiniband.SignalFabricActiveGbpsPerGPU)
 	case count <= 0:
 		fabric.GPUCount = count
 		fabric.AddError(errors.New("no GPU was enumerated, so bandwidth per GPU is undefined"), infiniband.SignalFabricActiveGbpsPerGPU)
@@ -287,14 +295,14 @@ func ethernetPort(uplink *observation.EthernetUplink) infiniband.PortMeasurement
 	p := infiniband.PortMeasurement{LinkLayer: "Ethernet"}
 	switch {
 	case uplink.Carrier == nil:
-		p.AddError(fmt.Errorf("%s/carrier unavailable", uplink.GetNetdev()), infiniband.SignalIBState, infiniband.SignalIBPhysicalState)
+		p.AddError(fmt.Errorf("netdev %s: carrier unreadable", uplink.GetNetdev()), infiniband.SignalIBState, infiniband.SignalIBPhysicalState)
 	case uplink.GetCarrier():
 		p.State, p.PhysicalState = "ACTIVE", "LinkUp"
 	default:
 		p.State, p.PhysicalState = "DOWN", "LinkDown"
 	}
 	if uplink.SpeedMbps == nil {
-		p.AddError(fmt.Errorf("%s/speed unavailable", uplink.GetNetdev()), infiniband.SignalIBRateGbps)
+		p.AddError(fmt.Errorf("netdev %s: speed unreadable or unknown", uplink.GetNetdev()), infiniband.SignalIBRateGbps)
 	} else {
 		p.RateGbps = float64(uplink.GetSpeedMbps()) / 1000
 	}
@@ -316,7 +324,9 @@ func addFabricPort(fabric *infiniband.FabricMeasurement, port infiniband.PortMea
 			}
 		}
 	}
-	portErr := func(signal string) error { return fmt.Errorf("port %s: %s: %w", key, signal, failed[signal]) }
+	portErr := func(signal string) error {
+		return fmt.Errorf("port %s: %s unreadable: %w", key, portFieldNames[signal], failed[signal])
+	}
 
 	active := port.State == "ACTIVE" && port.PhysicalState == "LinkUp"
 	stateErr := cmpErr(failed[infiniband.SignalIBState], failed[infiniband.SignalIBPhysicalState])

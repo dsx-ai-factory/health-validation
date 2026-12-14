@@ -263,7 +263,7 @@ func (s *Source) Read(ctx context.Context, selected collect.Signals) ([]Reading,
 func (s *Source) devicePaths(ctx context.Context, followParents bool, cache map[string]fileResult) (map[string]string, error) {
 	entries, err := fs.ReadDir(s.files, ".")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot list RDMA devices (is an RDMA driver loaded?): %w", err)
 	}
 	devices := make(map[string]string)
 	parents := make(map[string]bool)
@@ -334,9 +334,9 @@ func (s *Source) physicalDevices(ctx context.Context, names []string, devices ma
 		case vf.Failure != nil:
 			unresolved = append(unresolved, fmt.Sprintf("%s: %s", device, vf.Failure.GetDetail()))
 		case address == "":
-			unresolved = append(unresolved, device+": no physfn link")
+			unresolved = append(unresolved, device+": virtual function with no physfn link to its parent")
 		case !addresses[address]:
-			unresolved = append(unresolved, fmt.Sprintf("%s: no RDMA device for physical function %s", device, address))
+			unresolved = append(unresolved, fmt.Sprintf("%s: its parent %s exposes no RDMA device", device, address))
 		default:
 			readings = append(readings, Reading{Signal: ibsignals.PhysicalPort, Target: vf.Target, NoValue: &observation.NoValue{
 				Reason: observation.NoValueReasonNoTargets, Detail: "virtual function of " + address,
@@ -347,7 +347,7 @@ func (s *Source) physicalDevices(ctx context.Context, names []string, devices ma
 		// Without a parent we cannot attribute this failure to a physical HCA.
 		// Preserve the other physical readings and fail only the inventory.
 		readings = append(readings, Reading{Signal: ibsignals.PhysicalPort, Failure: &observation.CollectionError{
-			Category: observation.CollectionErrorCategoryUnavailable, Operation: "resolve physical function", Detail: strings.Join(unresolved, "; "),
+			Category: observation.CollectionErrorCategoryUnavailable, Operation: "resolve physical function", Detail: strings.Join(unresolved, "; ") + "; the fabric checks need each parent function and its RDMA device to be visible",
 		}})
 	}
 	return functions, readings, nil

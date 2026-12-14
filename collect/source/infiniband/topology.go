@@ -145,7 +145,7 @@ func (s *Source) ethernetUplinks(ctx context.Context, base, pci string, numbers 
 		byNetdev[name] = &observation.EthernetUplink{Netdev: name, PhysPortName: wire, PciAddress: dev.pci}
 	}
 	if len(byNetdev) == 0 {
-		return nil, fmt.Errorf("%s: no physical Ethernet netdev visible", base)
+		return nil, fmt.Errorf("%s: no physical Ethernet netdev visible; uplinks can only be seen from the host network namespace", base)
 	}
 
 	for _, number := range numbers {

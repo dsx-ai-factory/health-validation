@@ -101,8 +101,52 @@ func TestFabricPorts_DownRail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(strings.Join(v.Messages, " "), "300") {
-		t.Errorf("bandwidth with one rail down: severity=%v action=%v messages=%q, want CRITICAL at 300 Gb/s per GPU", v.Severity, v.RecommendedAction, v.Messages)
+	joined = strings.Join(v.Messages, " ")
+	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(joined, "300") || !strings.Contains(joined, "mlx5_3/1") {
+		t.Errorf("bandwidth with one rail down: severity=%v action=%v messages=%q, want CRITICAL at 300 Gb/s per GPU naming mlx5_3/1", v.Severity, v.RecommendedAction, v.Messages)
+	}
+}
+
+// Each failing port gets the guidance that fits it: a port without a physical
+// link points at the port, cable and switch, and a port with its link up
+// points at the subnet manager.
+func TestFabricPorts_GuidanceFollowsThePhysicalLink(t *testing.T) {
+	const noLink, noSM = "cable", "subnet manager"
+	set := func(m infiniband.FabricMeasurement, port, state, physical string) infiniband.FabricMeasurement {
+		m = down(m, port)
+		m.PortStates[port], m.PortPhysicalStates[port] = state, physical
+		return m
+	}
+	unrecorded := down(healthyFabric(), "mlx5_3/1")
+	delete(unrecorded.PortStates, "mlx5_3/1")
+	delete(unrecorded.PortPhysicalStates, "mlx5_3/1")
+	for _, tc := range []struct {
+		name string
+		want []string
+		m    infiniband.FabricMeasurement
+	}{
+		{name: "disabled", m: set(healthyFabric(), "mlx5_3/1", "DOWN", "Disabled"), want: []string{noLink}},
+		{name: "INIT while polling", m: set(healthyFabric(), "mlx5_3/1", "INIT", "Polling"), want: []string{noLink}},
+		{name: "INIT with link up", m: set(healthyFabric(), "mlx5_3/1", "INIT", "LinkUp"), want: []string{noSM}},
+		{name: "ARMED with link up", m: set(healthyFabric(), "mlx5_3/1", "ARMED", "LinkUp"), want: []string{noSM}},
+		{name: "one of each", m: set(set(healthyFabric(), "mlx5_3/1", "DOWN", "Polling"), "mlx5_4/1", "INIT", "LinkUp"), want: []string{noLink, noSM}},
+		// A measurement built without the per-port states still fails.
+		{name: "state not recorded", m: unrecorded, want: []string{noLink}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := ibCatalog().Evaluate("ib_fabric_ports", tc.m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Severity != health.Critical || len(v.Messages) != len(tc.want) {
+				t.Fatalf("severity=%v messages=%q, want CRITICAL with %d message(s)", v.Severity, v.Messages, len(tc.want))
+			}
+			for i, want := range tc.want {
+				if !strings.Contains(v.Messages[i], want) {
+					t.Errorf("message %d = %q, want it to mention %q", i, v.Messages[i], want)
+				}
+			}
+		})
 	}
 }
 
@@ -194,8 +238,14 @@ func TestFabric_EmptySet(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if v.Severity != health.Critical || !strings.Contains(strings.Join(v.Messages, " "), "No east/west") || !v.RecommendedAction.Equal(wantAction) {
+				joined := strings.Join(v.Messages, " ")
+				if v.Severity != health.Critical || !strings.Contains(joined, "No east/west") || !v.RecommendedAction.Equal(wantAction) {
 					t.Errorf("severity=%v action=%+v messages=%q, want CRITICAL with drain for an empty east/west set", v.Severity, v.RecommendedAction, v.Messages)
+				}
+				for device, reason := range tc.m.ExcludedDevices {
+					if !strings.Contains(joined, device) || !strings.Contains(joined, reason) {
+						t.Errorf("messages=%q, want the excluded device %s and its reason %q", v.Messages, device, reason)
+					}
 				}
 			})
 		}
