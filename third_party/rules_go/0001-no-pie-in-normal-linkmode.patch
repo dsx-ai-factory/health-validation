@@ -1,6 +1,6 @@
 --- a/go/private/actions/link.bzl
 +++ b/go/private/actions/link.bzl
-@@ -121,6 +121,11 @@
+@@ -136,6 +136,11 @@
  
      if go.static_link:
          extldflags.append("-static")
