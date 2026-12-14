@@ -182,6 +182,17 @@ func Count(snapshot *observation.GPUInventorySnapshot) (int64, bool) {
 	return count, true
 }
 
+// Slots returns how many GPUs a successful snapshot enumerated, including
+// those [Count] leaves out because their handle could not be retrieved, or
+// false when enumeration failed. It is the node's GPU complement, where Count
+// is the GPUs that answered.
+func Slots(snapshot *observation.GPUInventorySnapshot) (int64, bool) {
+	if snapshot.GetInventory() == nil {
+		return 0, false
+	}
+	return int64(len(snapshot.GetInventory().GetEntries())), true
+}
+
 // UUIDsByPCI maps the PCI address of each GPU with a UUID and bus ID, in the
 // form the driver prints in Xid lines (0000:89:00), to its UUID.
 func UUIDsByPCI(snapshot *observation.GPUInventorySnapshot) map[string]string {

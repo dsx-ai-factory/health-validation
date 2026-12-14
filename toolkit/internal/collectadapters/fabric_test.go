@@ -161,6 +161,20 @@ func TestFabricFailsWhatItCouldNotRead(t *testing.T) {
 			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "vf0",
 		},
 		{
+			// The board may be east/west, so the set is not known to be complete.
+			name: "ConnectX-7 PSID unreadable",
+			obs: slices.Concat(rail, []*observation.Observation{
+				deviceObservation(ibsignals.BoardID, "mlx5_1", nil), deviceObservation(ibsignals.HCAType, "mlx5_1", stringValue("MT4129")),
+				portObservation(ibsignals.PhysicalPort, "mlx5_1", 1, stringValue("0000:01:01.0")),
+			}, portObservations("mlx5_1", 1, "InfiniBand", 400)),
+			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "board_id",
+		},
+		{
+			name:     "ConnectX-7 without a PSID is excluded",
+			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "", "MT4129", "0000:01:01.0"), portObservations("mlx5_1", 1, "InfiniBand", 400)),
+			gpuCount: fourGPUs, ports: []string{"mlx5_0/1"},
+		},
+		{
 			name:     "east/west device without ports",
 			obs:      slices.Concat(rail, deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:01:01.0")),
 			gpuCount: fourGPUs, failed: identity, ports: []string{"mlx5_0/1"}, message: "no port measurements",

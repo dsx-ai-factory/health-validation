@@ -75,20 +75,20 @@ Requires at least one east/west compute-fabric port and checks that every non-ex
 | Maturity | <nobr>`stable`</nobr> |
 | Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
-| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr>, <nobr>`fabric_active_gbps`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr> |
 
 **Thresholds**
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | East/west ports this check does not fail when down, each as "&lt;device>/&lt;port>" ("mlx5_3/1", the form fabric_down_ports uses). Empty by default. For a rail that is deliberately down on every node that reads the config. An excluded port still counts nothing toward fabric_active_gbps. A misspelled entry excludes nothing. |
+| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | East/west ports this check does not fail when down, each as fabric_down_ports names it: "&lt;device>/&lt;port>" for InfiniBand ("mlx5_3/1"), "&lt;device>/&lt;phys_port_name>" for Ethernet ("mlx5_3/p0"). Empty by default. For a rail that is deliberately down on every node that reads the config. It affects this check only: a down port adds no bandwidth to ib_fabric_bandwidth_per_gpu whether or not it is listed, and a listed port that is up still counts. A misspelled entry excludes nothing. |
 
 **Rules**
 
 - **CRITICAL** when `size(fabric_ports) == 0`
   - Message: No east/west compute-fabric port was identified. Devices excluded: $\{fabric_excluded_devices\}.
 - **CRITICAL** when `size(fabric_down_ports.filter(p, !(p in excluded_ports))) > 0`
-  - Message: East/west ports down: $\{fabric_down_ports\}. Active ports $\{fabric_active_ports\} carry $\{fabric_active_gbps\} Gb/s.
+  - Message: East/west ports down: $\{fabric_down_ports\}. Active ports: $\{fabric_active_ports\}.
 
 **Recommended action:** operational state `drain`; remediation `service_required`
 

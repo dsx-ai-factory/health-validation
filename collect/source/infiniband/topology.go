@@ -180,10 +180,13 @@ func (s *Source) ethernetUplinks(ctx context.Context, base, pci string, numbers 
 		port := byNetdev[name]
 		if port.RdmaPort == 0 {
 			dir := netdevs[name].dir
-			if slices.Contains(selected, ibsignals.StateName) || slices.Contains(selected, ibsignals.PhysicalStateName) {
+			wants := func(signals ...collect.Signal) bool {
+				return slices.ContainsFunc(signals, func(signal collect.Signal) bool { return slices.Contains(selected, signal) })
+			}
+			if wants(ibsignals.State, ibsignals.StateName, ibsignals.PhysicalState, ibsignals.PhysicalStateName) {
 				port.Carrier = netdevCarrier(s.files, dir)
 			}
-			if slices.Contains(selected, ibsignals.RateGbps) {
+			if wants(ibsignals.Rate, ibsignals.RateGbps) {
 				raw, err := fs.ReadFile(s.files, path.Join(dir, "speed"))
 				if speed, parseErr := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 32); err == nil && parseErr == nil && speed > 0 && speed < math.MaxUint32 {
 					port.SpeedMbps = new(uint32(speed))

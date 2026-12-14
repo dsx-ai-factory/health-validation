@@ -322,6 +322,8 @@ func TestInfiniBandSensorReadsOnceForRunnableChecks(t *testing.T) {
 		{name: "fabric checks run by default", wantReads: 1},
 		{name: "fabric checks disabled", config: "disabled_checks:\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\n", wantReads: 0},
 		{name: "enabled by ID", config: "experimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
+		// Without the fabric checks, the read is the port check's own.
+		{name: "port check alone", config: "disabled_checks:\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\nexperimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
 		{name: "enabled for all", config: "experimental:\n  enabled: true\n", wantReads: 1},
 		// Every sysfs-fed InfiniBand check is disabled, or the fabric checks
 		// would read the ports the disabled port check does not.

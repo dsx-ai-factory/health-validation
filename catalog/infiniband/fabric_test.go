@@ -93,8 +93,8 @@ func TestFabricPorts_DownRail(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(v.Messages, " ")
-	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(joined, "mlx5_3/1") || !strings.Contains(joined, "1200") {
-		t.Errorf("down rail: severity=%v action=%v messages=%q, want CRITICAL naming mlx5_3/1 and the 1200 Gb/s left", v.Severity, v.RecommendedAction, v.Messages)
+	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(joined, "mlx5_3/1") {
+		t.Errorf("down rail: severity=%v action=%v messages=%q, want CRITICAL naming mlx5_3/1", v.Severity, v.RecommendedAction, v.Messages)
 	}
 
 	v, err = ibCatalog().Evaluate("ib_fabric_bandwidth_per_gpu", m)
@@ -103,6 +103,22 @@ func TestFabricPorts_DownRail(t *testing.T) {
 	}
 	if v.Severity != health.Critical || !v.RecommendedAction.Equal(wantAction) || !strings.Contains(strings.Join(v.Messages, " "), "300") {
 		t.Errorf("bandwidth with one rail down: severity=%v action=%v messages=%q, want CRITICAL at 300 Gb/s per GPU", v.Severity, v.RecommendedAction, v.Messages)
+	}
+}
+
+// An unreadable rate on an active port fails only the bandwidth check: the
+// port check still names the rail that is down.
+func TestFabricPorts_UnreadableRate(t *testing.T) {
+	m := down(healthyFabric(), "mlx5_3/1")
+	m.AddError(errors.New("port mlx5_4/1: ib_rate_gbps: permission denied"), infiniband.SignalFabricPortRatesGbps, infiniband.SignalFabricActiveGbps, infiniband.SignalFabricActiveGbpsPerGPU)
+	for id, want := range map[string]health.Severity{"ib_fabric_ports": health.Critical, "ib_fabric_bandwidth_per_gpu": health.Unknown} {
+		v, err := ibCatalog().Evaluate(id, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Severity != want || (want == health.Critical && !strings.Contains(strings.Join(v.Messages, " "), "mlx5_3/1")) {
+			t.Errorf("%s = %v %q, want %v", id, v.Severity, v.Messages, want)
+		}
 	}
 }
 

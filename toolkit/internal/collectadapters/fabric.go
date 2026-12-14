@@ -57,7 +57,7 @@ var fabricLinkLayers = []string{"InfiniBand", "Ethernet"}
 
 // deviceIdentity is what the sysfs source reported about one HCA.
 type deviceIdentity struct {
-	err                         error
+	err, boardErr               error
 	physicalDevice              *observation.Observation
 	physicalPorts               map[int64]*observation.Observation
 	boardID, hcaType, parentPCI string
@@ -98,6 +98,9 @@ func fabricDevices(obs []*observation.Observation) (map[string]*deviceIdentity, 
 		case signal == ibsignals.PhysicalFunctionPCIAddress.ID():
 			id.parentPCI = o.GetValue().GetStringValue()
 		case signal == ibsignals.BoardID.ID():
+			if o.GetCollectionError() != nil {
+				id.boardErr = fmt.Errorf("%s: %s", signal, describeOutcome(o))
+			}
 			id.boardID = o.GetValue().GetStringValue()
 		case o.GetValue() == nil:
 			id.err = fmt.Errorf("%s: %s", signal, describeOutcome(o))
@@ -168,6 +171,12 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			}
 			continue
 		}
+		if role == infiniband.RoleBoardUnknown && id.boardErr != nil {
+			// The PSID was not read, so the board may be east/west. An
+			// empty PSID is excluded below.
+			fabric.AddError(fmt.Errorf("device %s: %w", device, id.boardErr), identityDerived...)
+			continue
+		}
 		if role != infiniband.RoleEastWest {
 			if id.err != nil {
 				reason = id.err.Error()
@@ -184,18 +193,21 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			fabric.AddError(fmt.Errorf("east/west device %s: no physical port was observed", device), identityDerived...)
 			continue
 		}
-		// Prefer a verified RDMA port label wherever one alias exposes it.
-		// Sorted device names break ties deterministically.
+		// The first RDMA name to expose a port labels it; names are sorted,
+		// so the label does not depend on which alias a GID maps. A later
+		// alias supplies only the RDMA port reading the first one lacked.
 		record := func(key, label string, port infiniband.PortMeasurement) {
 			hcaTypes[id.hcaType] = true
-			if first, seen := ports[key]; seen {
-				if first.port.Port != 0 || port.Port == 0 {
-					aliases[device] = first.device
-					return
-				}
-				aliases[first.device] = device
+			first, seen := ports[key]
+			if !seen {
+				ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, port: port}
+				return
 			}
-			ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, port: port}
+			aliases[device] = first.device
+			if first.port.Port == 0 && port.Port != 0 {
+				first.port = port
+				ports[key] = first
+			}
 		}
 		for _, number := range slices.Sorted(maps.Keys(id.physicalPorts)) {
 			member := id.physicalPorts[number]
@@ -228,17 +240,18 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 				fabric.AddError(fmt.Errorf("device %s uplink %s: %w", device, uplink.GetNetdev(), err), identityDerived...)
 				continue
 			}
-			key := "ethernet/" + address + "/" + uplink.GetPhysPortName()
+			port := ethernetPort(uplink)
 			if number := uplink.GetRdmaPort(); number != 0 {
-				port, ok := byDevice[device][int64(number)]
+				measured, ok := byDevice[device][int64(number)]
 				if !ok {
 					fabric.AddError(fmt.Errorf("physical port %s/%d: no port measurements", device, number), identityDerived...)
 					continue
 				}
-				record(key, port.EntityID(), port)
-			} else {
-				record(key, device+"/"+uplink.GetPhysPortName(), ethernetPort(uplink))
+				port = measured
 			}
+			// A GID mapping can come and go, so the RDMA port number is not
+			// part of the label an operator names in excluded_ports.
+			record("ethernet/"+address+"/"+uplink.GetPhysPortName(), device+"/"+uplink.GetPhysPortName(), port)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(ports)) {
@@ -269,7 +282,7 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 }
 
 // A physical netdev can have no GID, especially when down. In that case the
-// fabric uses its carrier and negotiated speed and labels it by phys_port_name.
+// fabric uses its carrier and negotiated speed.
 func ethernetPort(uplink *observation.EthernetUplink) infiniband.PortMeasurement {
 	p := infiniband.PortMeasurement{LinkLayer: "Ethernet"}
 	switch {

@@ -10,7 +10,9 @@ import (
 )
 
 // Fabric signal field names, the keys CEL rules and RequiredSignals use.
-// Ports are named "<device>/<port>", as [PortMeasurement.EntityID].
+// An InfiniBand port is named "<device>/<port>", as
+// [PortMeasurement.EntityID]; an Ethernet uplink "<device>/<phys_port_name>",
+// which does not change with its RDMA port mapping.
 const (
 	// SignalFabricPorts lists every east/west port, down ports included.
 	SignalFabricPorts = "fabric_ports"

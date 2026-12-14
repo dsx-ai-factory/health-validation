@@ -232,6 +232,42 @@ func TestDeviceInventoryWithoutPorts(t *testing.T) {
 	}
 }
 
+// An uplink no GID maps reads its netdev for whichever state and rate
+// signals the caller selected, numeric or named.
+func TestEthernetUplinkFallbackFollowsSelection(t *testing.T) {
+	files := fstest.MapFS{
+		"mlx5_0/device/uevent":                  {Data: []byte("PCI_SLOT_NAME=0000:01:00.0\n")},
+		"mlx5_0/ports/1/link_layer":             {Data: []byte("Ethernet\n")},
+		"mlx5_0/device/net/eth0/phys_port_name": {Data: []byte("p0\n")},
+		"mlx5_0/device/net/eth0/carrier":        {Data: []byte("1\n")},
+		"mlx5_0/device/net/eth0/speed":          {Data: []byte("400000\n")},
+	}
+	for _, tc := range []struct {
+		name                   string
+		selected               collect.Signals
+		wantCarrier, wantSpeed bool
+	}{
+		{name: "identity only", selected: collect.Signals{ibsignals.PhysicalPort}},
+		{name: "numeric", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.State, ibsignals.Rate}, wantCarrier: true, wantSpeed: true},
+		{name: "named", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.PhysicalStateName, ibsignals.RateGbps}, wantCarrier: true, wantSpeed: true},
+		{name: "state without rate", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.PhysicalState}, wantCarrier: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readings, err := New(files).Read(context.Background(), tc.selected)
+			require.NoError(t, err)
+			var uplinks []*observation.EthernetUplink
+			for _, reading := range readings {
+				if reading.Signal == ibsignals.PhysicalPort {
+					uplinks = reading.Value.GetEthernetUplinks().GetPorts()
+				}
+			}
+			require.Len(t, uplinks, 1)
+			require.Equal(t, tc.wantCarrier, uplinks[0].Carrier != nil && uplinks[0].GetCarrier())
+			require.Equal(t, tc.wantSpeed, uplinks[0].GetSpeedMbps() == 400000)
+		})
+	}
+}
+
 // A consumer's Signal need not be comparable or use the library's concrete type.
 type externalSignal []string
 

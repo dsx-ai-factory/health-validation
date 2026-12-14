@@ -60,9 +60,10 @@ func FabricLinkLayer() health.CheckDefinition {
 // ACTIVE with its link up, and a node with NVIDIA RDMA devices but no
 // east/west port, so a misclassified node fails rather than passing on an
 // empty set. The expected set is the set present; a rail that is
-// deliberately down on every node is named in excluded_ports as
-// "<device>/<port>". A port whose state could not be read reports UNKNOWN,
-// never down.
+// deliberately down on every node is named in excluded_ports by its
+// fabric_down_ports label. A port whose state could not be read reports
+// UNKNOWN, never down. It reads no rate, so an unreadable one leaves it
+// evaluating.
 func FabricPorts() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_ports",
@@ -76,7 +77,6 @@ func FabricPorts() health.CheckDefinition {
 			SignalFabricDownPorts,
 			SignalFabricExcludedDevices,
 			SignalFabricVFParents,
-			SignalFabricActiveGbps,
 		},
 
 		ExecutionClass:    health.Passive,
@@ -94,7 +94,7 @@ func FabricPorts() health.CheckDefinition {
 				Value:       []string{},
 				ValueType:   health.ThresholdStringList,
 				Category:    health.DefaultThreshold,
-				Description: "East/west ports this check does not fail when down, each as \"<device>/<port>\" (\"mlx5_3/1\", the form fabric_down_ports uses). Empty by default. For a rail that is deliberately down on every node that reads the config. An excluded port still counts nothing toward fabric_active_gbps. A misspelled entry excludes nothing.",
+				Description: "East/west ports this check does not fail when down, each as fabric_down_ports names it: \"<device>/<port>\" for InfiniBand (\"mlx5_3/1\"), \"<device>/<phys_port_name>\" for Ethernet (\"mlx5_3/p0\"). Empty by default. For a rail that is deliberately down on every node that reads the config. It affects this check only: a down port adds no bandwidth to ib_fabric_bandwidth_per_gpu whether or not it is listed, and a listed port that is up still counts. A misspelled entry excludes nothing.",
 			},
 		},
 
@@ -107,7 +107,7 @@ func FabricPorts() health.CheckDefinition {
 			{
 				Expression: "size(fabric_down_ports.filter(p, !(p in excluded_ports))) > 0",
 				Severity:   health.Critical,
-				Message:    "East/west ports down: ${fabric_down_ports}. Active ports ${fabric_active_ports} carry ${fabric_active_gbps} Gb/s.",
+				Message:    "East/west ports down: ${fabric_down_ports}. Active ports: ${fabric_active_ports}.",
 			},
 		},
 	}

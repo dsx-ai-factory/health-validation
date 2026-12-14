@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -221,17 +220,20 @@ func (a *App) builtinCollect(ctx context.Context, cycle *collect.Cycle) ([]colle
 		collectadapters.XID(func() map[string]string {
 			return gpuinventory.UUIDsByPCI(inventory.Cached(cycle))
 		}),
-		// The fabric measurement's per-GPU average divides by the GPU count
-		// discovery already took this cycle; like the Xid lookup, it never
-		// reads NVML itself.
+		// The fabric measurement's per-GPU average divides by the GPUs
+		// enumerated this cycle. run and serve reuse discovery's snapshot;
+		// collect skips discovery, so this may be the read that takes it. A
+		// GPU whose handle failed still counts, or its share of the bandwidth
+		// would be credited to the others.
 		collectadapters.InfiniBand(func() (int64, error) {
-			if count, ok := gpuinventory.Count(inventory.Cached(cycle)); ok {
+			snapshot := inventory.Snapshot(ctx, cycle)
+			if count, ok := gpuinventory.Slots(snapshot); ok {
 				return count, nil
 			}
 			if cause := inventory.Cause(cycle); cause != nil {
 				return 0, cause
 			}
-			return 0, errors.New("GPU inventory was not taken this cycle")
+			return 0, fmt.Errorf("GPU enumeration failed: %s", snapshot.GetCollectionError().GetDetail())
 		}),
 		collectadapters.NVLink(),
 	}
