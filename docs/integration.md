@@ -877,9 +877,10 @@ these hold, and otherwise report the failed connect as before:
   namespace, so a run outside the host network namespace, or one that cannot
   read PID 1's, refuses.
 - `__DCGM_DBG_FILE` is not `-`.
-- The process can read PID 1's `/proc/1/root` and `/proc/1/ns/net`, which takes
-  root with `CAP_SYS_PTRACE`. The container profiles above do not add it, so
-  they always refuse and need `nv-hostengine` on the node.
+- The process can read PID 1's `/proc/1/root` and `/proc/1/ns/net`. When PID 1
+  holds every capability, as systemd does, that takes `CAP_SYS_PTRACE`. The
+  container profiles above drop it, so they refuse and need `nv-hostengine` on
+  the node.
 
 Every check that reads DCGM then carries the message `collected through
 embedded DCGM: no DCGM hostengine answered`. When the fallback did not give a
@@ -898,9 +899,10 @@ the life of the process, so it never starts embedded DCGM. Embedded DCGM inside
 a container is untested.
 
 The check cannot see DCGM embedded in any other process. The example has no
-lock, so do not overlap its one-shot runs on a node. A root run without `CAP_SYS_PTRACE` on a `/proc`
-mounted with `hidepid=2` or `4` can read PID 1 but not other users' processes,
-so the check can miss an `nv-hostengine` run as another user.
+lock, so do not overlap its one-shot runs on a node. When PID 1 holds every
+capability, a run that can read it under `hidepid` sees every process: root is in
+the mount's default `gid=0` group for `hidepid=1` or `2`, and `hidepid=4` shows
+PID 1 only to a run with `CAP_SYS_PTRACE`.
 
 Every mode loads `libdcgm.so.4`, which the `health-validation` container image
 does not include. In standalone mode, the loaded `libdcgm.so.4` must be the same
