@@ -18,7 +18,7 @@
 - [ ] `fix`: bug fix
 - [ ] `perf`: performance improvement
 - [ ] `refactor`: code change with no behavior change
-- [ ] `revert`: reverts an earlier change, including a `Revert "..."` title from GitHub's Revert button
+- [ ] `revert`: reverts an earlier change
 - [ ] `style`: formatting only
 - [ ] `test`: tests only
 
