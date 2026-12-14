@@ -2,6 +2,19 @@ common --registry=https://bcr.bazel.build
 
 build --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
+# Dependabot's Bazel fetcher copies only .bazelrc, so `bazel mod deps` fails on
+# the imports below. Its downloader-config scan also matches the lines below
+# and fetches the files (dependabot/dependabot-core#13880). Keep one line per
+# imported file.
+# --downloader_config=.bazel/ci.bazelrc
+# --downloader_config=.bazel/convenience.bazelrc
+# --downloader_config=.bazel/correctness.bazelrc
+# --downloader_config=.bazel/golang.bazelrc
+# --downloader_config=.bazel/performance.bazelrc
+# --downloader_config=.bazel/protobuf.bazelrc
+# --downloader_config=.bazel/release.bazelrc
+# --downloader_config=.bazel/remote.bazelrc
+
 import %workspace%/.bazel/ci.bazelrc
 import %workspace%/.bazel/convenience.bazelrc
 import %workspace%/.bazel/correctness.bazelrc
