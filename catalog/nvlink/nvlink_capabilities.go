@@ -13,8 +13,9 @@ import "github.com/dsx-ai-factory/health-validation/catalog/health"
 // SLI is not judged. NVLink on NVSwitch systems (HGX B200, GB200 NVL72)
 // does not use an SLI bridge, and drivers from R620 report
 // NVML_NVLINK_CAP_SLI_BRIDGE as unsupported on healthy links. A rule on it
-// drained healthy nodes. The NVML collector still records
-// all_links_support_sli in the measurement.
+// drained healthy nodes. all_links_support_sli is not a required signal,
+// so `run` and `serve` do not read it for this check and it does not
+// appear in the check's observed_values. Only `collect` still records it.
 //
 // Each capability is a per-GPU boolean, healthy when true. The NVML
 // collector initializes every signal to true, clears one to false the
