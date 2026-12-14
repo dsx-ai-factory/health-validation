@@ -435,7 +435,7 @@ Detects NVRM Xid 144 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -472,7 +472,7 @@ Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -483,7 +483,7 @@ Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150
   - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"145.XID_154_MISSING" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.XID_154_MISSING"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and no Xid 154 was logged for the affected GPU, which normally means the driver requested no recovery action. Restart the faulting application.
+  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and no Xid 154 for the affected GPU requests a recovery action, which normally means the driver wants none. Restart the faulting application.
   - Action: operational state `monitor`; remediation `restart_app`
 - **WARNING** when `"145.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.UNDECODED"] >= occurrences`
   - Message: GPU Xid 145 detected: NVLink RLW error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
@@ -514,7 +514,7 @@ Detects NVRM Xid 146 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -551,7 +551,7 @@ Detects NVRM Xid 147 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -588,7 +588,7 @@ Detects NVRM Xid 148 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -625,7 +625,7 @@ Detects NVRM Xid 149 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 
@@ -662,7 +662,7 @@ Detects NVRM Xid 150 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
 
 **Rules**
 

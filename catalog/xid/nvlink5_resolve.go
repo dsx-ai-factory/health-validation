@@ -33,22 +33,25 @@ const (
 
 	// resolutionXid154Eval is the table's deferral, not an action: the
 	// row says the action is whatever Xid 154 reports for the same GPU.
-	// An occurrence keeps this bucket when its GPU logged an Xid 154,
-	// whose recovery action gpu_xid_154 reports.
+	// An occurrence keeps this bucket when its GPU's latest readable Xid
+	// 154 requests a recovery action gpu_xid_154 maps, other than None.
 	resolutionXid154Eval = "XID_154_EVAL"
 
-	// resolutionXid154Missing marks a deferral with no Xid 154 logged for
-	// its GPU. The driver logs a 154 only when its recovery action
-	// changes, so this normally means it requested none.
+	// resolutionXid154Missing marks a deferral with nothing actionable to
+	// defer to: its GPU logged no Xid 154, only unreadable ones, or one
+	// whose latest action is None or one gpu_xid_154 does not map. The
+	// driver logs a 154 only when its recovery action changes, so no
+	// request normally means it wants none.
 	resolutionXid154Missing = "XID_154_MISSING"
 )
 
 // resolveNVLink5Event returns the immediate-action bucket for one
-// NVLink5 event. logged154 reports whether its GPU logged an Xid 154,
-// which decides whether a deferral has anything to defer to.
-func resolveNVLink5Event(code int64, era driverEra, detail NVLink5Detail, logged154 bool) string {
+// NVLink5 event. requested154 reports whether its GPU's latest readable
+// Xid 154 requests a mapped recovery action, which decides whether a
+// deferral has anything to defer to.
+func resolveNVLink5Event(code int64, era driverEra, detail NVLink5Detail, requested154 bool) string {
 	decoded := decodeNVLink5Resolution(code, era, detail)
-	if decoded.Resolution == resolutionXid154Eval && !logged154 {
+	if decoded.Resolution == resolutionXid154Eval && !requested154 {
 		return resolutionXid154Missing
 	}
 
@@ -92,8 +95,9 @@ func nvlink5ResolutionKey(code int64, bucket string) string {
 //
 // gpu is the measurement's GPU, if it names one: its events are all that
 // GPU's, however each line spells the address.
-func nvlink5ResolutionCounts(events []XidEvent, gpu string, driverVersion health.DriverVersion) map[string]int64 {
+func nvlink5ResolutionCounts(m XidMeasurement, driverVersion health.DriverVersion) map[string]int64 {
 	era := driverEraFrom(driverVersion)
+	gpu := m.EntityID()
 	gpuOf := func(ev XidEvent) string {
 		if gpu != "" {
 			return gpu
@@ -101,31 +105,53 @@ func nvlink5ResolutionCounts(events []XidEvent, gpu string, driverVersion health
 		return ev.PCIAddress
 	}
 
-	logged154 := make(map[string]bool)
-	for _, ev := range events {
-		if ev.XidCode == 154 {
-			logged154[gpuOf(ev)] = true
-		}
+	requested154 := make(map[string]bool)
+	for key, reports := range readableRecoveryReports(m.Events, gpu) {
+		latest, _ := latestRecoveryAction(reports)
+		requested154[key] = isMappedRecoveryRequest(latest)
 	}
 
 	var counts map[string]int64
-	for _, ev := range events {
+	add := func(code int64, bucket string, n int64) {
+		if n <= 0 {
+			return
+		}
+		if counts == nil {
+			counts = make(map[string]int64)
+		}
+		counts[nvlink5ResolutionKey(code, bucket)] += n
+	}
+	events := make(map[int64]int64)
+	fatalEvents := make(map[int64]int64)
+	for _, ev := range m.Events {
 		var bucket string
 		switch {
 		case ev.NVLink5 != nil:
-			bucket = resolveNVLink5Event(ev.XidCode, era, *ev.NVLink5, logged154[gpuOf(ev)])
+			bucket = resolveNVLink5Event(ev.XidCode, era, *ev.NVLink5, requested154[gpuOf(ev)])
+			if ev.NVLink5.Fatal {
+				fatalEvents[ev.XidCode]++
+			}
 		case ev.XidCode >= 144 && ev.XidCode <= 150:
 			bucket = resolutionUndecoded
 		default:
 			continue
 		}
-		if bucket == "" {
+		events[ev.XidCode]++
+		if bucket != "" {
+			add(ev.XidCode, bucket, 1)
+		}
+	}
+	// A count with no event behind it has no line to decode, so it falls
+	// back to the flag: Fatal is an unconfirmed reset, and anything else
+	// is undecoded rather than read as no action.
+	for code := int64(144); code <= 150; code++ {
+		extra := m.XidCounts[code] - events[code]
+		if extra <= 0 {
 			continue
 		}
-		if counts == nil {
-			counts = make(map[string]int64)
-		}
-		counts[nvlink5ResolutionKey(ev.XidCode, bucket)]++
+		fatal := min(max(m.FatalXidCounts[code]-fatalEvents[code], 0), extra)
+		add(code, resolutionResetGPUUnconfirmed, fatal)
+		add(code, resolutionUndecoded, extra-fatal)
 	}
 	return counts
 }

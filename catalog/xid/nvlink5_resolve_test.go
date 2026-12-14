@@ -103,20 +103,32 @@ func TestNVLink5ResolutionCounts_KeyedPerCode(t *testing.T) {
 }
 
 // TestNVLink5ResolutionCounts_DeferralKeepsItsBucket pins that a deferral
-// with an Xid 154 for its GPU stays XID_154_EVAL whatever the 154 asked
-// for: the action is gpu_xid_154's to report, not the NVLink5 check's.
-// An unreadable 154 still counts as one logged.
+// stays XID_154_EVAL when its GPU's latest readable Xid 154 requests a
+// mapped action: the action is gpu_xid_154's to report, not the NVLink5
+// check's. Without one there is nothing actionable to defer to, so it is
+// XID_154_MISSING, as if no 154 were logged.
 func TestNVLink5ResolutionCounts_DeferralKeepsItsBucket(t *testing.T) {
-	for _, recovery := range []xid.XidEvent{
-		recoveryEvent("0019:01:00", "0x0", "None", "0x1", "GPU Reset Required"),
-		recoveryEvent("0019:01:00", "0x0", "None", "0x2", "OS Reboot"),
-		recoveryEvent("0019:01:00", "0x0", "None", "0x0", "None"),
-		{PCIAddress: "0019:01:00", XidCode: 154},
+	for _, tc := range []struct {
+		name     string
+		bucket   string
+		recovery []xid.XidEvent
+	}{
+		{name: "gpu reset", bucket: xid.ResolutionXid154Eval, recovery: []xid.XidEvent{recoveryEvent("0019:01:00", "0x0", "None", "0x1", "GPU Reset Required")}},
+		{name: "os reboot", bucket: xid.ResolutionXid154Eval, recovery: []xid.XidEvent{recoveryEvent("0019:01:00", "0x0", "None", "0x2", "OS Reboot")}},
+		{name: "none", bucket: xid.ResolutionXid154Missing, recovery: []xid.XidEvent{recoveryEvent("0019:01:00", "0x0", "None", "0x0", "None")}},
+		{name: "unmapped", bucket: xid.ResolutionXid154Missing, recovery: []xid.XidEvent{recoveryEvent("0019:01:00", "0x0", "None", "0x5", "Recover IMEX Domain")}},
+		{name: "unreadable", bucket: xid.ResolutionXid154Missing, recovery: []xid.XidEvent{{PCIAddress: "0019:01:00", XidCode: 154}}},
+		{name: "reset then cleared", bucket: xid.ResolutionXid154Missing, recovery: inJournalOrder(
+			recoveryEvent("0019:01:00", "0x0", "None", "0x1", "GPU Reset Required"),
+			recoveryEvent("0019:01:00", "0x1", "GPU Reset Required", "0x0", "None"),
+		)},
 	} {
-		got := xid.NVLink5ResolutionCounts([]xid.XidEvent{srcTrackEvent("0019:01:00", deferToXid154), recovery}, driver575)
-		if want := map[string]int64{k145(xid.ResolutionXid154Eval): 1}; !maps.Equal(got, want) {
-			t.Errorf("with %+v: counts = %v, want %v", recovery.RecoveryAction, got, want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got := xid.NVLink5ResolutionCounts(append([]xid.XidEvent{srcTrackEvent("0019:01:00", deferToXid154)}, tc.recovery...), driver575)
+			if want := map[string]int64{k145(tc.bucket): 1}; !maps.Equal(got, want) {
+				t.Errorf("counts = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -470,5 +482,74 @@ func TestNVLink5Check_WarningTiesKeepTheirAction(t *testing.T) {
 				t.Errorf("verdict = %v %v, want WARNING %v", v.Severity, v.RecommendedAction, tt.want)
 			}
 		})
+	}
+}
+
+// A measurement can carry 144-150 counts with no event behind them, as a
+// caller building XidMeasurement directly may. With no line to decode,
+// those counts fall back to the flag: a Fatal count is an unconfirmed
+// reset and any other is undecoded, so the check never passes on them.
+func TestNVLink5Check_CountsWithoutEventsFallBackToTheFlag(t *testing.T) {
+	for _, tc := range []struct {
+		keys  map[string]int64
+		name  string
+		fatal int64
+		total int64
+		want  health.Severity
+	}{
+		{name: "fatal", fatal: 1, total: 1, want: health.Critical, keys: map[string]int64{"146.RESET_GPU_UNCONFIRMED": 1}},
+		{name: "nonfatal", total: 1, want: health.Warning, keys: map[string]int64{"146.UNDECODED": 1}},
+		{name: "both", fatal: 1, total: 2, want: health.Critical, keys: map[string]int64{"146.RESET_GPU_UNCONFIRMED": 1, "146.UNDECODED": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := xid.XidMeasurement{Since: "boot", XidCounts: map[int64]int64{146: tc.total}, EventCount: tc.total}
+			if tc.fatal > 0 {
+				m.FatalXidCounts = map[int64]int64{146: tc.fatal}
+			}
+			nv, err := xidCatalog(t).EvaluateAll(m)
+			if err != nil {
+				t.Fatalf("EvaluateAll: %v", err)
+			}
+			v, ok := checkResult(nv, "gpu_xid_146")
+			if !ok || v.Severity != tc.want {
+				t.Fatalf("gpu_xid_146 = %v (found %v), want %v", v.Severity, ok, tc.want)
+			}
+			if got, _ := v.ObservedValues[xid.SignalNVLink5ResolutionCounts].(map[string]int64); !maps.Equal(got, tc.keys) {
+				t.Errorf("nvlink5_resolution_counts = %v, want %v", got, tc.keys)
+			}
+		})
+	}
+}
+
+// Each NVLink5 check reports only its own code's outcomes, though the
+// signal carries every 144-150 code the GPU logged.
+func TestNVLink5Check_ReportsOnlyItsOwnOutcomes(t *testing.T) {
+	m := xid.XidMeasurement{
+		Since:     "boot",
+		XidCounts: map[int64]int64{145: 1, 146: 1},
+		Events: []xid.XidEvent{
+			srcTrackEvent("0019:01:00", resetOutright),
+			unmatchedEvent("0019:01:00", true),
+		},
+		EventCount: 2,
+	}
+	nv, err := hostCatalog(t, "575.51.03").EvaluateAll(m)
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	for checkID, want := range map[string]string{"gpu_xid_145": "145.", "gpu_xid_146": "146."} {
+		v, ok := checkResult(nv, checkID)
+		if !ok {
+			t.Fatalf("%s verdict not found", checkID)
+		}
+		got, _ := v.ObservedValues[xid.SignalNVLink5ResolutionCounts].(map[string]int64)
+		if len(got) == 0 {
+			t.Errorf("%s reports no outcomes", checkID)
+		}
+		for key := range got {
+			if !strings.HasPrefix(key, want) {
+				t.Errorf("%s reports %s, want only %s* keys", checkID, key, want)
+			}
+		}
 	}
 }

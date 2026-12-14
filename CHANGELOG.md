@@ -7,6 +7,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Breaking Changes
 
+- `gpu_xid_144` through `gpu_xid_150` drop the `fatal_occurrences` and
+  `nonfatal_occurrences` thresholds, which no longer match how these checks
+  decide (see Changes). A cluster config that sets either one now fails to
+  load. Remove them from each `checks.gpu_xid_144` to `checks.gpu_xid_150`
+  entry, and set `occurrences` instead if you need a threshold other than one;
+  it counts occurrences that resolve to the same decode-table outcome. ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
 - **Experimental verdict API:** `xid_from` and `xid_to` in `EvaluateRequest` are
   now `google.protobuf.Timestamp` fields 6 and 7, at microsecond precision,
   instead of `int64` Unix seconds in fields 4 and 5, which are reserved. Over
@@ -42,10 +48,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   confirm, including when the driver version is unknown. A line that can't be
   decoded is WARNING with `monitor`. A row that resolves to no action is INFO,
   so most Nonfatal occurrences no longer warn. Xid 145 rows that defer to Xid
-  154 are INFO pointing to `gpu_xid_154`, or WARNING recommending `monitor` with
-  `restart_app` when the GPU logged no Xid 154. The 144-150 checks use the
-  `occurrences` threshold like every other Xid check, and a `gpu_xid_149_<hex>`
-  subtype the table resolves to no action reports INFO instead of WARNING.
+  154 are INFO pointing to `gpu_xid_154` when the GPU's latest readable Xid 154
+  requests a recovery action, and otherwise WARNING recommending `monitor` with
+  `restart_app`. A 144-150 count with no event behind it falls back to the
+  flag: CRITICAL for a Fatal count, WARNING with `monitor` for any other. A
+  `gpu_xid_149_<hex>` subtype the table resolves to no action reports INFO
+  instead of WARNING.
   ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
 
 ### Features

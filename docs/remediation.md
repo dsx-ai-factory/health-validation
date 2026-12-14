@@ -186,8 +186,10 @@ decode table, and each check reports what its occurrences resolve to:
 
 Some Xid 145 rows defer to the recovery action an Xid 154 reports for the
 same GPU. Such an occurrence reports INFO pointing to `gpu_xid_154`, which
-carries the action, or WARNING recommending `monitor` with `["restart_app"]`
-when no Xid 154 was logged for that GPU.
+carries the action, when the GPU's latest readable Xid 154 requests a recovery
+action. Otherwise, when the GPU logged no Xid 154, only unreadable ones, or
+one whose latest action is None or one the catalog does not map, it reports
+WARNING recommending `monitor` with `["restart_app"]`.
 
 `gpu_xid_154` reports the recovery action the driver requested for each GPU,
 whichever Xid it accompanied:

@@ -485,6 +485,9 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 	}
 	def := baseCheck(codeCheckID(c.code), fmt.Sprintf("GPU Xid %d (%s)", c.code, c.description), description, health.NoAction)
 	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalNVLink5ResolutionCounts}
+	occurrences := def.Thresholds["occurrences"]
+	occurrences.Description = "Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together."
+	def.Thresholds["occurrences"] = occurrences
 	// NVIDIA's Xid catalog marks 144-150 for Blackwell and Rubin only.
 	def.Architectures = slices.Clone(blackwellRubinArchitectures)
 
@@ -511,7 +514,7 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression:        key(resolutionXid154Missing),
 			Severity:          health.Warning,
-			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and no Xid 154 was logged for the affected GPU, which normally means the driver requested no recovery action. Restart the faulting application.", c.code, c.description),
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and no Xid 154 for the affected GPU requests a recovery action, which normally means the driver wants none. Restart the faulting application.", c.code, c.description),
 			RecommendedAction: health.MonitorWith(health.RemediationActionRestartApp),
 		})
 	}

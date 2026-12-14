@@ -12,7 +12,7 @@ var _ health.DerivedSignaler = XidMeasurement{}
 // Xid events gets them interpreted the same way instead of each
 // reimplementing the NVIDIA-specific parts.
 func (m XidMeasurement) DerivedSignals(host health.Host) map[string]any {
-	resolutions := nvlink5ResolutionCounts(m.Events, m.EntityID(), host.DriverVersion)
+	resolutions := nvlink5ResolutionCounts(m, host.DriverVersion)
 	if resolutions == nil {
 		// Empty rather than nil, so the signal reads {} in a verdict's
 		// observed values like the other two instead of null.

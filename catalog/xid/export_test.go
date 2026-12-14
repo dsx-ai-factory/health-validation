@@ -11,7 +11,7 @@ import "github.com/dsx-ai-factory/health-validation/catalog/health"
 var NVLink5ResolutionKey = nvlink5ResolutionKey
 
 func NVLink5ResolutionCounts(events []XidEvent, driverVersion health.DriverVersion) map[string]int64 {
-	return nvlink5ResolutionCounts(events, "", driverVersion)
+	return nvlink5ResolutionCounts(XidMeasurement{Events: events}, driverVersion)
 }
 
 // TerminalRecoveryActions is the action each GPU's readable Xid 154
