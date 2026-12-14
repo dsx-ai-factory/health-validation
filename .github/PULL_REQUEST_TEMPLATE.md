@@ -8,12 +8,19 @@
 
 ## Type
 
-- [ ] Bug fix
-- [ ] New check / check enhancement
-- [ ] Refactor / cleanup
-- [ ] Documentation
-- [ ] Dependency update
-- [ ] Other: ___
+<!-- Tick the type your PR title starts with. The types are the ones CONTRIBUTING.md lists under "Commit and PR Titles". -->
+
+- [ ] `build`: build system or dependency update
+- [ ] `chore`: tooling or other maintenance
+- [ ] `ci`: CI workflows and repository automation
+- [ ] `docs`: documentation only
+- [ ] `feat`: new check, check enhancement, or other new behavior
+- [ ] `fix`: bug fix
+- [ ] `perf`: performance improvement
+- [ ] `refactor`: code change with no behavior change
+- [ ] `revert`: reverts an earlier change
+- [ ] `style`: formatting only
+- [ ] `test`: tests only
 
 ## Test plan
 
