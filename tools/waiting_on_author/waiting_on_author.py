@@ -188,8 +188,10 @@ def apply(client: Client, repo: str, d: Decision) -> None:
         remove_label(client, path)
 
 
-def recheck(client: Client, repo: str, issue: dict, d: Decision) -> Decision:
-    """Reopen a just-closed issue if the reporter replied or the label came off.
+def recheck(
+    client: Client, repo: str, issue: dict, d: Decision, now: datetime
+) -> Decision:
+    """Reopen a just-closed issue if anything changed during the close.
 
     A reporter comment between the timeline read and the close lets the reply
     job see an open issue and only remove the label. The close then lands, and
@@ -199,14 +201,21 @@ def recheck(client: Client, repo: str, issue: dict, d: Decision) -> Decision:
     try:
         events = timeline(client, repo, d.number)
         applied = label_applied_at(events)
+        unlabel = True
         if applied and replied_since(events, login_of(issue.get("user")), applied):
             reason = "the reporter replied during the close"
         elif label_removed(events):
             reason = "the label was removed during the close"
+        elif applied and wait_started(events, applied) + WAIT > now:
+            # A maintainer reapplied the label or reopened the issue: the
+            # reporter gets the new 30 days, so the label stays.
+            reason = "the 30 days restarted during the close"
+            unlabel = False
         else:
             return d
         client.send("PATCH", path, {"state": "open"})
-        remove_label(client, path)
+        if unlabel:
+            remove_label(client, path)
     except OSError as err:
         raise OSError(f"closed, but checking for a late reply failed: {err}") from err
     return Decision(d.number, REOPENED, reason)
@@ -232,7 +241,7 @@ def run(client: Client, repo: str, now: datetime, dry_run: bool) -> list[Decisio
             if not dry_run:
                 apply(client, repo, d)
                 if d.action == CLOSE:
-                    d = recheck(client, repo, issue, d)
+                    d = recheck(client, repo, issue, d, now)
         except OSError as err:
             d = Decision(number, FAILED, str(err))
         print(f"#{d.number}: {action_text(d, dry_run)}: {d.reason}", flush=True)

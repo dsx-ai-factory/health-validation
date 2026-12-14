@@ -24,7 +24,9 @@ except ImportError:  # run with python3 directly, outside Bazel
 
 def workflow_text() -> str:
     name = ".github/workflows/waiting-on-author.yml"
-    path = runfiles.Create().Rlocation(f"_main/{name}") if runfiles else None
+    # Create() returns None outside Bazel even when the package imports.
+    r = runfiles.Create() if runfiles else None
+    path = r.Rlocation(f"_main/{name}") if r else None
     return Path(path or Path(__file__).resolve().parents[2] / name).read_text(
         encoding="utf-8"
     )
@@ -570,6 +572,29 @@ class CloseRaceTest(unittest.TestCase):
             decisions,
             [woa.Decision(1, woa.REOPENED, "the label was removed during the close")],
         )
+
+    def test_a_label_reapplied_during_the_close_reopens_and_keeps_it(self):
+        relabeled = DUE - timedelta(minutes=1)
+        after = {1: [labeled(), unlabeled(relabeled), labeled(relabeled)]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after)
+        decisions, _ = self.run_tool(client)
+        self.assertEqual(
+            decisions,
+            [woa.Decision(1, woa.REOPENED, "the 30 days restarted during the close")],
+        )
+        self.assertEqual(client.sent(), CLOSE_THEN_REOPEN[:3])
+
+    def test_a_reopen_during_the_close_keeps_the_label(self):
+        reopened = {
+            "event": "reopened",
+            "actor": {"login": "maintainer"},
+            "created_at": stamp(DUE),
+        }
+        after = {1: [labeled(), reopened]}
+        client = ChangingClient([issue(1)], {1: [labeled()]}, after)
+        decisions, _ = self.run_tool(client)
+        self.assertEqual([d.action for d in decisions], [woa.REOPENED])
+        self.assertEqual(client.sent(), CLOSE_THEN_REOPEN[:3])
 
     def test_a_close_with_no_reply_since_stands(self):
         after = {1: [labeled(), commented("maintainer", DUE)]}
