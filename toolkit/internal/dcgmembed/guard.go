@@ -39,7 +39,7 @@ func CheckOtherEngines(fsys fs.FS) error {
 	}
 	reader := process.New(fsys)
 	if _, err = reader.Comm(1); err != nil {
-		return fmt.Errorf("cannot see every process (PID 1: %w), so another DCGM engine could be hidden; run as root or set HV_DCGM_ADDRESS", err)
+		return fmt.Errorf("cannot see every process (PID 1: %w), so another DCGM engine could be hidden; run as root with CAP_SYS_PTRACE or set HV_DCGM_ADDRESS", err)
 	}
 	network, err := fs.ReadLink(fsys, "proc/self/ns/net")
 	if err != nil {
@@ -47,7 +47,7 @@ func CheckOtherEngines(fsys fs.FS) error {
 	}
 	hostNetwork, err := fs.ReadLink(fsys, "proc/1/ns/net")
 	if err != nil {
-		return fmt.Errorf("read the host network namespace (PID 1: %w); run as root or set HV_DCGM_ADDRESS", err)
+		return fmt.Errorf("read the host network namespace (PID 1: %w); run as root with CAP_SYS_PTRACE or set HV_DCGM_ADDRESS", err)
 	}
 	if network != hostNetwork {
 		return fmt.Errorf("running outside the host network namespace (%s), so the embedded DCGM lock would not reach other runs; set HV_DCGM_ADDRESS", network)
@@ -96,7 +96,7 @@ func HostengineEnabled(fsys fs.FS) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", units, err)
+			return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; run as root with CAP_SYS_PTRACE or set HV_DCGM_ADDRESS", units, err)
 		}
 		for _, entry := range entries {
 			if !strings.HasSuffix(entry.Name(), ".wants") {
@@ -105,7 +105,7 @@ func HostengineEnabled(fsys fs.FS) error {
 			wants := path.Join(units, entry.Name())
 			enabled, err := fs.ReadDir(fsys, wants)
 			if err != nil {
-				return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; set HV_DCGM_ADDRESS", wants, err)
+				return fmt.Errorf("read %s (%w), so an enabled DCGM hostengine unit could be missed; run as root with CAP_SYS_PTRACE or set HV_DCGM_ADDRESS", wants, err)
 			}
 			for _, unit := range enabled {
 				if slices.Contains(hostengineUnits, unit.Name()) {

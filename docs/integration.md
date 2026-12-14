@@ -182,6 +182,8 @@ DCGM hostengine (`nv-hostengine`, listening on `localhost` unless
 `HV_DCGM_ADDRESS` names another address). When none answers, they start DCGM
 inside the process for that run instead, unless `dcgm_mode: standalone` is set
 or the node shows signs of another engine (see [DCGM modes](#dcgm-modes)).
+Embedded DCGM needs root with `CAP_SYS_PTRACE`, as a root shell on the host
+has, because the checks before the start read PID 1's `/proc` entries.
 `serve` always needs a running hostengine. If no DCGM is reachable or the
 library is missing, those checks report a collection failure, never a PASS; the
 binary does not fall back to NVML for them. To install DCGM 4 and start the
@@ -875,6 +877,9 @@ these hold, and otherwise report the failed connect as before:
   namespace, so a run outside the host network namespace, or one that cannot
   read PID 1's, refuses.
 - `__DCGM_DBG_FILE` is not `-`.
+- The process can read PID 1's `/proc/1/root` and `/proc/1/ns/net`, which takes
+  root with `CAP_SYS_PTRACE`. The container profiles above do not add it, so
+  they always refuse and need `nv-hostengine` on the node.
 
 Every check that reads DCGM then carries the message `collected through
 embedded DCGM: no DCGM hostengine answered`. When the fallback did not give a
