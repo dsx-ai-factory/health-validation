@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/health-validation
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/NVIDIA/go-dcgm v1.4712.2
