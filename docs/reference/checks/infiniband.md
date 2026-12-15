@@ -38,7 +38,7 @@ Sums the negotiated rates of unique active east/west physical ports and divides 
 
 `ib_fabric_link_layer`
 
-Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports.
+Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
 
 | Property | Value |
 |---|---|
@@ -64,7 +64,7 @@ Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no
 
 `ib_fabric_ports`
 
-Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up.
+Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
 
 | Property | Value |
 |---|---|

@@ -26,7 +26,7 @@ func FabricLinkLayer() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_link_layer",
 		Name:        "InfiniBand Fabric Link Layer",
-		Description: "Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports.",
+		Description: "Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.",
 		Category:    health.InfiniBand,
 
 		RequiredSignals: []string{
@@ -73,7 +73,7 @@ func FabricPorts() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_ports",
 		Name:        "InfiniBand Fabric Ports",
-		Description: "Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up.",
+		Description: "Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.",
 		Category:    health.InfiniBand,
 
 		RequiredSignals: []string{

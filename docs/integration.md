@@ -150,7 +150,9 @@ a collection failure, not a skip: the check assumes the run sees the node's
 RDMA devices, which holds on a bare-metal host, in a container or Kubernetes
 worker on host sysfs, and in a VM with HCAs or SR-IOV VFs passed through. A
 deployment without InfiniBand, or a tenant guest with no RDMA device assigned,
-leaves the check unenabled, or lists it in `disabled_checks`.
+leaves the check unenabled, or lists it in `disabled_checks`. The three
+`ib_fabric_*` checks run by default and report UNKNOWN when no port is found,
+so that deployment lists them in `disabled_checks` as well.
 
 The `rdma_topo` check requires access to the host PCI topology. To run it,
 pass `--execution-context OPERATOR_INFRA` to `run` or `serve` (`collect` does not
