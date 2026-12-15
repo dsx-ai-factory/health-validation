@@ -1,13 +1,14 @@
 # Feasibility: check definitions in YAML
 
-Working notes from a spike, to feed a numbered design proposal. Not a
-proposal; each decision section says whether it is open or decided.
+Notes from a spike on writing check definitions in YAML, with the decisions
+taken so far. They are input to a numbered design proposal, not the proposal
+itself. Each decision section says what is decided and what is still open.
 
 | Field | Value |
 | --- | --- |
-| Status | Spike / feasibility |
+| Status | Draft: spike notes with recorded decisions |
 | Created | 2026-12-10 |
-| Branch | `worktree-spike+yaml-check-definitions` (based on `main` at `13ae34a9`) |
+| Based on | `main` at `13ae34a9` |
 | Code | [`catalog/checkfile`](../../../catalog/checkfile), [`toolkit/app/checkfiles.go`](../../../toolkit/app/checkfiles.go) |
 
 ## Verdict
@@ -91,12 +92,12 @@ the reserved provenances; the rest are design only.
 | --- | --- | --- |
 | Check identity, classification, applicability (arch, context, cadence), required signals, thresholds and governance, rules (CEL), messages, recommended actions, dependencies | `CheckDefinition` fields | Yes, as is. |
 | Measurement types (`Category`, entity identity) and computed signals (gated, split, aggregated, decoded) | Go structs per domain | No. |
-| Signals a collect sensor already produces | A Go field and mapping row each | Yes, once exposed declaratively; see [Decision: measurements and signals](#decision-measurements-and-signals). A signal nothing collects still needs a Go sensor and a custom build, as the proposal assumes. |
+| Signals a collect sensor already produces | A Go field and mapping row each | Yes, once exposed declaratively; see [Decision: measurements and signals](#decision-measurements-and-signals). A signal nothing collects still needs a Go sensor and a custom build, which this design accepts. |
 | Collect sensors | Go | No. |
 | Collect adapters | Go | Pass-through mapping becomes a generated default; computed signals stay Go. |
 | Operator tuning: thresholds (also per architecture) and actions | Config (thresholds only today) | In the config, not in check files; see [Decision: operator overrides (#272)](#decision-operator-overrides-272). |
 | Derived signals that need decoding (Xid 74 register groups, sub-Xid codes, Xid 154 recovery actions, DCGM code splits) | Go on the measurement | No; checks in YAML can read them. |
-| Coverage and scoping for catch-all checks (Xid, DCGM) | Go tables | Needs a declarative field; see hurdle H2. |
+| Coverage and scoping for catch-all checks (Xid, DCGM) | Go tables | Needs a declarative field; see hurdle H2 and [Decision: declarative coverage](#decision-declarative-coverage). |
 | `Category` values | Closed Go enum | No; a new category is a new measurement domain, which is Go anyway. |
 
 ## Hurdles
@@ -142,14 +143,14 @@ rather than a Go table keyed by its ID, for example:
 ```yaml
 - id: acme.gpu_xid_999
   category: xid
-  covers:            # name to be decided
+  covers:
     xid_codes: [999]
   ...
 ```
 
 Coverage, scoping, and the sub-code derivation then read the registered
 definitions. This is the same idea as `xid.Accumulator{CoveredCodes:
-map[checkID][]code}` on `spike/xid-accumulator-v2`, moved from the accumulator's
+map[checkID][]code}` in [#302](https://github.com/dsx-ai-factory/health-validation/pull/302), moved from the accumulator's
 Go configuration into the check, where a file can carry it. It works with
 today's `DerivedSignaler` or with accumulators; see
 [Decision: declarative coverage](#decision-declarative-coverage).
@@ -165,9 +166,9 @@ mistake, indexing a map without an `in` guard, cannot be caught at load time.
 
 Decided: every check's evaluation error becomes an UNKNOWN verdict with
 `monitor` for that check alone, with a strict mode that keeps today's abort for
-CI. CEL cost can be bounded the same way (`cel.CostLimit`,
-`cel.InterruptCheckFrequency`) so a pathological comprehension cannot stall a
-run. See
+CI. A CEL cost limit (`cel.CostLimit`, `cel.InterruptCheckFrequency`) stops a
+pathological comprehension from stalling a run, and a rule that hits it takes
+the same UNKNOWN path. See
 [Decision: per-check error isolation](#decision-per-check-error-isolation).
 
 ### H4. Static checking of rules
@@ -218,7 +219,8 @@ schema and any exporter must keep `value: []` distinct from no `value`.
 ### H7. Check ID namespace
 
 `Register` rejects a duplicate ID, which is the right fail-fast default (AICR
-lets the later of two same-named files win silently and regrets it). But a
+lets the later of two same-named files win silently; see
+[what to avoid](#override-and-layering-what-aicr-does)). But a
 built-in that NVIDIA adds later can then take an ID a deployed file already
 uses, and after the upgrade every node carrying that file fails to start.
 Decided: files and Go extensions namespace their IDs (`acme.gpu_clock_floor`)
@@ -313,8 +315,9 @@ Options for the built-in Xid set:
 - **X3. Keep the built-in Xid set in Go** and use YAML only for extensions. No
   churn. H2 still has to be fixed for custom Xid checks either way.
 
-X3 holds for now: built-ins stay Go until the move to option C, when X1 or X2 is
-chosen ([decision](#decision-where-built-in-checks-live)).
+X3 holds for now. Option C later moves only the hand-written built-ins, and the
+choice among X1, X2 and X3 for Xid and DCGM health is made at that point
+([decision](#decision-where-built-in-checks-live)).
 
 A further option, independent of these: once a check declares its codes (H2),
 the engine could scope signals before evaluating rules, so every per-code check
@@ -324,14 +327,16 @@ needs unscoped data.
 
 A template or matrix construct in the file format (one entry expanded per code)
 is possible but not recommended at first. Anchors cover the sharing, and an
-embedded template language is the part of Helm everyone regrets.
+embedded template language makes files hard to read and to validate before
+they are expanded.
 
 ## Decision: declarative coverage
 
 Decided: coverage is designed to work under either derivation mechanism,
-today's `DerivedSignaler` or the accumulators that design 0002
-([#318](https://github.com/dsx-ai-factory/health-validation/pull/318),
-[#302](https://github.com/dsx-ai-factory/health-validation/pull/302)) proposes,
+today's `DerivedSignaler` or the accumulators that design 0002 proposes
+([#318](https://github.com/dsx-ai-factory/health-validation/pull/318), with
+draft implementation [#302](https://github.com/dsx-ai-factory/health-validation/pull/302);
+both open),
 so it does not wait on that choice. Also decided: a `covers` field owned by
 domains, every registered check claims its codes, and overlap with a built-in
 is additive. Expands H2.
@@ -378,7 +383,8 @@ to a list of values, where each key belongs to a domain.
   ([built-ins decision](#decision-where-built-in-checks-live)). The generators
   still use their tables to build the checks.
 - The catch-alls declare nothing.
-- The name follows `CoveredCodes` in #302 and avoids collect's "claims".
+- The name follows `CoveredCodes` in #302 and avoids "claims", which already
+  means a `WithCollect` caller's claim on signals.
 - The Go type of the values (strings in a canonical spelling, or scalars) is
   decided with the schema.
 
@@ -394,8 +400,10 @@ and disabling a check should not bring its code back as "unknown".
 Additive. A consumer's `acme.gpu_xid_79` and the built-in `gpu_xid_79` both
 report; to replace the built-in, the operator disables it, and lint warns about
 the overlap. Shadowing would be the silent replacement the
-[namespace decision](#decision-check-id-namespace) exists to prevent. This
-answers 0002's open question the way #302 behaves today.
+[namespace decision](#decision-check-id-namespace) exists to prevent. 0002
+asks whether a consumer's declared codes should hide a code from the built-in
+check or only from the catch-alls; this answers it the way #302 behaves today,
+catch-alls only.
 
 ### Scoping reads the check's own declaration
 
@@ -440,8 +448,9 @@ Either way:
 
 Under the current mechanism this is the second fact on `Host`, after the
 driver version, and a second registry beside the derivations. Under 0002 it
-takes the place of `CoveredCodes`, which rule 2 removes anyway, since it is Go
-configuration keyed by check ID. If #302 merges with `CoveredCodes`, replacing
+takes the place of `CoveredCodes`, which would have to go anyway: it is Go
+configuration keyed by check ID, which the
+[built-ins decision](#decision-a-now-c-later) rules out. If #302 merges with `CoveredCodes`, replacing
 it is a pre-1.0 Go API break; if not, it can be dropped from #302.
 
 ### Still open
@@ -573,9 +582,10 @@ all of it is H2 or next to it:
   (`builtinCovered`, `covered(system, code)`).
 - **Sub-code counts.** `subXidCodeCounts` counts only sub-components with Go
   sub-code checks.
-- **The `collect` subcommand.** It leaves out DCGM health checks, which only
-  `run` and `serve` evaluate, through `dcgmhealth.IsCheck(id)`, a set of IDs
-  ([`toolkit/app/app.go`](../../../toolkit/app/app.go)). It can key on the
+- **The `collect` subcommand.** Only `run` and `serve` evaluate DCGM health
+  checks, and `collect` leaves them out by testing each ID against
+  `dcgmhealth.IsCheck`, a set of IDs
+  ([`toolkit/app/app.go`](../../../toolkit/app/app.go)). It can test the
   check's required signals instead.
 
 The IDs the app writes on its own verdicts (`architecture_discovery`,
@@ -754,7 +764,8 @@ it. Checks added from Go must use a namespace too
 
 A Go extension can hit case 1 too, but its author meets it in CI when bumping
 the module. A file's author meets it on nodes, after an upgrade they did not
-make. That is why the namespace matters most for files.
+make. That is why the namespace matters most for files, though Go checks need
+it too ([below](#checks-added-from-go)).
 
 ### Options
 
@@ -791,10 +802,11 @@ As implemented in the spike (`checkfile.SplitID`, `TestCheckIDNamespace`):
   on each check, so the file, the verdict, the config and the metrics all show
   the same string. Several files may share a namespace
   ([packs decision](#one-namespace-per-document)).
-- **Unqualified means built-in.** Only a trusted source (the binary's embedded
-  files) may omit the namespace. `TestBuiltinIDsAreUnqualified` keeps every
-  built-in unqualified, and the round-trip parity test now also runs the
-  grammar over every built-in.
+- **Unqualified means built-in.** Only a built-in may omit the namespace. A
+  file never can, and from Go `Register` accepts an unqualified ID only if it
+  is a built-in's ([below](#checks-added-from-go)).
+  `TestBuiltinIDsAreUnqualified` keeps every built-in unqualified, and the
+  round-trip parity test now also runs the grammar over every built-in.
 - **Reserved.** `nvidia` is accepted only from a trusted source.
 - **Dependencies** use full IDs; an unqualified one names a built-in. The spike
   checks their grammar. Production should also resolve them once every file has
@@ -821,13 +833,14 @@ A dotted ID works end to end in the stock CLI: as a config override key, in
 - **Provenance (H1).** An unqualified ID is a built-in and so NVIDIA's. A file
   cannot register one, so it cannot claim `nvidia_endorsed`. A file's
   `provenance` could then be derived from the namespace rather than written.
-- **Where built-ins live.** Embedded files are trusted and keep unqualified IDs.
-- **Go `WithChecks`.** The grammar should apply at `Register` to every check.
-  Every built-in passes it, and of the 131 ID literals in the repo's Go code
-  the six that fail are verdict-aggregation fixtures and the audit's newline
-  test, none of them registered. The namespace should be recommended for Go
-  extensions, not required: the extension guide's `gpu_clock_capped` becomes
-  `acme.gpu_clock_capped`. Go authors already meet a collision in CI.
+- **Where built-ins live.** Built-ins keep unqualified IDs whether they stay Go
+  or move to embedded files, which load as trusted.
+- **Go `WithChecks`.** The grammar applies at `Register` to every check. Every
+  built-in passes it, and of the 131 ID literals in the repo's Go code the six
+  that fail are verdict-aggregation fixtures and the audit's newline test, none
+  of them registered. Go checks take a namespace too
+  ([below](#checks-added-from-go)): the extension guide's `gpu_clock_capped`
+  becomes `acme.gpu_clock_capped`.
 - **Config.** Overrides and disables name the full ID. A namespace also allows
   an optional pack-wide switch (`disabled_checks: [acme.*]`).
 - **Promotion.** If NVIDIA adopts a pack check as a built-in, its ID changes
@@ -855,9 +868,9 @@ downstream:
 
 A check ID copied into a Kubernetes label or taint value is a hard failure with
 `/`; escaping a dot is only a nuisance. `.` also keeps the 63-character cap's
-reason (the length of a Kubernetes label value). Neither character is valid in
-a Prometheus metric name or a CEL identifier, so exposed signals need their own
-rule either way ([Decision: measurements and signals](#decision-measurements-and-signals)).
+reason (the length of a Kubernetes label value). Consumers' signals use the
+same separator, which CEL reads as a qualified name (`acme.gpu_fan_rpm`; see
+[signal names](#signal-names)).
 
 What follows from it:
 
@@ -925,7 +938,7 @@ and the CLI does not wire them.
 | b. Collect produces it; the catalog does not carry it | GPU temperature, ECC counters, clocks, available memory | A Go field and mapping row (and an adapter for a new domain), then a release. |
 | c. Nothing collects it | a vendor sysfs file | A Go sensor, adapter and measurement, and a custom binary. |
 
-This decision is about tier b. Tier c stays Go, as the original design assumed.
+This decision is about tier b. Tier c stays Go and needs a custom binary.
 
 ### Collection stays lazy
 
@@ -955,9 +968,9 @@ signal that no runnable check reads costs nothing. Caveats:
   signal (`ensureMetricWatch` in `collect/source/dcgm/metrics.go`). A family
   then stays watched for the session, so in `serve` it keeps sampling after the
   first request that needed it.
-- The `collect` subcommand reads whole categories, not required signals. With
-  broad exposure it would read every exposed signal in any category with an
-  enabled check, so it needs its own narrowing.
+- The `collect` subcommand reads whole categories today, not required signals.
+  With broad exposure that would be every exposed signal in a category, so it
+  moves to required signals ([the `collect` subcommand](#the-collect-subcommand)).
 - Xid, RDMA link flap and RDMA topology are collected all-or-nothing, by design.
 
 ### What the mapping layer does
@@ -1080,15 +1093,17 @@ Decided: for the first version, `collect` reads what `run` would read and
 writes collect's native observations; features for cross-node consistency work
 are deferred.
 
-`collect` (#81) exists for cross-node consistency checks. Each node's `collect`
+`collect` ([#81](https://github.com/dsx-ai-factory/health-validation/pull/81))
+exists for cross-node consistency checks. Each node's `collect`
 writes an `ObservationBatch`; an external system gathers the batches from a
 rack, domain or cluster, compares them to find outliers (misconfigured NICs,
 dead links, a slower PCI bus), and feeds some of the data back to
 `evaluate --input` ([#164](https://github.com/dsx-ai-factory/health-validation/pull/164),
 open), which produces the node's verdict from a batch without touching
 hardware. Review of #81 settled `ObservationBatch` as the saved contract, kept
-free of the catalog's interpretations, and #106's `<domain>.<field>` export of
-measurements was the interim shim until the migration to collect finished.
+free of the catalog's interpretations, and the `<domain>.<field>` export of
+measurements from [#106](https://github.com/dsx-ai-factory/health-validation/pull/106)
+was the interim shim until the migration to collect finished.
 `observations.ToMeasurements` already reads native collect IDs as well as that
 shape, and ignores any other signal.
 
@@ -1105,8 +1120,8 @@ The signal design forces two changes, and the first version makes only those:
   `evaluate` rebuilds the computed signals (the gated power average, NVLink
   aggregation, Xid derivations) through the mapping a live run uses, and the
   external system compares raw readings rather than values shaped by policy.
-  The batch must carry the GPU inventory for PCIe's GPU identity (#95's
-  contract); DCGM health still cannot be saved; batches in the
+  The batch must carry the GPU inventory for PCIe's GPU identity (the contract
+  from [#95](https://github.com/dsx-ai-factory/health-validation/pull/95)); DCGM health still cannot be saved; batches in the
   `<domain>.<field>` shape stop loading, a pre-1.0 break the rename causes
   anyway.
 
@@ -1589,9 +1604,9 @@ What to avoid, from AICR's own history:
 
 What that suggests here:
 
-1. Ship built-in checks (if they move to YAML) through the same loader as user
-   files, from an `embed.FS`, and record each check's source (built-in, or file
-   and pack) for debug output and possibly the verdict.
+1. Ship built-in checks, once they move to YAML (option C), through the same
+   loader as user files, from an `embed.FS`, and record each file check's
+   source on its verdict ([packs decision](#source-on-the-verdict)).
 2. A user file adds checks. It does not replace a built-in by matching its ID:
    that stays the duplicate-ID error `Register` gives today. If replacement is
    ever wanted, make it explicit (`replaces: <id>`) and not field-silent.
@@ -1606,9 +1621,8 @@ What that suggests here:
    someone needs it ([packs decision](#threshold-presets)).
 4. Fail closed on `apiVersion`/`kind` on every entry point, strict decoding for
    every kind, all files staged and registered only if all pass.
-5. Add a `checks validate` (lint) command that collects all diagnostics with
-   JSON output, and a generated JSON Schema with a frozen-baseline compatibility
-   test.
+5. Add a `checks lint` command that collects all diagnostics with JSON output,
+   and a generated JSON Schema with a frozen-baseline compatibility test.
 6. Document list semantics (nil vs `[]`) once, and apply them the same way in
    files and overrides (see H6).
 7. Read user directories defensively: `os.OpenRoot`, per-file size caps.
