@@ -29,10 +29,18 @@ import (
 // declared ValueType, instead of today's DynType for everything.
 
 var measurementTypes = []health.Measurement{
-	cpu.CPUMeasurement{}, gpu.GPUMeasurement{}, node.NodeMeasurement{},
-	nvlink.NVLinkMeasurement{}, infiniband.LinkFlapMeasurement{}, infiniband.PortMeasurement{},
-	pcie.LinkMeasurement{}, pcie.RDMATopoMeasurement{}, xid.XidMeasurement{},
-	dcgmhealth.GPUMeasurement{}, dcgmhealth.NVLinkMeasurement{}, dcgmhealth.PCIeMeasurement{},
+	cpu.CPUMeasurement{},
+	gpu.GPUMeasurement{},
+	node.NodeMeasurement{},
+	nvlink.NVLinkMeasurement{},
+	infiniband.LinkFlapMeasurement{},
+	infiniband.PortMeasurement{},
+	pcie.LinkMeasurement{},
+	pcie.RDMATopoMeasurement{},
+	xid.XidMeasurement{},
+	dcgmhealth.GPUMeasurement{},
+	dcgmhealth.NVLinkMeasurement{},
+	dcgmhealth.PCIeMeasurement{},
 }
 
 // signalTypes maps each signal a measurement type carries to its Go type.
