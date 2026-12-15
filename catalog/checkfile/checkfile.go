@@ -112,11 +112,12 @@ type options struct {
 type Option func(*options)
 
 // Trusted marks the source as the built-in catalog: its definitions may
-// declare NVIDIA provenance, use unqualified IDs, and use a reserved
-// namespace. Without it, a check that omits provenance is Private and one
-// that declares NVIDIA is rejected: Provenance's zero value is NVIDIA, and
-// the verdict reports nvidia_endorsed from it, so an operator's file must
-// not be able to claim it by leaving the field out.
+// declare NVIDIA or Community provenance, use unqualified IDs, and use a
+// reserved namespace. Without it, a check that omits provenance is Private
+// and one that declares NVIDIA or Community is rejected: Provenance's zero
+// value is NVIDIA, and the verdict reports nvidia_endorsed from it, so an
+// operator's file must not be able to claim it by leaving the field out, and
+// Community means NVIDIA-reviewed, which nothing in a file can prove.
 func Trusted() Option { return func(o *options) { o.trusted = true } }
 
 // Parse decodes every document in data. source names the data in errors.
@@ -250,6 +251,8 @@ func decodeCheck(node *yaml.Node, namespace string, o options) (health.CheckDefi
 		raw["provenance"] = "private"
 	case p == "nvidia" && !o.trusted:
 		return health.CheckDefinition{}, fmt.Errorf("check %q: provenance nvidia is reserved for the built-in catalog", id)
+	case p == "community" && !o.trusted:
+		return health.CheckDefinition{}, fmt.Errorf("check %q: provenance community is reserved until a pack's review can be verified", id)
 	}
 
 	js, err := json.Marshal(raw)

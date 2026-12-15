@@ -99,9 +99,11 @@ func TestProvenance(t *testing.T) {
 	defs := parseFile(t, "acme-gpu.yaml")
 	assert.Equal(t, health.Private, defs[0].Provenance, "omitted provenance must not read as NVIDIA")
 
-	claimed := strings.Replace(string(mustRead(t, "acme-gpu.yaml")), "category: gpu", "category: gpu\n    provenance: nvidia", 1)
-	_, err := checkfile.Parse("x.yaml", []byte(claimed))
-	assert.ErrorContains(t, err, "provenance nvidia is reserved")
+	for _, p := range []string{"nvidia", "community"} {
+		claimed := strings.Replace(string(mustRead(t, "acme-gpu.yaml")), "category: gpu", "category: gpu\n    provenance: "+p, 1)
+		_, err := checkfile.Parse("x.yaml", []byte(claimed))
+		assert.ErrorContains(t, err, "provenance "+p+" is reserved")
+	}
 }
 
 func TestStrictErrorsNameTheLine(t *testing.T) {
