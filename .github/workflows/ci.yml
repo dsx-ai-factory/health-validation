@@ -79,6 +79,24 @@ jobs:
       - name: NOTICE up to date check
         run: bazel run //tools:check_notice
 
+  # The checked-in protobuf Go code must match what the generator scripts
+  # produce. Regenerates it and fails on any difference.
+  proto-generated:
+    if: github.repository == 'dsx-ai-factory/health-validation'
+    runs-on: linux-amd64-cpu4
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Generated protobuf code up to date
+        run: bash tools/check_proto_generated.sh
+
   # A change to the verdict schema must bump its schema_version. Compares the
   # schema on the PR against the one on main: same version with different
   # content fails. Only runs for pull-request/* branches; main has nothing to
@@ -283,6 +301,7 @@ jobs:
     needs:
       - release-metadata
       - lint
+      - proto-generated
       - test
       - build-amd64
       - build-arm64

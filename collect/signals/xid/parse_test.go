@@ -138,7 +138,7 @@ func TestParse(t *testing.T) {
 		{
 			name:  "MSE Degraded",
 			input: "NVRM: Xid (PCI:0000:01:00): 150, MSE Degraded Fatal XC0 i0 Link 01 (0x1 0x2)",
-			want:  Event{PCIAddress: "0000:01:00", Code: 150},
+			want:  Event{PCIAddress: "0000:01:00", Code: 150, NVLink5: &NVLink5{SubComponent: "MSE Degraded", Fatal: true, Link: 1, IntrInfo: "0x1", ErrorStatus: "0x2"}},
 		},
 		{
 			name:  "154 R580",
@@ -240,6 +240,7 @@ var parseErrorInputs = []struct {
 	{name: "no device group", input: "NVRM: Xid error: xyz, invalid data", reason: ReasonUnrecognizedFormat},
 	{name: "no address", input: "NVRM: Xid (invalid): some error", reason: ReasonUnrecognizedFormat},
 	{name: "malformed device group", input: "NVRM: Xid (PCI:0000:01:00 junk): 79", reason: ReasonMissingPCIAddress},
+	{name: "fatal link overflow", input: "NVRM: Xid (PCI:0000:01:00): 149, NETIR_LINK_EVT Fatal XC0 i0 Link 18446744073709551615", reason: ReasonInvalidLink},
 	{name: "code overflow", input: "NVRM: Xid (PCI:0000:01:00): 999999999999999999999999999999999, overflow", reason: ReasonInvalidCode},
 	{name: "code not a number", input: "NVRM: Xid (PCI:0000:01:00): abc", reason: ReasonInvalidCode},
 	{name: "attribution in an invalid line", input: "NVRM: Xid (PCI:0000:01:00): x, pid=4242, name=secretproc", reason: ReasonInvalidCode},
@@ -265,5 +266,23 @@ func TestParseErrorDetailOmitsLineContent(t *testing.T) {
 		for _, secret := range []string{test.input, "4242", "secretproc", "0000:01:00"} {
 			require.False(t, strings.Contains(parseErr.Error(), secret), "%q leaks %q", parseErr.Error(), secret)
 		}
+	}
+}
+
+func TestNVLinkDriverSpellings(t *testing.T) {
+	for _, tc := range []struct {
+		body, unit string
+		linkFatal  bool
+	}{
+		{"149, NETIR_LINK_DOWN Link-Fatal XC0 i0 Link 2", "NETIR_LINK_DOWN", true},
+		{"150, pid=8, name=worker, MSE degraded Fatal XC0 i0 Link -1", "MSE degraded", false},
+	} {
+		event, err := Parse("NVRM: Xid (PCI:0000:01:00): " + tc.body + " (0x4 0xff)")
+		require.NoError(t, err)
+		require.NotNil(t, event.NVLink5)
+		require.Equal(t, tc.unit, event.NVLink5.SubComponent)
+		require.Equal(t, tc.linkFatal, event.NVLink5.LinkFatal)
+		require.Equal(t, !tc.linkFatal, event.NVLink5.Fatal)
+		require.Equal(t, "0xff", event.NVLink5.ErrorStatus)
 	}
 }

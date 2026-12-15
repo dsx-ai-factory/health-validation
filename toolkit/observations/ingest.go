@@ -19,6 +19,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
 	"github.com/dsx-ai-factory/health-validation/catalog/node"
 	"github.com/dsx-ai-factory/health-validation/catalog/nvlink"
+	"github.com/dsx-ai-factory/health-validation/catalog/pcie"
 	"github.com/dsx-ai-factory/health-validation/catalog/xid"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
@@ -51,7 +52,9 @@ var errNoObservation = errors.New("no observation was collected for these signal
 // from journal-entry events: Xid one per GPU, or one naming no GPU for a scan
 // with no events, and link flaps one per node. A batch that also carries
 // those measurements in <domain>.<field> form yields one errored measurement,
-// since the two cannot be merged.
+// since the two cannot be merged. Canonical rdma_topo signals retain
+// confirmed findings and source-scoped collection failures as separate
+// measurements sharing invocation evidence.
 //
 // Both shapes may appear in one batch and feed one measurement. Other
 // signals are ignored. Collection failures attach to the affected catalog
@@ -59,12 +62,20 @@ var errNoObservation = errors.New("no observation was collected for these signal
 // or fed twice, is reported failed rather than left at its zero value, so
 // its checks cannot pass on data that was never collected. A domain with no
 // observations yields no measurement, so its checks are skipped as missing.
+//
+// PCIe observations must already identify a GPU by UUID or source-local slot.
+// PCI targets are rejected: callers resolve PCI addresses using their inventory
+// before conversion, as the stock CLI's PCIe adapter does.
 func ToMeasurements(observations []*observation.Observation) []health.Measurement {
 	b := &builder{entities: make(map[entityKey]*entity), schemas: schemas()}
-	var xidObservations, linkFlapObservations []*observation.Observation
+	var xidObservations, linkFlapObservations, rdmaTopoObservations []*observation.Observation
 	links := make(nvlinkLinks)
 	processes := make(gpuProcesses)
 	for _, current := range observations {
+		if _, ok := rdmaTopoFields[current.GetSignalId()]; ok {
+			rdmaTopoObservations = append(rdmaTopoObservations, current)
+			continue
+		}
 		switch {
 		case xidSignals[current.GetSignalId()]:
 			xidObservations = append(xidObservations, current)
@@ -79,6 +90,9 @@ func ToMeasurements(observations []*observation.Observation) []health.Measuremen
 	links.feed(b)
 	processes.feed(b)
 	out := b.measurements()
+	if len(rdmaTopoObservations) > 0 {
+		out = append(out, canonicalRDMATopo(rdmaTopoObservations)...)
+	}
 	if len(xidObservations) > 0 {
 		out = withCanonical(out, canonicalXid(xidObservations), func(err error) health.Measurement {
 			return xid.ErroredXid(xidsignals.WindowBoot, err, xid.MeasurementSignals()...)
@@ -114,6 +128,7 @@ func withCanonical(out, canonical []health.Measurement, failed func(error) healt
 // <domain>.<field> signal still identifies its type.
 var measurementTypes = []health.Measurement{
 	gpu.GPUMeasurement{},
+	pcie.LinkMeasurement{},
 	nvlink.NVLinkMeasurement{},
 	cpu.CPUMeasurement{},
 	node.NodeMeasurement{},
@@ -220,8 +235,7 @@ func schemaForField(domain, field string) *schema {
 // neutralFields returns the <domain>.<field> signals whose unsupported
 // NoValue leaves the field at its zero value: the catalog fields of the
 // mapped signals marked unsupportedIsNeutral, which are the signals the
-// toolkit's sensors treat as neutral. Any other unsupported field fails, so
-// a batch from another producer cannot pass a check on a missing value.
+// toolkit's sensors treat as neutral. Other unsupported fields fail collection on replay.
 var neutralFields = sync.OnceValue(func() map[string]bool {
 	out := make(map[string]bool)
 	for _, mapped := range mappings {

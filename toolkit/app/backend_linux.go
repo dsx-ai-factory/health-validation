@@ -64,7 +64,7 @@ func dcgmStandaloneOptions() (dcgmsource.StandaloneOptions, error) {
 func newHostBackend() hostBackend {
 	h := &nvmlHost{}
 	h.dcgm = &recoveringDCGMSensor{
-		signals: slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals, dcgmhealth.All()),
+		signals: slices.Concat(dcgmMetricSignals, dcgmhealth.All()),
 		open: func() (collect.Sensor, func() error, func() bool, error) {
 			options, err := dcgmStandaloneOptions()
 			if err != nil {
@@ -74,7 +74,7 @@ func newHostBackend() hostBackend {
 			options.HealthWatch = h.healthWatch
 			h.mu.Unlock()
 			source := dcgmsource.NewStandaloneSource(options)
-			sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs()...)
+			sensor, err := dcgmsensor.NewWithHealth(source, dcgmhealth.GPUSystems, dcgmMetricSignals.IDs()...)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -190,6 +190,15 @@ var nvmlGPUSignals = slices.DeleteFunc(
 		return slices.Contains(slices.Concat(dcgmGPUSignals, dcgmNVLinkSignals).IDs(), s.ID())
 	},
 )
+
+// dcgmMetricSignals is every metric collect's DCGM sensor reads except those
+// nvmlGPUSignals supplies, so each signal keeps one built-in source. A caller
+// adapter can request any of them without registering a sensor; DCGM watches a
+// signal's measurement family only when it is requested. The stock CLI requests
+// dcgmGPUSignals and dcgmNVLinkSignals.
+var dcgmMetricSignals = slices.DeleteFunc(dcgmsensor.MetricSignals(), func(s collect.Signal) bool {
+	return slices.ContainsFunc(nvmlGPUSignals, func(n collect.Signal) bool { return n.ID() == s.ID() })
+})
 
 // nvmlGPUSensor is the shared collect NVML sensor, declaring nvmlGPUSignals so
 // it does not overlap the DCGM sensor.

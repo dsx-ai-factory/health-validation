@@ -127,7 +127,7 @@ func buildXidEvent(f xidFields) (xid.XidEvent, error) {
 	}
 	nvlink5 := []collect.Signal{xidsignals.NVLink5SubComponent, xidsignals.NVLink5Fatal, xidsignals.NVLink5Link}
 	present := slices.IndexFunc(nvlink5, func(s collect.Signal) bool { return f.values[s.ID()] == nil }) < 0
-	if !present && slices.ContainsFunc(nvlink5, func(s collect.Signal) bool { return f.values[s.ID()] != nil }) {
+	if !present && (f.values[xidsignals.NVLink5LinkFatal.ID()] != nil || slices.ContainsFunc(nvlink5, func(s collect.Signal) bool { return f.values[s.ID()] != nil })) {
 		// Defaulting a missing Fatal to false would read a fatal fault as nonfatal.
 		return xid.XidEvent{}, fmt.Errorf("xid event %d: incomplete NVLink5 fields", f.index)
 	}
@@ -135,6 +135,7 @@ func buildXidEvent(f xidFields) (xid.XidEvent, error) {
 		event.NVLink5 = &xid.NVLink5Detail{
 			SubComponent: f.string(xidsignals.NVLink5SubComponent),
 			Fatal:        f.bool(xidsignals.NVLink5Fatal),
+			LinkFatal:    f.bool(xidsignals.NVLink5LinkFatal),
 			Link:         f.int(xidsignals.NVLink5Link),
 			IntrInfo:     f.string(xidsignals.NVLink5IntrInfo),
 			ErrorStatus:  f.string(xidsignals.NVLink5ErrorStatus),

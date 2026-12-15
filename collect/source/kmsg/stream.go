@@ -20,6 +20,37 @@ import (
 
 const DefaultStreamCapacity = 4096
 
+// Follower reads each retained and newly arriving kernel record once. Opening
+// establishes the kernel cursor. No records are consumed until Follow starts.
+type Follower struct {
+	file     io.ReadCloser
+	bootTime time.Time
+	bootID   string
+}
+
+// OpenFollower opens /dev/kmsg for incremental, backpressured delivery.
+func OpenFollower() (*Follower, error) {
+	file, bootTime, bootID, err := openKmsg()
+	if err != nil {
+		return nil, err
+	}
+	return &Follower{file: file, bootTime: bootTime, bootID: bootID}, nil
+}
+
+// Follow calls emit in kernel order on the caller's goroutine. An overrun
+// calls report before reading resumes. Other read errors end the call.
+// Use one Follow caller per Follower. Close interrupts a pending kernel read.
+// Both callbacks must return before Follow can finish.
+func (f *Follower) Follow(emit func(Message), report func(error)) error {
+	if emit == nil || report == nil {
+		return errors.New("kmsg follower requires record and error callbacks")
+	}
+	return readFollow(f.file, f.bootTime, f.bootID, emit, report)
+}
+
+// Close releases the kernel cursor.
+func (f *Follower) Close() error { return f.file.Close() }
+
 // Stream owns one continuous reader and a bounded, non-destructive record window.
 // Share Read with all regex sensors; Close stops the reader and waits for it.
 type Stream struct {

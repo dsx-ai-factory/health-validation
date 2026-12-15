@@ -59,11 +59,11 @@ func fixtureCases() []fixtureCase {
 		}
 		return out
 	}
-	return []fixtureCase{
+	cases := []fixtureCase{
 		{name: "healthy GB200", node: healthyGB200(), exit: exitOK},
 		{
 			name: "continuous cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "CONTINUOUS"} }), exit: exitOK,
-			skips: map[string]health.SkipReason{"gpu_compute_apps": health.CadenceMismatch, "gpu_power_limit": health.CadenceMismatch, "gpu_sensor_throttle": health.CadenceMismatch},
+			skips: map[string]health.SkipReason{"gpu_compute_apps": health.CadenceMismatch, "gpu_power_limit": health.CadenceMismatch, "gpu_sensor_throttle": health.CadenceMismatch, "rdma_topo": health.CadenceMismatch},
 		},
 		{name: "prolog cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "PROLOG"} }), exit: exitOK},
 		{name: "maintenance cadence", node: with(healthyGB200(), func(f *nodeFixture) { f.args = []string{"--cadence", "MAINTENANCE"} }), exit: exitOK},
@@ -100,7 +100,7 @@ func fixtureCases() []fixtureCase {
 			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
 		}},
 		{name: "Xid 154", node: xid(xid154Line), exit: exitUnhealthy, want: []fixtureResult{
-			{check: "gpu_xid_154", severity: health.Critical, action: resetGPU, entities: []string{"0000:01:00"}},
+			{check: "gpu_xid_154", severity: health.Critical, action: resetGPU, entities: []string{"GPU-0"}},
 		}},
 		{name: "unhealthy GPUs and CPUs", node: unhealthyGB200(), exit: exitUnhealthy, want: slices.Concat(
 			[]fixtureResult{
@@ -134,17 +134,18 @@ func fixtureCases() []fixtureCase {
 			{check: "gpu_count", severity: health.Critical, action: hardware},
 		}},
 	}
+	return cases
 }
 
 var (
 	resetGPU = health.Drain(health.RemediationActionResetGPU, health.RemediationActionServiceRequired)
-	xid48    = fixtureResult{check: "gpu_xid_48", severity: health.Critical, action: resetGPU, entities: []string{"0000:01:00"}}
-	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"0000:01:00"}}
+	xid48    = fixtureResult{check: "gpu_xid_48", severity: health.Critical, action: resetGPU, entities: []string{"GPU-0"}}
+	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"GPU-0"}}
 )
 
-// experimentalOffByDefault is the skip a GB200 or GB300 fixture reports
-// without a config that enables the experimental port check. Other
-// architectures report the architecture skip instead.
+// experimentalOffByDefault is the skip a fixture on an architecture the
+// experimental port check declares (every fixture but H100) reports without
+// a config that enables it. H100 reports the architecture skip instead.
 var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
 // dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
@@ -196,8 +197,11 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			}
 			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
 			wantSkips := dcgmHealthOffByDefault(sharedFabric)
-			if sharedFabric {
+			if !strings.Contains(tc.node.model, "H100") {
 				maps.Copy(wantSkips, experimentalOffByDefault)
+			}
+			if (sharedFabric || strings.Contains(tc.node.model, "NVIDIA B300")) && !slices.Contains(tc.node.args, "OPERATOR_INFRA") {
+				wantSkips["rdma_topo"] = health.DeploymentUnsupported
 			}
 			maps.Copy(wantSkips, tc.skips)
 			if !maps.Equal(skipped, wantSkips) {

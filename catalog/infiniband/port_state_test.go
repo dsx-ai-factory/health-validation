@@ -59,7 +59,7 @@ func TestPortStateDefinition(t *testing.T) {
 	if got := def.RequiredSignals; !slices.Equal(got, want) {
 		t.Errorf("RequiredSignals = %v, want %v", got, want)
 	}
-	if got, want := def.Architectures, []string{"GB200", "GB300"}; !slices.Equal(got, want) {
+	if got, want := def.Architectures, []string{"B200", "B300", "GB200", "GB300", "VR"}; !slices.Equal(got, want) {
 		t.Errorf("Architectures = %v, want %v", got, want)
 	}
 	if len(def.Rules) != 2 {

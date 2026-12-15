@@ -5,9 +5,12 @@
 package memory
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -86,7 +89,9 @@ func (s *sensor) Measure(ctx context.Context, opts ...collect.OpOption) (*observ
 
 func (s *sensor) read(ctx context.Context, selected collect.Signals, now *timestamppb.Timestamp, collectionID string) (*observation.ObservationBatch, error) {
 	batch := &observation.ObservationBatch{CollectionId: collectionID}
-	var meminfo, vmalloc []byte
+	var meminfo []byte
+	var bpfBytes uint64
+	var bpfParseErr error
 	var memErr, vmErr error
 	needMem, needVM := false, false
 	for _, definition := range selected {
@@ -106,7 +111,15 @@ func (s *sensor) read(ctx context.Context, selected collect.Signals, now *timest
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		vmalloc, vmErr = fs.ReadFile(s.fsys, "proc/vmallocinfo")
+		var file fs.File
+		file, vmErr = s.fsys.Open("proc/vmallocinfo")
+		if vmErr == nil {
+			bpfBytes, vmErr = bpfJITBytes(ctx, file)
+			_ = file.Close()
+			if errors.Is(vmErr, errInvalidBPF) {
+				bpfParseErr, vmErr = vmErr, nil
+			}
+		}
 	}
 	fields := parseMeminfo(meminfo)
 	for _, definition := range selected {
@@ -125,7 +138,7 @@ func (s *sensor) read(ctx context.Context, selected collect.Signals, now *timest
 		var value uint64
 		var parseErr error
 		if definition == memorysignals.BPFJITBytes {
-			value, parseErr = bpfJITBytes(vmalloc)
+			value, parseErr = bpfBytes, bpfParseErr
 		} else if definition == memorysignals.UsedBytes {
 			var total, available uint64
 			total, parseErr = memoryField(fields, "MemTotal")
@@ -202,22 +215,44 @@ func memoryField(fields map[string][]string, key string) (uint64, error) {
 	return value * 1024, nil
 }
 
-func bpfJITBytes(data []byte) (uint64, error) {
+var errInvalidBPF = errors.New("invalid BPF JIT allocation")
+
+func bpfJITBytes(ctx context.Context, file io.Reader) (uint64, error) {
 	var total uint64
-	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.Contains(line, "bpf_jit_alloc_exec") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			return 0, fmt.Errorf("invalid BPF JIT allocation record")
-		}
-		size, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
+	var longLine []byte
+	reader := bufio.NewReader(file)
+	var eof bool
+	for !eof {
+		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
+		line, err := reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			longLine = append(longLine, line...)
+			continue
+		}
+		eof = errors.Is(err, io.EOF)
+		if err != nil && !eof {
+			return 0, err
+		}
+		if len(longLine) > 0 {
+			longLine = append(longLine, line...)
+			line = longLine
+			longLine = longLine[:0]
+		}
+		if !bytes.Contains(line, []byte("bpf_jit_alloc_exec")) {
+			continue
+		}
+		fields := bytes.Fields(line)
+		if len(fields) < 3 {
+			return 0, errInvalidBPF
+		}
+		size, err := strconv.ParseUint(string(fields[1]), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %v", errInvalidBPF, err)
+		}
 		if size > math.MaxUint64-total {
-			return 0, fmt.Errorf("BPF JIT accounting overflow")
+			return 0, fmt.Errorf("%w: byte count overflow", errInvalidBPF)
 		}
 		total += size
 	}

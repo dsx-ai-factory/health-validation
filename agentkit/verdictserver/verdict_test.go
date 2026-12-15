@@ -26,7 +26,9 @@ import (
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	healthv1 "github.com/dsx-ai-factory/health-validation/proto/go/health/v1"
 )
@@ -55,8 +57,9 @@ func startVerdictServer(t *testing.T, handler Handler, options ...Option) (strin
 
 func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	want := testVerdict(t)
+	wantFrom, wantTo := &timestamppb.Timestamp{}, &timestamppb.Timestamp{Seconds: 200, Nanos: 400_000_000}
 	address, cancel, stopped := startVerdictServer(t, func(_ context.Context, request *healthv1.EvaluateRequest) (*healthv1.NodeVerdict, error) {
-		if request.GetNodeId() != "node-a" || request.XidFrom == nil || request.GetXidFrom() != 0 || request.GetXidTo() != 200 {
+		if request.GetNodeId() != "node-a" || !proto.Equal(request.XidFrom, wantFrom) || !proto.Equal(request.XidTo, wantTo) {
 			return nil, status.Error(codes.InvalidArgument, "node_id must be node-a")
 		}
 		return want, nil
@@ -67,7 +70,7 @@ func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	}
 	defer connection.Close()
 	request := &healthv1.EvaluateRequest{}
-	if decodeErr := protojson.Unmarshal([]byte(`{"node_id":"node-a","xid_from":"0","xid_to":"200"}`), request); decodeErr != nil {
+	if decodeErr := protojson.Unmarshal([]byte(`{"node_id":"node-a","xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`), request); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -81,9 +84,9 @@ func TestVerdictServesHTTPAndGRPCOnOnePort(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		path, body := "/verdict?node_id=node-a&xid_from=0&xid_to=200", ""
+		path, body := "/verdict?node_id=node-a&xid_from=1970-01-01T00:00:00Z&xid_to=1970-01-01T01:03:20.4%2B01:00", ""
 		if method == http.MethodPost {
-			path, body = "/verdict", `{"node_id":"node-a","xid_from":"0","xid_to":"200"}`
+			path, body = "/verdict", `{"node_id":"node-a","xid_from":"1970-01-01T00:00:00Z","xid_to":"1970-01-01T00:03:20.4Z"}`
 		}
 		httpRequest, requestErr := http.NewRequestWithContext(ctx, method, "http://"+address+path, strings.NewReader(body))
 		if requestErr != nil {
@@ -128,14 +131,18 @@ func TestVerdictHTTPRejectsMalformedRequestsBeforeEvaluation(t *testing.T) {
 	}}, nil)
 	for _, test := range []struct{ method, path, body string }{
 		{http.MethodGet, "/verdict?unknown=x", ""},
-		{http.MethodGet, "/verdict?xid_from=1&xid_from=2", ""},
-		{http.MethodGet, "/verdict?xid_to=1&xid_to=2", ""},
+		{http.MethodGet, "/verdict?xid_from=1970-01-01T00:00:01Z&xid_from=1970-01-01T00:00:02Z", ""},
+		{http.MethodGet, "/verdict?xid_to=1970-01-01T00:00:01Z&xid_to=1970-01-01T00:00:02Z", ""},
 		{http.MethodGet, "/verdict?xid_from=", ""},
 		{http.MethodGet, "/verdict?xid_to=oops", ""},
-		{http.MethodGet, "/verdict?xid_from=1.5", ""},
-		{http.MethodGet, "/verdict?xid_to=9223372036854775808", ""},
+		{http.MethodGet, "/verdict?xid_from=1730000000", ""},
+		{http.MethodGet, "/verdict?xid_from=1730000000.5", ""},
+		{http.MethodGet, "/verdict?xid_from=2026-11-26T10:00:00", ""},
+		{http.MethodGet, "/verdict?xid_from=2026-11-26T10:00:00+01:00", ""},
+		{http.MethodGet, "/verdict?xid_to=10000-01-01T00:00:00Z", ""},
 		{http.MethodPost, "/verdict", `{"xid_from":"abc"}`},
-		{http.MethodPost, "/verdict", `{"xid_to":1.5}`},
+		{http.MethodPost, "/verdict", `{"xid_from":"1730000000"}`},
+		{http.MethodPost, "/verdict", `{"xid_to":1730000000}`},
 		{http.MethodGet, "/verdict?node_id=a&node_id=b", ""},
 		{http.MethodGet, "/verdict?node_id=%zz", ""},
 		{http.MethodGet, "/verdict?cadence=TYPO", ""},
@@ -154,6 +161,57 @@ func TestVerdictHTTPRejectsMalformedRequestsBeforeEvaluation(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("handler called %d times for invalid requests", calls)
+	}
+}
+
+func TestVerdictRejectsRemovedXidFields(t *testing.T) {
+	calls := 0
+	want := testVerdict(t)
+	address, _, _ := startVerdictServer(t, func(context.Context, *healthv1.EvaluateRequest) (*healthv1.NodeVerdict, error) {
+		calls++
+		return want, nil
+	})
+	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	varint := func(numbers ...protowire.Number) []byte {
+		var raw []byte
+		for _, number := range numbers {
+			raw = protowire.AppendTag(raw, number, protowire.VarintType)
+			raw = protowire.AppendVarint(raw, 1730000000)
+		}
+		return raw
+	}
+	for _, test := range []struct {
+		name    string
+		unknown []byte
+		reject  bool
+	}{
+		{name: "xid_from", unknown: varint(4), reject: true},
+		{name: "xid_to", unknown: varint(5), reject: true},
+		{name: "after another unknown field", unknown: varint(99, 5), reject: true},
+		{name: "unrelated unknown field", unknown: varint(99)},
+		{name: "none"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			calls = 0
+			request := &healthv1.EvaluateRequest{NodeId: proto.String("node-a")}
+			request.ProtoReflect().SetUnknown(test.unknown)
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			_, callErr := healthv1.NewVerdictServiceClient(connection).Evaluate(ctx, request)
+			if !test.reject {
+				if callErr != nil || calls != 1 {
+					t.Fatalf("calls = %d, error = %v, want one evaluation", calls, callErr)
+				}
+				return
+			}
+			if status.Code(callErr) != codes.InvalidArgument || !strings.Contains(callErr.Error(), "google.protobuf.Timestamp") || calls != 0 {
+				t.Fatalf("calls = %d, error = %v, want InvalidArgument before evaluation", calls, callErr)
+			}
+		})
 	}
 }
 

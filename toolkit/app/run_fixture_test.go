@@ -264,7 +264,8 @@ func (f nodeFixture) journal(lines []string) journal.Runner {
 
 // fixtureApp renders f into an App whose domains come from collect sources.
 func fixtureApp(f nodeFixture) *App {
-	a := New().WithProgramName("test")
+	sensor := healthyRDMATopoSensor()
+	a := New().WithProgramName("test").WithCollect(sensor, sensor.Signals().IDs()...)
 	// A config with overrides is audited to journald first; without a
 	// journal the run would fail closed.
 	var rec datagramRecorder
@@ -291,7 +292,14 @@ func fixtureApp(f nodeFixture) *App {
 	// Without a port claim the port check would read the host's sysfs.
 	healthyInfiniBand(a)
 	a.host = host
-	return a
+	maxSpeedGTs := 32
+	switch gpuinventory.ArchitectureFromName(f.model) {
+	case "A100":
+		maxSpeedGTs = 16
+	case "GB200", "GB300", "VR":
+		maxSpeedGTs = 64
+	}
+	return withPCI(a, len(f.gpus), maxSpeedGTs)
 }
 
 // runFixture runs the CLI over f and returns its normalized verdict and exit

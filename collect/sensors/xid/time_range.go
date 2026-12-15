@@ -20,27 +20,38 @@ var (
 )
 
 type timeRanges struct {
-	from    *int64
-	to      *int64
-	gpuFrom map[string]int64
+	from    *time.Time
+	to      *time.Time
+	gpuFrom map[string]time.Time
 }
 
-// NewWithTimeRanges filters the current boot's Xid entries to the Unix second
-// interval (from, to]: strictly after from, at or before to. Nil bounds are
-// unbounded. gpuFrom replaces from for the specified domain-qualified PCI
-// addresses (dddd:bb:dd, optionally .0), whose domains contain at least four
-// hexadecimal digits.
-func NewWithTimeRanges(reader *journal.Reader, from, to *int64, gpuFrom map[string]int64) (collect.Sensor, error) {
-	if from != nil && *from < 0 {
-		return nil, fmt.Errorf("start time must be a non-negative Unix timestamp in seconds")
+// NewWithTimeRanges filters the current boot's Xid entries to the interval
+// (from, to]: strictly after from, at or before to. Bounds carry at most
+// microsecond precision, the journal's, so a window can end exactly at a
+// journal entry. Nil bounds are unbounded. gpuFrom replaces from for the
+// specified domain-qualified PCI addresses (dddd:bb:dd, optionally .0), whose
+// domains contain at least four hexadecimal digits.
+func NewWithTimeRanges(reader *journal.Reader, from, to *time.Time, gpuFrom map[string]time.Time) (collect.Sensor, error) {
+	if from != nil {
+		if err := checkBound("start time", *from); err != nil {
+			return nil, err
+		}
+		if from.Before(time.Unix(0, 0)) {
+			return nil, fmt.Errorf("start time must be a non-negative Unix timestamp")
+		}
 	}
-	if to != nil && *to <= 0 {
-		return nil, fmt.Errorf("end time must be a positive Unix timestamp in seconds")
+	if to != nil {
+		if err := checkBound("end time", *to); err != nil {
+			return nil, err
+		}
+		if !to.After(time.Unix(0, 0)) {
+			return nil, fmt.Errorf("end time must be a positive Unix timestamp")
+		}
 	}
-	if from != nil && to != nil && *from >= *to {
+	if from != nil && to != nil && !from.Before(*to) {
 		return nil, fmt.Errorf("start time must be less than end time")
 	}
-	ranges := timeRanges{gpuFrom: make(map[string]int64, len(gpuFrom))}
+	ranges := timeRanges{gpuFrom: make(map[string]time.Time, len(gpuFrom))}
 	if from != nil {
 		value := *from
 		ranges.from = &value
@@ -57,10 +68,13 @@ func NewWithTimeRanges(reader *journal.Reader, from, to *int64, gpuFrom map[stri
 		if _, exists := ranges.gpuFrom[address]; exists {
 			return nil, fmt.Errorf("duplicate GPU PCI address %q", address)
 		}
-		if timestamp < 0 {
-			return nil, fmt.Errorf("start time for GPU %s must be a non-negative Unix timestamp in seconds", address)
+		if err := checkBound("start time for GPU "+address, timestamp); err != nil {
+			return nil, err
 		}
-		if to != nil && timestamp >= *to {
+		if timestamp.Before(time.Unix(0, 0)) {
+			return nil, fmt.Errorf("start time for GPU %s must be a non-negative Unix timestamp", address)
+		}
+		if to != nil && !timestamp.Before(*to) {
 			return nil, fmt.Errorf("start time for GPU %s must be less than end time", address)
 		}
 		ranges.gpuFrom[address] = timestamp
@@ -70,9 +84,18 @@ func NewWithTimeRanges(reader *journal.Reader, from, to *int64, gpuFrom map[stri
 	return s, nil
 }
 
+// checkBound rejects precision the journal cannot match, so a bound is never
+// silently truncated onto the other side of an entry.
+func checkBound(name string, at time.Time) error {
+	if at.Nanosecond()%int(time.Microsecond) != 0 {
+		return fmt.Errorf("%s must have at most microsecond precision", name)
+	}
+	return nil
+}
+
 // WithTimeBounds returns an independent sensor sharing the reader. Omitted bounds
 // inherit this sensor's settings; per-GPU lower bounds retain their precedence.
-func (s *sensor) WithTimeBounds(from, to *int64) (collect.Sensor, error) {
+func (s *sensor) WithTimeBounds(from, to *time.Time) (collect.Sensor, error) {
 	if from == nil {
 		from = s.ranges.from
 	}
@@ -89,7 +112,7 @@ func normalizePCIAddress(address string) string {
 func (r timeRanges) excludes(at time.Time, message string) bool {
 	// The end is inclusive and the start exclusive, so back-to-back windows
 	// that share an edge report an entry stamped exactly on it once.
-	if r.to != nil && at.After(time.Unix(*r.to, 0)) {
+	if r.to != nil && at.After(*r.to) {
 		return true
 	}
 	from := r.from
@@ -101,13 +124,30 @@ func (r timeRanges) excludes(at time.Time, message string) bool {
 		// Without a recoverable address, exclude only entries older than
 		// every GPU's lower bound; an override may preserve older history.
 		for _, timestamp := range r.gpuFrom {
-			if timestamp < *from {
+			if timestamp.Before(*from) {
 				value := timestamp
 				from = &value
 			}
 		}
 	}
-	return from != nil && (at.Unix() < *from || (at.Unix() == *from && at.Nanosecond() == 0))
+	return from != nil && !at.After(*from)
+}
+
+// journalSeconds widens the node-wide bounds to whole seconds for journalctl;
+// excludes cuts the exact edges.
+func (r timeRanges) journalSeconds() (since, until *int64) {
+	if r.from != nil {
+		value := r.from.Unix()
+		since = &value
+	}
+	if r.to != nil {
+		value := r.to.Unix()
+		if r.to.Nanosecond() != 0 {
+			value++
+		}
+		until = &value
+	}
+	return since, until
 }
 
 func (r timeRanges) bounded() bool {
@@ -117,10 +157,10 @@ func (r timeRanges) bounded() bool {
 func (r timeRanges) description() string {
 	window := "boot"
 	if r.from != nil {
-		window += fmt.Sprintf(" from=%d", *r.from)
+		window += " from=" + unixSeconds(*r.from)
 	}
 	if r.to != nil {
-		window += fmt.Sprintf(" to=%d", *r.to)
+		window += " to=" + unixSeconds(*r.to)
 	}
 	addresses := make([]string, 0, len(r.gpuFrom))
 	for address := range r.gpuFrom {
@@ -128,7 +168,17 @@ func (r timeRanges) description() string {
 	}
 	slices.Sort(addresses)
 	for _, address := range addresses {
-		window += fmt.Sprintf(" %s:from=%d", address, r.gpuFrom[address])
+		window += fmt.Sprintf(" %s:from=%s", address, unixSeconds(r.gpuFrom[address]))
 	}
 	return window
+}
+
+// unixSeconds formats whole seconds as before and appends only the fraction a
+// bound carries.
+func unixSeconds(at time.Time) string {
+	micros := at.Nanosecond() / int(time.Microsecond)
+	if micros == 0 {
+		return fmt.Sprintf("%d", at.Unix())
+	}
+	return strings.TrimRight(fmt.Sprintf("%d.%06d", at.Unix(), micros), "0")
 }

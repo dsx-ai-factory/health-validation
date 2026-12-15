@@ -5,6 +5,7 @@ package kmsg
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -183,4 +184,39 @@ func TestStreamConcurrentSnapshots(t *testing.T) {
 func TestStreamInvalidCapacity(t *testing.T) {
 	_, err := NewStream(-1)
 	require.Error(t, err)
+}
+
+func TestFollowerBackpressuresStartupBurst(t *testing.T) {
+	r := &streamReader{packets: make(chan streamPacket, DefaultStreamCapacity+3), closed: make(chan struct{})}
+	const count = DefaultStreamCapacity + 1
+	for i := range count {
+		r.packets <- streamPacket{body: fmt.Sprintf("6,%d,100,-;line", i)}
+	}
+	r.packets <- streamPacket{err: syscall.EPIPE}
+	r.packets <- streamPacket{err: io.EOF}
+	f := &Follower{file: r, bootTime: time.Unix(1000, 0), bootID: "boot"}
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	done := make(chan error, 1)
+	var seen int
+	var overrun error
+	go func() {
+		done <- f.Follow(func(m Message) {
+			if seen == 0 {
+				close(entered)
+				<-release
+			}
+			if m.Sequence != int64(seen) {
+				t.Errorf("sequence %d, want %d", m.Sequence, seen)
+			}
+			seen++
+		}, func(err error) { overrun = err })
+	}()
+	<-entered
+	require.Equal(t, count+1, len(r.packets))
+	close(release)
+	require.ErrorIs(t, <-done, io.EOF)
+	require.ErrorIs(t, overrun, syscall.EPIPE)
+	require.Equal(t, count, seen)
+	require.NoError(t, f.Close())
 }

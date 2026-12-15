@@ -115,10 +115,13 @@ func parse(definition collect.Signal, raw string) (*observation.Value, error) {
 	if definition == ibsignals.PortRcvData || definition == ibsignals.PortXmitData {
 		multiplier = 4
 	}
-	// The observation wire type is signed. Reject overflow instead of wrapping
-	// cumulative counters or silently losing precision through float64.
-	if value > math.MaxInt64/multiplier {
-		return nil, fmt.Errorf("counter %q exceeds int64 after unit conversion", raw)
+	// Preserve the signed wire representation for previously supported values.
+	if value > math.MaxUint64/multiplier {
+		return nil, fmt.Errorf("counter %q exceeds uint64 after unit conversion", raw)
 	}
-	return &observation.Value{Kind: &observation.Value_IntValue{IntValue: int64(value * multiplier)}}, nil
+	value *= multiplier
+	if value > math.MaxInt64 {
+		return &observation.Value{Kind: &observation.Value_UintValue{UintValue: value}}, nil
+	}
+	return &observation.Value{Kind: &observation.Value_IntValue{IntValue: int64(value)}}, nil
 }

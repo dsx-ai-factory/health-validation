@@ -97,8 +97,10 @@ func (s checkScope) apply(observed map[string]any) map[string]any {
 	return out
 }
 
-// groupEvents merges events with the same message, since every field is
-// parsed from the line, and counts them in Count.
+// groupEvents merges events with the same message, since every field but
+// Sequence is parsed from the line, and counts them in Count. A group
+// keeps its earliest Sequence and records its latest in LastSequence,
+// whatever order the events arrive in.
 func groupEvents(events []XidEvent, keep func(XidEvent) bool) []XidEvent {
 	var out []XidEvent
 	index := map[string]int{} // message -> its event in out
@@ -108,6 +110,7 @@ func groupEvents(events []XidEvent, keep func(XidEvent) bool) []XidEvent {
 		}
 		if i, ok := index[e.Message]; ok {
 			out[i].Count++
+			out[i].widenSequence(e.Sequence)
 			continue
 		}
 		e.Count = 1
@@ -118,6 +121,23 @@ func groupEvents(events []XidEvent, keep func(XidEvent) bool) []XidEvent {
 		out = append(out, e)
 	}
 	return out
+}
+
+// widenSequence extends a group's position range to take in one more
+// line's Sequence. A line with no position (zero) leaves it unchanged.
+func (e *XidEvent) widenSequence(s int64) {
+	if s <= 0 {
+		return
+	}
+	if e.Sequence <= 0 {
+		e.Sequence = s
+		return
+	}
+	last := max(e.LastSequence, e.Sequence, s)
+	e.Sequence = min(e.Sequence, s)
+	if last > e.Sequence {
+		e.LastSequence = last
+	}
 }
 
 // onlyKey returns nil when counts has no key, as a measurement with no events does.

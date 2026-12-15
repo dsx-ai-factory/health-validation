@@ -65,11 +65,14 @@ Run `bazel run //tools/go -- mod tidy` from the repository root after changing
 imports.
 
 Regenerate collection protobufs with `bash collect/hack/genproto.sh`. The script
-pins both plugins and leaves message layouts as generated. The generated
-`observation.pb.go` is excluded from `fieldalignment` because protobuf requires
-`MessageState` as the first field. Run the pinned formatter afterward and verify
-binary and protobuf JSON round trips. Linux Bazel tests remain the authoritative
-check for the other pinned nogo analyzers.
+pins buf, gofumpt, and both plugins, formats the output, and leaves message
+layouts as generated. CI runs `bash tools/check_proto_generated.sh`, which
+regenerates both the collection and verdict protobufs and fails if the
+checked-in files differ, so commit the regenerated files with any `.proto`
+change. The generated `observation.pb.go` is excluded from `fieldalignment`
+because protobuf requires `MessageState` as the first field. Verify binary and
+protobuf JSON round trips after regenerating. Linux Bazel tests remain the
+authoritative check for the other pinned nogo analyzers.
 
 
 ## Versioning and Releases

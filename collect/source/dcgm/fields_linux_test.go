@@ -17,6 +17,25 @@ import (
 	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
 )
 
+func TestMetricWatchFamiliesCoverNativeFields(t *testing.T) {
+	familyByField := make(map[godcgm.Short]string)
+	for id, mapping := range fieldsBySignal {
+		family, ok := metricWatchFamilies[id]
+		if !ok {
+			t.Fatalf("DCGM signal %s has no watch family", id)
+		}
+		if previous, seen := familyByField[mapping.fieldID]; seen && previous != family {
+			t.Fatalf("DCGM field %d is watched by families %s and %s", mapping.fieldID, previous, family)
+		}
+		familyByField[mapping.fieldID] = family
+	}
+	for id := range metricWatchFamilies {
+		if _, ok := fieldsBySignal[id]; !ok {
+			t.Fatalf("watch family names unmapped DCGM signal %s", id)
+		}
+	}
+}
+
 func TestClockEventTransforms(t *testing.T) {
 	value := intField(
 		clockEventReasonHardwareSlowdown |

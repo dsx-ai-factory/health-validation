@@ -5,11 +5,56 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **Experimental verdict API:** `xid_from` and `xid_to` in `EvaluateRequest` are
+  now `google.protobuf.Timestamp` fields 6 and 7, at microsecond precision,
+  instead of `int64` Unix seconds in fields 4 and 5, which are reserved. Over
+  HTTP, send RFC 3339 times (`xid_from=2026-11-26T10:00:00.4Z`) instead of
+  integers; regenerate gRPC clients. The server rejects requests that still use
+  the old form. A v0.4 server ignores the new gRPC fields, so upgrade servers
+  before gRPC clients. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- A `WithCollect` sensor that accepts per-request Xid bounds must implement
+  `WithTimeBounds(from, to *time.Time) (collect.Sensor, error)` instead of taking
+  `*int64` Unix seconds. With the old signature, `serve` rejects requests that
+  set bounds. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- `--xid-to` accepts only decimal Unix seconds, like `--xid-from`. It no longer
+  accepts hexadecimal, octal, binary, or underscore-separated values, and reads
+  a leading zero as decimal. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+
 ### Added
+
+- Continuous consumers can open a blocking kernel cursor with `kmsg.OpenFollower`.
+  The Xid parser distinguishes link-fatal reports and recognizes multiword MSE
+  units. InfiniBand counters retain their full unsigned range, and BPF JIT
+  accounting streams the vmalloc file. ([#412](https://github.com/dsx-ai-factory/health-validation/pull/412))
+
+- `health-validation -help` lists the `run`, `collect`, `serve` and `version` subcommands with a short purpose each, the global flags, and how to get a subcommand's flags; the usage line and dispatch read the same command list. ([#408](https://github.com/dsx-ai-factory/health-validation/pull/408), [#365](https://github.com/dsx-ai-factory/health-validation/issues/365))
 
 - `HV_DCGM_ADDRESS` sets the DCGM hostengine address for the CLI: an ordered, comma-separated list of `host:port` or `unix:<path>` entries. Each new connection uses the first that answers. `dcgm.StandaloneOptions` gains `Endpoints`, with `dcgm.ParseEndpoints`, and `scan-one-off-evaluate --dcgm-address` accepts the same list. ([#381](https://github.com/dsx-ai-factory/health-validation/pull/381), [#344](https://github.com/dsx-ai-factory/health-validation/issues/344), [#351](https://github.com/dsx-ai-factory/health-validation/issues/351))
 
 ### Features
+
+- Add the `rdma_topo` check for GB200, GB300, B200, B300, and VR in the
+  `OPERATOR_INFRA` execution context, and the
+  `pcie.rdma_topo` collect sensor for `pcie.rdma_topo.acs_failures`,
+  `pcie.rdma_topo.iommu_group_failures`, and `pcie.rdma_topo.evidence`.
+  Requires `rdma_topo` and Python in the execution environment.
+  ([#242](https://github.com/dsx-ai-factory/health-validation/pull/242))
+- Add `gpu_pcie_max_link` to check each GPU's maximum PCIe width and
+  minimum generation in operator and guest contexts. The CLI matches PCI
+  sysfs readings to the GPU inventory. Missing data reports UNKNOWN, and
+  explicitly unsupported capabilities retain their status when exported and
+  replayed. Consumers replacing the built-in PCI signals
+  `pci.link.width.max` and `pci.link.generation.max` claim them with
+  `WithCollect`. ([#279](https://github.com/dsx-ai-factory/health-validation/pull/279))
+- `--xid-from` and `--xid-to` accept up to six decimal places, such as
+  `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
+  ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- The built-in `xid.journal` sensor emits `xid.event.nvlink5.link_fatal` for
+  NVLink5 events. Existing complete Xid `WithCollect` claims still supply the
+  entire scan. Claim the new signal to report link-fatal severity from a
+  replacement sensor. ([#412](https://github.com/dsx-ai-factory/health-validation/pull/412))
 
 - `gpu_xid_74` decodes Hopper (H100/H200) NVLink error registers into
   CRITICAL, WARNING or INFO verdicts. ECC/parity and repeat-class bits are
@@ -61,9 +106,35 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   recommends restarting the application on Blackwell and Rubin GPUs, as
   NVIDIA's Xid catalog now says; it was informational.
   ([#399](https://github.com/dsx-ai-factory/health-validation/pull/399))
+- The stock CLI's DCGM sensor now produces these signals, so a `GPUAdapter`
+  can request them without registering a sensor. A caller that replaces the
+  DCGM sensor with `WithCollect` claims should claim the ones it needs:
+  `gpu.power.violation.duration`, `gpu.thermal.violation.duration`,
+  `gpu.board_limit.violation.duration`, `gpu.reliability.violation.duration`,
+  `gpu.inforom.configuration.valid`, `gpu.pcie.replay.count`,
+  `gpu.c2c.link.error.replay.count`, `gpu.nvlink.throughput.total`,
+  `gpu.nvlink.error.dl_crc.count`, `gpu.nvlink.error.dl_recovery.count`,
+  `gpu.nvlink.error.dl_replay.count`, `gpu.nvlink.recovery.successful.count`,
+  `gpu.nvlink.recovery.failed.count`, `gpu.nvlink.rx.error.general.count`,
+  `gpu.nvlink.rx.error.count`, `gpu.nvlink.rx.error.malformed_packet.count`,
+  `gpu.nvlink.rx.error.remote.count`, `gpu.nvlink.rx.error.symbol.count`,
+  `gpu.nvlink.rx.error.buffer_overrun.count`,
+  `gpu.nvlink.local_integrity.error.count`, `gpu.nvlink.effective_error.count`,
+  `gpu.nvlink.effective_ber`, `gpu.nvlink.symbol_ber` and
+  `gpu.nvlink.tx.discard.count`.
+  ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
 
 ### Fixes
 
+- A grouped Xid event in `observed_values.events` keeps where its lines end:
+  `last_sequence` is the latest line's `sequence`, and `sequence` the
+  earliest. Before, a group kept only its first line's `sequence`, so a
+  consumer could not tell that a repeated line came after another event in the
+  same window.
+  ([#411](https://github.com/dsx-ai-factory/health-validation/pull/411))
+- DCGM metrics are watched per measurement family, so a field the hostengine
+  rejects fails only that family's signals instead of every DCGM signal.
+  ([#416](https://github.com/dsx-ai-factory/health-validation/pull/416))
 - Xid lines with an unknown or nonnumeric PID retain their NVLink5 fault
   details. Fatal events now count toward CRITICAL verdicts and applicable
   subcode checks instead of being treated as nonfatal events. Process
@@ -94,8 +165,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `collect` exit `2` before collecting check signals, and makes `serve` exit
   `2` before listening. `run` discovers GPU architecture before registration.
   ([#308](https://github.com/dsx-ai-factory/health-validation/pull/308))
+- `ib_port_state` declares B200, B300, and VR as well as GB200 and GB300, the
+  same list as `rdma_linkflap_fatal`. On those architectures it is still
+  experimental, so it runs only where the config enables it.
+  ([#400](https://github.com/dsx-ai-factory/health-validation/pull/400))
 
-## [v0.4.0] - 2026-11-25
+## [v0.4.0] - 2026-12-09
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
 test, and documentation-only changes are omitted.
@@ -605,6 +680,12 @@ Changes to behavior and APIs outside the
 
 ### Fixes
 
+- `nvlink_bandwidth_count_speed` treats `expected_speed_mbytes_per_sec` as a
+  minimum per-link speed, and B200's default is 50000. Healthy B200 nodes
+  report 50000 or 53125 MB/s depending on the system, and both now pass. A
+  configured value is now a minimum too.
+  ([#405](https://github.com/dsx-ai-factory/health-validation/pull/405),
+  [#422](https://github.com/dsx-ai-factory/health-validation/pull/422))
 - Collect sources log a warning to stderr when they time out or fail as a
   whole, including failures a sensor reports inside its batch, as the legacy
   sensors did. Each line names the collect sensor (`sensor`) and the failing
@@ -623,6 +704,24 @@ Changes to behavior and APIs outside the
 - `nvlink_bandwidth_count_speed` names an inactive link as the reason a speed
   could not be read, instead of reporting a bare read failure.
   ([#292](https://github.com/dsx-ai-factory/health-validation/pull/292))
+- `rdma_linkflap_fatal` no longer pairs a repeated `Link down` with the `Link
+  up` of a later, separate outage, or counts a repeated `Link up` as a second
+  outage. Either could turn short flaps into a long outage and a false
+  CRITICAL. ([#321](https://github.com/dsx-ai-factory/health-validation/pull/321))
+
+## [catalog/v0.3.3] and [toolkit/v0.3.3] - 2026-12-09
+
+Patch release on the v0.3 line, following v0.3.2.
+
+### Changes
+
+- Relicensed under the Apache License 2.0, replacing the NVIDIA Software and
+  Model Evaluation License. Backport of [#174](https://github.com/dsx-ai-factory/health-validation/pull/174). ([#425](https://github.com/dsx-ai-factory/health-validation/pull/425))
+
+### Fixes
+
+- The Xid and RDMA link-flap journal reads no longer use `journalctl --grep`,
+  kernel journal lines are filtered in Go instead. Backport of [#154](https://github.com/dsx-ai-factory/health-validation/pull/154). ([#407](https://github.com/dsx-ai-factory/health-validation/pull/407))
 
 ## [catalog/v0.3.2] and [toolkit/v0.3.2] - 2026-11-05
 
@@ -773,6 +872,8 @@ and documentation-only changes are omitted.
 
 [Unreleased]: https://github.com/dsx-ai-factory/health-validation/compare/v0.4.0...main
 [v0.4.0]: https://github.com/dsx-ai-factory/health-validation/tree/v0.4.0
+[catalog/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.3
+[toolkit/v0.3.3]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.3
 [catalog/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.2
 [toolkit/v0.3.2]: https://github.com/dsx-ai-factory/health-validation/tree/toolkit/v0.3.2
 [catalog/v0.3.1]: https://github.com/dsx-ai-factory/health-validation/tree/catalog/v0.3.1

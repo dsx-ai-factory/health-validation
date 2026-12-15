@@ -32,7 +32,7 @@ Reports DCGM error code DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70) from the NVLink 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink crc error threshold (shared fabric)
 
@@ -62,7 +62,7 @@ Reports DCGM error code DCGM_FR_NVLINK_CRC_ERROR_THRESHOLD (70) from the NVLink 
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink down
 
@@ -92,7 +92,7 @@ Reports DCGM error code DCGM_FR_NVLINK_DOWN (14) from the NVLink health system o
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink down (shared fabric)
 
@@ -122,7 +122,7 @@ Reports DCGM error code DCGM_FR_NVLINK_DOWN (14) from the NVLink health system o
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink effective ber threshold
 
@@ -152,7 +152,7 @@ Reports DCGM error code DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119) from the NV
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink effective ber threshold (shared fabric)
 
@@ -182,7 +182,7 @@ Reports DCGM error code DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD (119) from the NV
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink error critical
 
@@ -212,7 +212,7 @@ Reports DCGM error code DCGM_FR_NVLINK_ERROR_CRITICAL (71) from the NVLink healt
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink error critical (shared fabric)
 
@@ -242,7 +242,7 @@ Reports DCGM error code DCGM_FR_NVLINK_ERROR_CRITICAL (71) from the NVLink healt
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink error threshold
 
@@ -272,7 +272,7 @@ Reports DCGM error code DCGM_FR_NVLINK_ERROR_THRESHOLD (13) from the NVLink heal
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink error threshold (shared fabric)
 
@@ -302,7 +302,7 @@ Reports DCGM error code DCGM_FR_NVLINK_ERROR_THRESHOLD (13) from the NVLink heal
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink symbol ber threshold
 
@@ -332,7 +332,7 @@ Reports DCGM error code DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121) from the NVLin
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## DCGM Health: nvlink symbol ber threshold (shared fabric)
 
@@ -362,7 +362,7 @@ Reports DCGM error code DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD (121) from the NVLin
   - Message: GPU $\{dcgm_gpu_id\} (PCI $\{dcgm_pci_address\}): DCGM is in its watch warm-up grace period, so the NVLink system has too little history to evaluate yet.
   - Action: operational state `monitor`
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## DCGM Health: nvlink code not described by the catalog
 
@@ -416,13 +416,13 @@ Verifies each GPU has no inactive NVLinks.
 - **CRITICAL** when `inactive_count > max_inactive_nvlinks`
   - Message: GPU $\{gpu_id\}: $\{inactive_count\} inactive NVLinks (allowed: $\{max_inactive_nvlinks\}).
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## NVLink Bandwidth, Count, and Speed
 
 `nvlink_bandwidth_count_speed`
 
-Verifies each GPU's NVLink link count and per-link speed match expected values.
+Verifies each GPU's NVLink link count matches the expected value and its per-link speed meets the minimum.
 
 | Property | Value |
 |---|---|
@@ -440,16 +440,16 @@ Verifies each GPU's NVLink link count and per-link speed match expected values.
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
 | <nobr>`expected_link_count`</nobr> | B200: 18, B300: 18, GB200: 18, GB300: 18, H100: 18, VR: 36, other: 18 | count | <nobr>`DEFAULT`</nobr> | Expected NVLinks per GPU. GB200, GB300, B200 and B300 expose 18 NVLink 5 links; H100 exposes 18 NVLink 4 links; VR exposes 36 links. |
-| <nobr>`expected_speed_mbytes_per_sec`</nobr> | B200: 53125, B300: 53125, GB200: 53125, GB300: 53125, H100: 26562, VR: 41000, other: 53125 | MB/s | <nobr>`DEFAULT`</nobr> | Expected per-link NVLink speed in MegaBytes per second. GB200, GB300, B200 and B300 NVLink 5 at 53125, H100 NVLink 4 at 26562, VR at 41000. |
+| <nobr>`expected_speed_mbytes_per_sec`</nobr> | B200: 50000, B300: 53125, GB200: 53125, GB300: 53125, H100: 26562, VR: 41000, other: 53125 | MB/s | <nobr>`DEFAULT`</nobr> | Minimum per-link NVLink speed in MegaBytes per second. GB200, GB300 and B300 NVLink 5 at 53125, B200 at 50000 because some B200 systems report 50000 and others 53125, H100 NVLink 4 at 26562, VR at 41000. |
 
 **Rules**
 
 - **CRITICAL** when `link_count != expected_link_count`
   - Message: GPU $\{gpu_id\}: expected $\{expected_link_count\} NVLinks, found $\{link_count\}.
-- **CRITICAL** when `speed_mbytes_per_sec != expected_speed_mbytes_per_sec`
-  - Message: GPU $\{gpu_id\}: expected $\{expected_speed_mbytes_per_sec\} MB/s per NVLink, found $\{speed_mbytes_per_sec\} MB/s.
+- **CRITICAL** when `speed_mbytes_per_sec < expected_speed_mbytes_per_sec`
+  - Message: GPU $\{gpu_id\}: expected at least $\{expected_speed_mbytes_per_sec\} MB/s per NVLink, found $\{speed_mbytes_per_sec\} MB/s.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## NVLink Capabilities
 
@@ -483,7 +483,7 @@ Verifies every NVLink on each GPU reports the capabilities required for multi-GP
 - **CRITICAL** when `all_links_support_link == false`
   - Message: GPU $\{gpu_id\}: one or more NVLinks are not reported as supported (Link capability).
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## NVLink Fabric Registration
 
@@ -509,7 +509,7 @@ Verifies each GPU has completed NVLink fabric registration with a successful sta
 - **CRITICAL** when `fabric_registration_failed == true`
   - Message: GPU $\{gpu_id\}: NVLink fabric registration completed with a failure status.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 
 ## NVLink Fabric Health
 
@@ -539,7 +539,7 @@ Monitors per-GPU NVLink fabric health flags from NVML. Degraded bandwidth, in-pr
 - **CRITICAL** when `fabric_access_timeout_recovery == true`
   - Message: GPU $\{gpu_id\}: NVLink fabric access timeout recovery is active.
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `hold`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `hold`
 
 ## NVLink P2P Connectivity
 
@@ -569,5 +569,5 @@ Verifies each GPU has healthy peer-to-peer NVLink connectivity to every other GP
 - **CRITICAL** when `unhealthy_p2p_peer_count > max_unhealthy_p2p_peers`
   - Message: GPU $\{gpu_id\}: $\{unhealthy_p2p_peer_count\} peer GPUs unreachable over NVLink P2P (allowed: $\{max_unhealthy_p2p_peers\}).
 
-**Recommended action:** operational state `drain`, then `reset_gpu` → `restart_os` → `service_required`
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `restart_os` → `service_required`
 

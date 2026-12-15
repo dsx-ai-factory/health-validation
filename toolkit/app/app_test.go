@@ -371,9 +371,9 @@ func TestBuildCatalogAppliesDriverVersion(t *testing.T) {
 // TestRunCommandPassesDriverVersion confirms runCommand hands the version
 // the GPU inventory recorded to the catalog it evaluates with.
 func TestRunCommandPassesDriverVersion(t *testing.T) {
-	a := New().WithProgramName("test").WithChecks(driverEchoCheck())
+	a := baseTestApp().WithChecks(driverEchoCheck())
 	a.host = fakeHost{b: spyBackend{called: new(bool)}, driver: echoedDriverVersion}
-	healthyInfiniBand(withCleanLinkFlap(a))
+	withCleanLinkFlap(a)
 	withCleanXid(withCPU(a, healthyCPU()))
 	// A caller adapter carries the echo into an otherwise stock run.
 	withShadow(a, shadowAdapter{name: "driver-echo", category: health.Node, ms: []health.Measurement{driverEchoMeasurement{}}})
@@ -526,11 +526,13 @@ type inventoryReader struct {
 
 func (inventoryReader) ID() string { return "fake" }
 
+// Read gives synthetic GPUs stable PCI addresses for joins across collection sources.
 func (r inventoryReader) Read(context.Context) (*observation.GPUInventorySnapshot, error) {
 	inventory := &observation.GPUInventory{}
 	for i := range r.gpus {
 		uuid, model := fmt.Sprintf("GPU-%d", i), r.model
-		entry := &observation.GPUInventoryEntry{SourceIndex: uint32(i), Gpu: &observation.GPUDevice{Uuid: &uuid, Model: &model}}
+		busID := fmt.Sprintf("0000:%02x:00.0", i+1)
+		entry := &observation.GPUInventoryEntry{SourceIndex: uint32(i), Gpu: &observation.GPUDevice{Uuid: &uuid, Model: &model, BusId: &busID}}
 		if r.driver != "" {
 			driver := r.driver
 			entry.Gpu.DriverVersion = &driver
@@ -550,7 +552,6 @@ func (panicHost) setDCGMHealthWatch(*dcgmsource.HealthWatchOptions) {
 func (panicHost) gpuInventory() *gpuinventory.Inventory { panic("unexpected GPU inventory access") }
 func (panicHost) releaseCycle() error                   { panic("unexpected host cycle release") }
 func (panicHost) close() error                          { panic("unexpected host backend close") }
-
 func TestRunCommandRejectsInvalidNodeID(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -589,18 +590,17 @@ func TestRunCommandRejectsInvalidNodeID(t *testing.T) {
 	}
 }
 
+// TestRunCommandDefaultsNodeIDToHostname uses the normalized hostname when no node ID is supplied.
 func TestRunCommandDefaultsNodeIDToHostname(t *testing.T) {
 	const hostname = "nvl72d014-T02"
 	hostnameCalls := 0
-	a := New().WithProgramName("test")
+	a := baseTestApp()
 	a.hostname = func() (string, error) {
 		hostnameCalls++
 		return "  " + hostname + "  ", nil
 	}
-	a.host = fakeHost{b: spyBackend{called: new(bool)}}
 	withCleanLinkFlap(a)
 	withCleanXid(withCPU(a, healthyCPU()))
-	healthyInfiniBand(a)
 
 	var stdout, stderr bytes.Buffer
 	if code := a.runCommand(nil, &stdout, &stderr); code != exitOK {
@@ -693,15 +693,14 @@ func TestRunCommandRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
+// TestRunCommandNodeIDFlagOverridesBuilder gives an explicit flag precedence without hostname lookup.
 func TestRunCommandNodeIDFlagOverridesBuilder(t *testing.T) {
-	a := New().WithProgramName("test").WithNodeID("builder-node")
+	a := baseTestApp().WithNodeID("builder-node")
 	a.hostname = func() (string, error) {
 		panic("unexpected hostname lookup")
 	}
-	a.host = fakeHost{b: spyBackend{called: new(bool)}}
 	withCleanLinkFlap(a)
 	withCleanXid(withCPU(a, healthyCPU()))
-	healthyInfiniBand(a)
 
 	var stdout, stderr bytes.Buffer
 	if code := a.runCommand([]string{"--node-id", "  cli-node  "}, &stdout, &stderr); code != exitOK {
@@ -717,15 +716,14 @@ func TestRunCommandNodeIDFlagOverridesBuilder(t *testing.T) {
 	}
 }
 
+// TestRunNodeIDFlagOverridesHostname exercises flag precedence through the public CLI entry point.
 func TestRunNodeIDFlagOverridesHostname(t *testing.T) {
-	a := New().WithProgramName("test")
+	a := baseTestApp()
 	a.hostname = func() (string, error) {
 		panic("unexpected hostname lookup")
 	}
-	a.host = fakeHost{b: spyBackend{called: new(bool)}}
 	withCleanLinkFlap(a)
 	withCleanXid(withCPU(a, healthyCPU()))
-	healthyInfiniBand(a)
 
 	var stdout, stderr bytes.Buffer
 	if code := a.Run([]string{"run", "--node-id", "cli-node"}, &stdout, &stderr); code != exitOK {
@@ -752,6 +750,7 @@ func TestDefaultUsesHostBackend(t *testing.T) {
 	}
 	a.host = fakeHost{b: spyBackend{called: &hostGPUCalled}}
 	healthyInfiniBand(withCPU(a, healthyCPU()))
+	withPCI(a, spyGPUs, 64)
 
 	var stdout, stderr bytes.Buffer
 	// This asserts which backend was read; the verdict severity is irrelevant, so
@@ -773,13 +772,12 @@ func TestDefaultUsesHostBackend(t *testing.T) {
 	}
 }
 
+// TestWithCollectReplacesSysfsCPU verifies an explicit claim replaces CPU sysfs reads.
 func TestWithCollectReplacesSysfsCPU(t *testing.T) {
 	cpuCalls := 0
-	a := New()
-	a.host = fakeHost{b: spyBackend{called: new(bool)}}
+	a := baseTestApp()
 	withCleanXid(withCPU(a, cpuAppSensor{calls: &cpuCalls, possible: 8, online: 8, numa: 34}))
 	withCleanLinkFlap(a)
-	healthyInfiniBand(a)
 
 	var stdout, stderr bytes.Buffer
 	if code := a.runCommand(nil, &stdout, &stderr); code != exitOK {
@@ -822,11 +820,9 @@ func TestWithCollectReplacesSysfsCPU(t *testing.T) {
 // topology mismatch reaches the emitted verdict through the real run path,
 // which a direct catalog evaluation cannot establish.
 func TestNUMANodeCountReachesVerdict(t *testing.T) {
-	a := New()
-	a.host = fakeHost{b: spyBackend{called: new(bool)}}
+	a := baseTestApp()
 	withCleanXid(withCPU(a, cpuAppSensor{possible: 8, online: 8, numa: 33}))
 	withCleanLinkFlap(a)
-	healthyInfiniBand(a)
 
 	var stdout, stderr bytes.Buffer
 	if code := a.runCommand(nil, &stdout, &stderr); code != exitUnhealthy {
@@ -1144,19 +1140,27 @@ func TestXidTimeFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tt := range []struct {
-				flags  []string
-				want79 bool
-				want48 bool
+				flags []string
+				// journal overrides the expected journalctl bounds, which widen
+				// fractional flags outward to whole seconds.
+				journal []string
+				want79  bool
+				want48  bool
 			}{
-				{nil, true, true},
-				{[]string{"--xid-from", "0"}, true, true},
+				{nil, nil, true, true},
+				{[]string{"--xid-from", "0"}, nil, true, true},
 				// --xid-to is inclusive: an entry on the end second is kept, a later one is not.
-				{[]string{"--xid-to", "1792600000"}, true, true},
-				{[]string{"--xid-to", "1792599999"}, false, true},
-				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, false, false},
-				{[]string{"--xid-from", "0008:06:00=1792600000"}, false, true},
-				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, false, false},
-				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, false, true},
+				{[]string{"--xid-to", "1792600000"}, nil, true, true},
+				{[]string{"--xid-to", "1792599999"}, nil, false, true},
+				{[]string{"--xid-from", "1792600000", "--xid-to", "1792603600"}, nil, false, false},
+				{[]string{"--xid-from", "0008:06:00=1792600000"}, nil, false, true},
+				{[]string{"--xid-from", "0008:06:00=1792600000", "--xid-from", "0009:06:00=1792599999"}, nil, false, false},
+				{[]string{"--xid-from", "1792600000", "--xid-from", "0009:06:00=0"}, nil, false, true},
+				// Fractional bounds cut inside a second, at the journal's microsecond.
+				{[]string{"--xid-from", "1792599999.5"}, []string{"--since=@1792599999"}, true, false},
+				{[]string{"--xid-to", "1792599999.000001"}, []string{"--until=@1792600000"}, false, true},
+				{[]string{"--xid-from", "1792599999.999999", "--xid-to", "1792600000"}, []string{"--since=@1792599999", "--until=@1792600000"}, true, false},
+				{[]string{"--xid-from", "0008:06:00=1792599999.999999", "--xid-from", "0009:06:00=1792599998.5"}, nil, true, true},
 			} {
 				a := testApp()
 				var stdout, stderr bytes.Buffer
@@ -1206,7 +1210,9 @@ func TestXidTimeFlags(t *testing.T) {
 				}
 				want := []string{"--dmesg", "--boot", "--no-pager", "--quiet", "--output=json", "--output-fields=MESSAGE", "--all"}
 				perGPU := slices.ContainsFunc(tt.flags, func(value string) bool { return strings.Contains(value, "=") })
-				if !perGPU {
+				if tt.journal != nil {
+					want = append(want, tt.journal...)
+				} else if !perGPU {
 					for i, value := range tt.flags {
 						switch value {
 						case "--xid-from":
@@ -1228,8 +1234,15 @@ func TestInvalidXidTimeFlags(t *testing.T) {
 	for _, command := range []string{"run", "collect"} {
 		for _, flags := range [][]string{
 			{"--xid-from", "invalid"},
-			{"--xid-to", "1.5"},
+			{"--xid-to", "1.1234567"},
+			{"--xid-to", "1."},
+			{"--xid-to", ".5"},
+			{"--xid-to", "1.5x"},
+			{"--xid-to", "1e3"},
+			{"--xid-from", "-0.5"},
+			{"--xid-from", "0008:06:00=1.1234567"},
 			{"--xid-from", "9223372036854775808"},
+			{"--xid-from", "9223372036855"},
 			{"--xid-from", "-1"},
 			{"--xid-to", "0"},
 			{"--xid-to", "-1"},

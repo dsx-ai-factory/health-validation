@@ -77,9 +77,10 @@ func (s *sensor) Measure(ctx context.Context, opts ...collect.OpOption) (*observ
 	}
 	var readErr error
 	if len(s.ranges.gpuFrom) == 0 {
-		// The reader's inclusive bounds reduce output; scan keeps the exclusive
-		// bounds. GPU overrides require boot history for unconfigured GPUs.
-		readErr = s.reader.ReadKernelBootRange(ctx, s.ranges.from, s.ranges.to, scan.entry)
+		// The reader's inclusive whole-second bounds reduce output; scan keeps
+		// the exact bounds. GPU overrides require boot history for unconfigured GPUs.
+		since, until := s.ranges.journalSeconds()
+		readErr = s.reader.ReadKernelBootRange(ctx, since, until, scan.entry)
 	} else {
 		readErr = s.reader.ReadKernelBoot(ctx, scan.entry)
 	}
@@ -152,6 +153,7 @@ func (s *scan) entry(e journal.Entry) error {
 	if n := event.NVLink5; n != nil {
 		add(xidsignals.NVLink5SubComponent, stringValue(n.SubComponent))
 		add(xidsignals.NVLink5Fatal, &observation.Value{Kind: &observation.Value_BoolValue{BoolValue: n.Fatal}})
+		add(xidsignals.NVLink5LinkFatal, &observation.Value{Kind: &observation.Value_BoolValue{BoolValue: n.LinkFatal}})
 		add(xidsignals.NVLink5Link, intValue(n.Link))
 		if n.IntrInfo != "" {
 			add(xidsignals.NVLink5IntrInfo, stringValue(n.IntrInfo))

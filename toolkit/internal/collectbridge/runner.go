@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
@@ -22,8 +23,11 @@ import (
 
 // Binding captures adapter metadata and callbacks for one collection run.
 type Binding struct {
-	Build    func([]*observation.Observation) []health.Measurement
-	Errored  func(error) []health.Measurement
+	Build   func([]*observation.Observation) []health.Measurement
+	Errored func(error) []health.Measurement
+
+	// Prepare performs any additional bounded collection before Build's watchdog starts.
+	Prepare  func([]*observation.Observation) []*observation.Observation
 	Name     string
 	Signals  []string
 	Category health.Category
@@ -36,6 +40,12 @@ type Runner struct {
 	cycle   *collect.Cycle
 	owner   map[string]*collectEntry
 	entries []*collectEntry
+}
+
+// partialSensor publishes independently owned snapshots for one invocation.
+// Callbacks may arrive after Measure returns, so the bridge ignores late ones.
+type partialSensor interface {
+	MeasureWithPartial(context.Context, func(*observation.ObservationBatch), ...collect.OpOption) (*observation.ObservationBatch, error)
 }
 
 // collectEntry is one registered source and its collected batch.
@@ -113,7 +123,8 @@ func (r *Runner) Owner(signalID string) string {
 
 // Collect runs each registered sensor once, in registration order, and caches
 // its batch. collect.Run bounds each sensor by the cycle timeout and recovers
-// its panics, and a late result is discarded, never cached.
+// its panics. Sources implementing partialSensor can preserve earlier
+// observations after failure; late results are discarded, never cached.
 func (r *Runner) Collect() {
 	r.CollectContext(context.Background())
 }
@@ -201,9 +212,21 @@ func (r *Runner) Observe(signalIDs ...string) []*observation.Observation {
 // a source-scoped NO_TARGETS; per-target observations are kept, so valid
 // partial data survives.
 func (r *Runner) measure(ctx context.Context, e *collectEntry) *observation.ObservationBatch {
+	var partial atomic.Pointer[observation.ObservationBatch]
 	batch, sourceErr := collect.Run(ctx, r.cycle, e.id, func(ctx context.Context) (*observation.ObservationBatch, error) {
-		return e.sensor.Measure(ctx, collect.WithCycle(r.cycle), collect.WithSignalID(e.signals.IDs()...))
+		opts := []collect.OpOption{collect.WithCycle(r.cycle), collect.WithSignalID(e.signals.IDs()...)}
+		if sensor, ok := e.sensor.(partialSensor); ok {
+			return sensor.MeasureWithPartial(ctx, func(batch *observation.ObservationBatch) {
+				if batch != nil && ctx.Err() == nil {
+					partial.Store(batch)
+				}
+			}, opts...)
+		}
+		return e.sensor.Measure(ctx, opts...)
 	})
+	if batch == nil && sourceErr != nil {
+		batch = partial.Load()
+	}
 	if batch == nil {
 		return r.failed(e, errors.Join(sourceErr, errors.New("observation batch is required")))
 	}
@@ -217,8 +240,13 @@ func (r *Runner) measure(ctx context.Context, e *collectEntry) *observation.Obse
 			found := false
 			for i, current := range batch.Observations {
 				if current.GetSignalId() == failure.GetSignalId() && current.GetTarget() == nil {
-					if current.GetCollectionError() == nil {
+					if prior := current.GetCollectionError(); prior == nil {
 						batch.Observations[i] = failure
+					} else if detail := failure.GetCollectionError().GetDetail(); !strings.Contains(prior.Detail, detail) {
+						if prior.Detail != "" {
+							prior.Detail += "; "
+						}
+						prior.Detail += detail
 					}
 					found = true
 					break
@@ -251,17 +279,22 @@ func collectFailure(s collect.Signal, source string, err error) *observation.Obs
 	return o
 }
 
-// Sensor exposes a binding through the toolkit's collection interface. Its
-// Measure reads batches cached by [Runner.Collect].
+// Sensor exposes a binding through the toolkit's collection interface.
+// Preparation uses the cached observations from [Runner.Collect].
 func (r *Runner) Sensor(binding Binding) *Sensor {
 	binding.Signals = slices.Clone(binding.Signals)
-	return &Sensor{runner: r, binding: binding}
+	s := &Sensor{runner: r, binding: binding}
+	if binding.Prepare != nil {
+		s.prepared = &observation.ObservationBatch{Observations: binding.Prepare(r.Observe(binding.Signals...))}
+	}
+	return s
 }
 
 // Sensor adapts cached observations to the toolkit collection interface.
 type Sensor struct {
-	runner  *Runner
-	binding Binding
+	runner   *Runner
+	prepared *observation.ObservationBatch
+	binding  Binding
 }
 
 func (s *Sensor) Name() string { return s.binding.Name }
@@ -270,6 +303,9 @@ func (s *Sensor) Name() string { return s.binding.Name }
 func (s *Sensor) Category() health.Category { return s.binding.Category }
 
 func (s *Sensor) Measure(context.Context) ([]health.Measurement, error) {
+	if s.prepared != nil {
+		return s.binding.Build(proto.CloneOf(s.prepared).GetObservations()), nil
+	}
 	return s.binding.Build(s.runner.Observe(s.binding.Signals...)), nil
 }
 

@@ -80,3 +80,54 @@ func TestScopeGroupsOnlyEventsWithMessages(t *testing.T) {
 		t.Errorf("event counts = %v, want %v", counts, want)
 	}
 }
+
+// TestScopeGroupKeepsSequenceRange checks that grouping identical lines
+// keeps where the group starts and ends, so a consumer can still place
+// it against another event, such as an Xid 154 logged between its lines.
+func TestScopeGroupKeepsSequenceRange(t *testing.T) {
+	dbe := "NVRM: Xid (PCI:0000:89:00): 48, pid=1, name=app, An uncorrectable double bit error (DBE) has been detected on GPU in the framebuffer at partition 0, subpartition 0."
+	line := func(sequence int64) xid.XidEvent {
+		return xid.XidEvent{PCIAddress: "0000:89:00", XidCode: 48, Message: dbe, Sequence: sequence}
+	}
+	recovery := xid.XidEvent{PCIAddress: "0000:89:00", XidCode: 154, Message: "NVRM: Xid (PCI:0000:89:00): 154, GPU recovery action changed from 0x1 (GPU Reset Required) to 0x0 (None)", Sequence: 2}
+
+	tests := []struct {
+		name               string
+		events             []xid.XidEvent
+		wantCount          int64
+		wantFirst, wantEnd int64
+	}{
+		{"one line", []xid.XidEvent{line(1), recovery}, 1, 1, 0},
+		{"lines on both sides of another event", []xid.XidEvent{line(1), recovery, line(3)}, 2, 1, 3},
+		{"three lines", []xid.XidEvent{line(1), recovery, line(3), line(4)}, 3, 1, 4},
+		{"delivered out of order", []xid.XidEvent{line(5), recovery, line(1)}, 2, 1, 5},
+		{"no positions", []xid.XidEvent{line(0), line(0)}, 2, 0, 0},
+		{"first line has no position", []xid.XidEvent{line(0), line(4), line(2)}, 3, 2, 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			observed := map[string]any{xid.SignalEvents: tt.events}
+			got := xid.XidMeasurement{}.ScopeObservedValues(scope.Request{CheckID: "gpu_xid_48", Observed: observed})[xid.SignalEvents].([]xid.XidEvent)
+			if len(got) != 1 {
+				t.Fatalf("got %d events, want 1: %+v", len(got), got)
+			}
+			e := got[0]
+			if e.Count != tt.wantCount || e.Sequence != tt.wantFirst || e.LastSequence != tt.wantEnd {
+				t.Errorf("count, sequence, last_sequence = %d, %d, %d, want %d, %d, %d",
+					e.Count, e.Sequence, e.LastSequence, tt.wantCount, tt.wantFirst, tt.wantEnd)
+			}
+			// last_sequence is on the wire only for a range of positions.
+			b, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(b, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := wire["last_sequence"]; ok != (tt.wantEnd != 0) {
+				t.Errorf("event JSON = %s, want last_sequence present: %t", b, tt.wantEnd != 0)
+			}
+		})
+	}
+}

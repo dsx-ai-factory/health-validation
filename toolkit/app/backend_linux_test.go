@@ -9,9 +9,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	"github.com/dsx-ai-factory/health-validation/collect"
+	dcgmsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/dcgm"
 	gpusignals "github.com/dsx-ai-factory/health-validation/collect/signals/gpu"
 	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+	"github.com/dsx-ai-factory/health-validation/toolkit/observations"
 )
 
 // The shared NVML sensor offers every NVML signal DCGM does not supply: the
@@ -53,5 +58,68 @@ func TestHostBackendRejectsInvalidDCGMAddress(t *testing.T) {
 	host := newHostBackend().(*nvmlHost)
 	if _, _, _, err := host.dcgm.open(); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
 		t.Fatalf("open() error = %v, want one naming %s", err, envDCGMAddress)
+	}
+}
+
+// Each DCGM metric has exactly one built-in producer, and the metrics only DCGM
+// reads come from the DCGM sensor.
+func TestHostSensorsDeclareDCGMMetrics(t *testing.T) {
+	owners := make(map[string]string)
+	for _, sensor := range newHostBackend().gpuSensors() {
+		for _, id := range sensor.Signals().IDs() {
+			if previous := owners[id]; previous != "" {
+				t.Fatalf("%s declared by both %s and %s", id, previous, sensor.ID())
+			}
+			owners[id] = sensor.ID()
+		}
+	}
+	for _, id := range dcgmsensor.MetricSignals().IDs() {
+		if owners[id] == "" {
+			t.Errorf("no built-in producer for %s", id)
+		}
+	}
+	for _, id := range []string{gpusignals.PCIeReplayCount.ID(), gpusignals.NVLinkEffectiveErrorCount.ID()} {
+		if owners[id] != dcgmsensor.ID {
+			t.Errorf("%s producer = %q, want %q", id, owners[id], dcgmsensor.ID)
+		}
+	}
+}
+
+type dcgmCounterMeasurement struct {
+	GPUID string `json:"gpu_id"`
+	observations.Entity
+	PCIeReplays  int64 `json:"pcie_replays"`
+	NVLinkErrors int64 `json:"nvlink_errors"`
+}
+
+func (dcgmCounterMeasurement) Category() health.Category { return health.GPU }
+func (m dcgmCounterMeasurement) EntityID() string        { return m.GPUID }
+
+// A caller adapter reads DCGM-only counters from the built-in DCGM sensor
+// without registering a sensor of its own.
+func TestGPUAdapterReadsDCGMOnlySignalsFromBuiltinDCGM(t *testing.T) {
+	host := newHostBackend().(*nvmlHost)
+	dcgm := &recordingSensor{id: dcgmsensor.ID, signals: host.dcgm.signals}
+	host.dcgm.open = func() (collect.Sensor, func() error, func() bool, error) {
+		return dcgm, func() error { return nil }, func() bool { return false }, nil
+	}
+	ids := []string{gpusignals.PCIeReplayCount.ID(), gpusignals.NVLinkEffectiveErrorCount.ID()}
+	adapter, err := GPUAdapter[dcgmCounterMeasurement]("dcgm-counters", map[string]string{
+		ids[0]: "pcie_replays",
+		ids[1]: "nvlink_errors",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New().WithCollectAdapters(adapter).collectSensors(time.Second, host.gpuSensors(), nil, nil); err != nil {
+		t.Fatalf("registration: %v", err)
+	}
+	if len(dcgm.selected) != 1 {
+		t.Fatalf("DCGM sensor measured %d times, want once: %v", len(dcgm.selected), dcgm.selected)
+	}
+	requested := slices.Sorted(slices.Values(dcgm.selected[0]))
+	slices.Sort(ids)
+	if !slices.Equal(requested, ids) {
+		t.Fatalf("DCGM sensor was asked for %v, want %v", requested, ids)
 	}
 }

@@ -21,11 +21,11 @@
 //		os.Exit(a.RunAndClose(os.Args[1:], os.Stdout, os.Stderr))
 //	}
 //
-// The GPU, NVLink, node, CPU, Xid, and RDMA link-flap domains come from collect
-// sensors (DCGM and NVML, the host's NVML GPU inventory, sysfs, and the
-// journal); [App.WithCollect] replaces a built-in source by claiming its
-// signals. Custom checks register alongside the built-ins as a pure
-// pass-through: their author-declared classification (Provenance, …) is
+// The GPU, NVLink, node, CPU, Xid, RDMA link-flap, and rdma_topo measurements
+// come from collect sensors (DCGM and NVML, the host's NVML GPU inventory,
+// sysfs, the journal, and rdma_topo); [App.WithCollect] replaces a built-in
+// source by claiming its signals. Custom checks register alongside the
+// built-ins as a pure pass-through: their author-declared classification (Provenance, …) is
 // honored verbatim. Registration fails only on the catalog's own validation
 // or a duplicate ID.
 package app
@@ -37,12 +37,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/google/uuid"
@@ -214,13 +216,18 @@ func (a *App) run(args []string, stdout, stderr io.Writer, closeAfter bool) int 
 	fs := flag.NewFlagSet(a.prog, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	verbose := fs.Bool("verbose", false, "enable debug logging")
+	fs.Usage = func() { printTopLevelHelp(fs, a.prog) }
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
 	a.initLogger(*verbose, stderr)
 
 	command := fs.Args()
-	if len(command) > 0 && command[0] == "serve" {
+	if len(command) == 0 {
+		fs.Usage()
+		return exitError
+	}
+	if command[0] == "serve" {
 		closeAfter = false
 	}
 	return a.dispatch(command, stdout, stderr)
@@ -242,24 +249,62 @@ func (a *App) initLogger(verbose bool, stderr io.Writer) {
 
 // dispatch routes the top-level subcommand.
 func (a *App) dispatch(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage(a.prog))
-		return exitError
+	for _, c := range commands {
+		if c.name == args[0] {
+			return c.run(a, args[1:], stdout, stderr)
+		}
 	}
+	fmt.Fprintf(stderr, "%s: unknown command %q\n%s\n", a.prog, args[0], usage(a.prog))
+	return exitError
+}
 
-	switch args[0] {
-	case "collect":
-		return a.collectCommand(args[1:], stdout, stderr)
-	case "run":
-		return a.runCommand(args[1:], stdout, stderr)
-	case "serve":
-		return a.serveCommand(args[1:], stderr)
-	case "version":
-		return versionCommand(args[1:], stdout, stderr, a.prog)
-	default:
-		fmt.Fprintf(stderr, "%s: unknown command %q\n%s\n", a.prog, args[0], usage(a.prog))
-		return exitError
+// command is a top-level subcommand.
+type command struct {
+	run     func(a *App, args []string, stdout, stderr io.Writer) int
+	name    string
+	summary string
+}
+
+// commands lists the top-level subcommands in the order help shows them.
+// dispatch, usage and the top-level help all read it, so they cannot drift.
+var commands = []command{
+	{
+		name:    "run",
+		summary: "evaluate the health checks once and print the node's verdict",
+		run:     (*App).runCommand,
+	},
+	{
+		name:    "collect",
+		summary: "collect the signals of the checks listed in a config, without evaluating them",
+		run:     (*App).collectCommand,
+	},
+	{
+		name:    "serve",
+		summary: "serve verdicts on request over a local gRPC and HTTP API (experimental)",
+		run:     func(a *App, args []string, _, stderr io.Writer) int { return a.serveCommand(args, stderr) },
+	},
+	{
+		name:    "version",
+		summary: "print version and build information",
+		run: func(a *App, args []string, stdout, stderr io.Writer) int {
+			return versionCommand(args, stdout, stderr, a.prog)
+		},
+	},
+}
+
+// printTopLevelHelp writes the -help output of the global flag set: the
+// subcommands, the global flags and how to get a subcommand's flags.
+func printTopLevelHelp(fs *flag.FlagSet, prog string) {
+	w := fs.Output()
+	fmt.Fprintf(w, "%s\n\nCommands:\n", usage(prog))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, c := range commands {
+		fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.summary)
 	}
+	tw.Flush()
+	fmt.Fprintln(w, "\nGlobal flags (before the command):")
+	fs.PrintDefaults()
+	fmt.Fprintf(w, "\nRun '%s <command> -help' for the command's flags.\n", prog)
 }
 
 // runCommand parses `run` flags, builds the catalog (applying any config
@@ -325,7 +370,7 @@ func (a *App) sensors(cycle *collect.Cycle, required requiredSignals, xidJournal
 }
 
 func (a *App) sensorsContext(ctx context.Context, cycle *collect.Cycle, required requiredSignals, xidJournal collect.Sensor) ([]toolkit.Sensor, error) {
-	builtinSources, builtinAdapters := a.builtinCollect(cycle)
+	builtinSources, builtinAdapters := a.builtinCollect(ctx, cycle)
 	if xidJournal != nil {
 		for i, source := range builtinSources {
 			if source.ID() == xidsensor.ID {
@@ -442,17 +487,62 @@ func (a *App) resolveNodeID(value string, supplied bool) (string, error) {
 
 // usage returns the one-line usage banner for the given program name.
 func usage(prog string) string {
-	return "usage: " + prog + " <collect|run|serve|version> [flags]"
+	names := make([]string, len(commands))
+	for i, c := range commands {
+		names[i] = c.name
+	}
+	return "usage: " + prog + " [global flags] <" + strings.Join(names, "|") + "> [flags]"
 }
 
 func registerXidTimeFlags(fs *flag.FlagSet) {
-	fs.Var(new(xidFromFlag), "xid-from", "read Xid entries strictly after Unix seconds; repeat PCI_ADDRESS=SECONDS for per-GPU bounds")
-	fs.Int64("xid-to", 0, "read Xid journal entries at or before this Unix timestamp in seconds (positive; optional)")
+	fs.Var(new(xidFromFlag), "xid-from", "read Xid entries strictly after this Unix time in seconds, with up to 6 decimal places; repeat PCI_ADDRESS=SECONDS for per-GPU bounds")
+	fs.Var(new(xidToFlag), "xid-to", "read Xid journal entries at or before this Unix time in seconds, with up to 6 decimal places (positive; optional)")
+}
+
+// parseUnixSeconds reads Unix seconds with up to six decimal places, the
+// journal's microsecond precision. A finer fraction is an error, not rounded.
+func parseUnixSeconds(value string) (time.Time, error) {
+	whole, fraction, hasFraction := strings.Cut(value, ".")
+	seconds, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	const limit = math.MaxInt64/int64(time.Second/time.Microsecond) - 1
+	if seconds > limit || seconds < -limit {
+		return time.Time{}, fmt.Errorf("%q is out of range", value)
+	}
+	micros := seconds * int64(time.Second/time.Microsecond)
+	if hasFraction {
+		if fraction == "" || len(fraction) > 6 || strings.Trim(fraction, "0123456789") != "" {
+			return time.Time{}, fmt.Errorf("%q must have at most six decimal places (microseconds)", value)
+		}
+		part, _ := strconv.ParseInt(fraction+strings.Repeat("0", 6-len(fraction)), 10, 64)
+		if strings.HasPrefix(whole, "-") {
+			part = -part
+		}
+		micros += part
+	}
+	return time.UnixMicro(micros), nil
+}
+
+type xidToFlag struct {
+	to *time.Time
+}
+
+func (f *xidToFlag) String() string { return "" }
+
+func (f *xidToFlag) Set(value string) error {
+	to, err := parseUnixSeconds(value)
+	if err != nil {
+		return fmt.Errorf("--xid-to requires Unix seconds: %w", err)
+	}
+	f.to = &to
+	return nil
 }
 
 type xidFromFlag struct {
-	from    *int64
-	gpuFrom map[string]int64
+	from    *time.Time
+	gpuFrom map[string]time.Time
 }
 
 func (f *xidFromFlag) String() string { return "" }
@@ -462,7 +552,7 @@ func (f *xidFromFlag) Set(value string) error {
 	if !perGPU {
 		raw = value
 	}
-	timestamp, err := strconv.ParseInt(raw, 10, 64)
+	timestamp, err := parseUnixSeconds(raw)
 	if err != nil {
 		return fmt.Errorf("--xid-from requires Unix seconds or PCI_ADDRESS=SECONDS: %w", err)
 	}
@@ -477,7 +567,7 @@ func (f *xidFromFlag) Set(value string) error {
 		return fmt.Errorf("--xid-from requires a GPU PCI address before '='")
 	}
 	if f.gpuFrom == nil {
-		f.gpuFrom = make(map[string]int64)
+		f.gpuFrom = make(map[string]time.Time)
 	}
 	if _, exists := f.gpuFrom[address]; exists {
 		return fmt.Errorf("--xid-from: duplicate GPU PCI address %q", address)
@@ -488,14 +578,8 @@ func (f *xidFromFlag) Set(value string) error {
 
 func xidJournalFromFlags(fs *flag.FlagSet) (collect.Sensor, error) {
 	from := fs.Lookup("xid-from").Value.(*xidFromFlag)
-	var to *int64
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "xid-to" {
-			value := f.Value.(flag.Getter).Get().(int64)
-			to = &value
-		}
-	})
-	sensor, err := xidsensor.NewWithTimeRanges(nil, from.from, to, from.gpuFrom)
+	to := fs.Lookup("xid-to").Value.(*xidToFlag)
+	sensor, err := xidsensor.NewWithTimeRanges(nil, from.from, to.to, from.gpuFrom)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --xid-from/--xid-to bounds: %w", err)
 	}

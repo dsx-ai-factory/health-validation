@@ -95,6 +95,10 @@ not promises to fix a reported problem:
 - Maintainers aim to set priority on new bug issues within **7 calendar days**.
   Acknowledging the report, requesting details, or confirming a defect may
   happen in that window; those actions do not replace setting priority.
+- When maintainers need more information to act on an issue, they add the
+  `waiting on author` label. If the reporter has not commented within 30 days,
+  the issue is closed automatically. A comment from the reporter removes the
+  label and reopens an issue that was closed this way.
 - Pull requests aim to receive an initial response within **5 business days**.
   An initial response is not necessarily a full review.
 - Unanswered questions, documentation requests, and feature proposals are
@@ -148,12 +152,11 @@ receiving a separate three-month tail.
 
 | Release line | Stage |
 | --- | --- |
-| `catalog/v0.3.x` and `toolkit/v0.3.x` | Current |
-| `catalog/v0.2.x` and `toolkit/v0.2.x` | Maintenance |
+| `v0.4.x` | Current |
+| `catalog/v0.3.x` and `toolkit/v0.3.x` | Maintenance |
 
-The `v0.1.x` lines are EOL. These lines predate the single-module layout and
-were tagged per module; the first `vX.Y.Z` release replaces this table with
-single-tag lines.
+The `v0.2.x` and `v0.1.x` lines are EOL. The `v0.3.x` and earlier lines predate
+the single-module layout and were tagged per module.
 
 Every version of the per-module `catalog`, `collect`, and `toolkit` modules is
 retracted in favor of the root module. Builds that pin one keep working, but

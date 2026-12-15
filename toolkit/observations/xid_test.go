@@ -91,6 +91,35 @@ func TestToMeasurementsSplitsXidPerGPU(t *testing.T) {
 	}
 }
 
+func TestToMeasurementsXidLinkSeverity(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		fatal, linkFatal, legacy bool
+	}{
+		{name: "link fatal", linkFatal: true},
+		{name: "nonfatal"},
+		{name: "legacy gpu fatal", fatal: true, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := append(journalXid("a", 149, "0000:01:00"),
+				journalValue(xidsignals.NVLink5SubComponent, "a", stringValue("NETIR_LINK_DOWN")),
+				journalValue(xidsignals.NVLink5Link, "a", intValue(2)),
+				journalValue(xidsignals.NVLink5Fatal, "a", boolValue(tc.fatal)))
+			if !tc.legacy {
+				event = append(event, journalValue(xidsignals.NVLink5LinkFatal, "a", boolValue(tc.linkFatal)))
+			}
+			got := xidMeasurements(t, ToMeasurements(journalBatch(event)))
+			if len(got) != 1 || len(got[0].Events) != 1 {
+				t.Fatalf("unexpected measurements: %+v", got)
+			}
+			detail := got[0].Events[0].NVLink5
+			if detail == nil || detail.LinkFatal != tc.linkFatal || detail.Fatal != tc.fatal || (got[0].FatalXidCounts[149] == 1) != tc.fatal {
+				t.Fatalf("unexpected severity: detail=%+v fatal counts=%v", detail, got[0].FatalXidCounts)
+			}
+		})
+	}
+}
+
 func TestToMeasurementsXidNormalizesAddressSpelling(t *testing.T) {
 	batch := journalBatch(journalXid("a", 48, "00000000:C1:00"), journalXid("b", 48, "0000:c1:00.0"))
 	got := summarize(t, ToMeasurements(batch))
