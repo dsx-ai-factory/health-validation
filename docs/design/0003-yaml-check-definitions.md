@@ -23,8 +23,8 @@ and check ID namespaces to the file format, operator overrides, signal exposure
 and packs, and on the order in
 [Suggested shape and phasing](#suggested-shape-and-phasing).
 
-A spike informed the design. Each decision section says what is decided and what
-is still open. Counts and code references are as of `main` at `13ae34a9`.
+A spike informed the design ([Implementation](#implementation)). Each decision
+section says what is decided and what is still open. Counts and code references are as of `main` at `13ae34a9`.
 
 ## Feasibility
 
@@ -1728,9 +1728,13 @@ References:
 
 ## Implementation
 
-Nothing is implemented. The spike that informed this design loads check files
-in [`catalog/checkfile`](../../catalog/checkfile) and wires them into the CLI
-in [`toolkit/app/checkfiles.go`](../../toolkit/app/checkfiles.go). It is
-evidence for the design, not code proposed for merge. Implementation follows
+Nothing is implemented. The spike that informed this design is on the
+`spike/yaml-check-definitions` branch. It loads check files in
+[`catalog/checkfile`](https://github.com/dsx-ai-factory/health-validation/tree/spike/yaml-check-definitions/catalog/checkfile)
+and wires them into the CLI in
+[`toolkit/app/checkfiles.go`](https://github.com/dsx-ai-factory/health-validation/blob/spike/yaml-check-definitions/toolkit/app/checkfiles.go).
+The tests this document names, such as `TestBuiltinChecksRoundTrip` and
+`TestProvenance`, are there too. It is evidence for the design, not code
+proposed for merge. Implementation follows
 [Suggested shape and phasing](#suggested-shape-and-phasing), starting with
 #272.
