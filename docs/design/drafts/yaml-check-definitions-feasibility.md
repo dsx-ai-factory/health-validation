@@ -259,7 +259,9 @@ the source pack and version on each verdict for audit, CEL cost limits (H3), and
 yaml.v3's alias expansion limits for hostile input. Decided: four controls
 ship with the loader (robustness limits, a digest on the verdict, a
 permissions check and an optional digest pin), and signatures wait. See
-[Decision: trust and integrity](#decision-trust-and-integrity).
+[Decision: trust and integrity](#decision-trust-and-integrity). Each file
+check's verdict records its pack, version, file and digest; see
+[Decision: packs](#decision-packs).
 
 ### H11. Checks reach only a fraction of what collect reads
 
@@ -717,7 +719,7 @@ asks for it; a follow-up if both camps appear).
 
 Decided: option C, a required publisher namespace for every check that is not
 built in, with `.` as the separator. Expands H7. The spike's loader enforces
-it; two smaller points are still open (below).
+it; one smaller point is still open (below).
 
 ### Today
 
@@ -780,10 +782,11 @@ As implemented in the spike (`checkfile.SplitID`, `TestCheckIDNamespace`):
   digits and inner hyphens (`acme-corp`); the name is lowercase snake_case; at
   most one separator; at most 63 characters, the length of a Kubernetes label
   value (the longest built-in is 56).
-- **One namespace per file.** A file declares `metadata.namespace`, and every
-  check ID in it must be `<namespace>.<name>`. The full ID is written on each
-  check, so the file, the verdict, the config and the metrics all show the same
-  string. Several files may share a namespace.
+- **One namespace per document.** A document declares `metadata.namespace`,
+  and every check ID in it must be `<namespace>.<name>`. The full ID is written
+  on each check, so the file, the verdict, the config and the metrics all show
+  the same string. Several files may share a namespace
+  ([packs decision](#one-namespace-per-document)).
 - **Unqualified means built-in.** Only a trusted source (the binary's embedded
   files) may omit the namespace. `TestBuiltinIDsAreUnqualified` keeps every
   built-in unqualified, and the round-trip parity test now also runs the
@@ -864,8 +867,6 @@ What follows from it:
 
 1. **Go path.** Recommend the namespace until 1.0, or require it now, while
    pre-1.0 breaks are cheap.
-2. **One namespace per file.** The spike's rule. Relax it only if a real pack
-   needs several.
 
 ## Decision: measurements and signals
 
@@ -1326,8 +1327,8 @@ The loader ships four controls (P1):
    (built into v3.0.1).
 2. **A digest on the verdict.** The loader hashes each file, and the verdict
    records the hash with the check's source, so drift shows fleet-wide from
-   verdicts alone. The shape of the source on the verdict is one of the open
-   pack questions.
+   verdicts alone. It travels in the verdict's `source`
+   ([packs decision](#source-on-the-verdict)).
 3. **A permissions check**, like sshd's `StrictModes`. A check file or
    directory that is group- or world-writable, or owned by a user other than
    root or the running user, is an error when running as root and a warning
@@ -1352,6 +1353,74 @@ are enough. When signatures come:
   Sigstore/cosign (keyless identities and a transparency log, verifiable
   offline from a bundle, but a large dependency tree in `SHIPPED_MODULES.txt`
   and `NOTICE`). Neither is a dependency today.
+
+## Decision: packs
+
+Decided: verdicts record where a file check came from, packs carry a version,
+threshold presets stay in the operator's config for now, `--checks` and
+`check_files:` accept directories, and the namespace rule is one per document.
+Design only.
+
+Today a file holds one or more YAML documents, each with
+`metadata: {name, namespace, description}` and no version. `--checks` and
+`check_files:` take files only, and a verdict does not say which file or pack a
+check came from; `catalog_version` is the binary's module version.
+
+### Source on the verdict
+
+- Check files gain `metadata.version`, a string (semver recommended).
+- Each check verdict gains an optional `source` object:
+  `{pack, version, file, sha256}`. `pack` and `version` come from the
+  document's metadata, `file` is the path as given in the config or flag, and
+  `sha256` is the file's digest ([integrity](#integrity), control 2), the value
+  to compare across a fleet. Built-ins leave it out; `catalog_version`
+  identifies them.
+- The change is additive but still bumps the verdict schema to 0.8, since
+  before 1.0 every contract change bumps the minor version. The proto, the
+  converter in `toolkit/verdictproto` and `node-verdict.schema.json` change
+  with it. The override audit's journal record gains the same fields.
+- Metrics stay as they are: the namespace in `check_id` already groups by
+  publisher.
+
+### Threshold presets
+
+A pack does not ship threshold values for built-in checks. Presets live in the
+operator's config, so every tuned value in the audit was set by the operator;
+a pack can document the values it recommends.
+
+If a real need appears (a vendor's chassis profile, say), add a narrow
+`kind: Profile` with the config's `checks:` shape, as AICR does with its
+owner-allowlisted overlay. It would layer under the operator's config (the
+operator wins), keep the same governance (FIXED rejected, bounds enforced),
+and be audited with its source; two profiles setting the same threshold would
+be an error. The config mirroring the check file
+([config layout](#config-layout)) makes it cheap to add later. Rejected:
+`overrides:` inside check files, which mixes two kinds in one file.
+
+### Loading directories
+
+`--checks` and `check_files:` accept a directory as well as a file:
+
+- Non-recursive; only `*.yaml` and `*.yml`; read in sorted order through
+  `os.OpenRoot`, with the [permissions check](#integrity) applied to the
+  directory too.
+- Entries whose names start with `.` are skipped. A Kubernetes ConfigMap mount
+  holds a `..data` symlink and timestamped directories beside the files, which
+  would otherwise be read twice. Those links stay inside the root, so
+  `os.OpenRoot` allows them.
+- Order does not change results: duplicate IDs are an error and nothing
+  replaces anything, so order only decides which error is reported first.
+- A missing directory is an error, the usual sign of a failed mount. An empty
+  one loads nothing and logs a warning.
+- Digest pins name files, not directories.
+
+### One namespace per document
+
+A document's metadata (pack, namespace, version) applies to every check in it,
+so every check ID in a document carries the document's namespace. The spike
+enforces this per document, not per file: a file with several documents is
+several files concatenated. With directories loading, the difference does not
+matter in practice.
 
 ## Override and layering: what AICR does
 
@@ -1425,7 +1494,8 @@ What that suggests here:
    thresholds and action overrides (see
    [Decision: operator overrides (#272)](#decision-operator-overrides-272)). A
    pack that wants to ship tuned defaults for built-ins would be a separate,
-   narrower kind (a threshold profile), not a check file.
+   narrower kind (a threshold profile), not a check file; deferred until
+   someone needs it ([packs decision](#threshold-presets)).
 4. Fail closed on `apiVersion`/`kind` on every entry point, strict decoding for
    every kind, all files staged and registered only if all pass.
 5. Add a `checks validate` (lint) command that collects all diagnostics with
@@ -1448,8 +1518,11 @@ What that suggests here:
    JSON Schema with a frozen baseline; strict decoding with enums in any case;
    safe defaults with `nvidia` and `community` reserved (H1) and the four
    integrity controls (H10, [decision](#decision-trust-and-integrity)),
-   load-time coverage in the app and typed CEL (H4), `--checks` (files or directories, repeatable),
-   `check_files:` in config, [namespaced IDs](#decision-check-id-namespace)
+   load-time coverage in the app and typed CEL (H4), `--checks` and
+   `check_files:` taking files or directories
+   ([packs decision](#decision-packs)), `metadata.version` and a `source` on
+   each file check's verdict (verdict schema 0.8),
+   [namespaced IDs](#decision-check-id-namespace)
    (H7), and `health-validation checks lint|list`. Rename every catalog signal
    ([signal names](#signal-names)) before files ship. Keep the round-trip test,
    through the converters, as a parity gate over every built-in, and record "no
@@ -1476,10 +1549,10 @@ What that suggests here:
    option C of the [decision](#decision-where-built-in-checks-live). The factory
    functions become wrappers or go (H9). Choose X1, X2 or X3 for Xid and DCGM
    health then.
-5. **Packs (P5).** Pack metadata on verdicts, override profiles, and
-   `SignalSet`s for consumers' own sensors. Signatures mapped to namespaces
-   once a pack crosses an organization boundary or `community` needs proof
-   ([decision](#decision-trust-and-integrity)).
+5. **Packs (P5).** `SignalSet`s for consumers' own sensors. On demand: a
+   threshold profile kind ([decision](#threshold-presets)), and signatures
+   mapped to namespaces once a pack crosses an organization boundary or
+   `community` needs proof ([decision](#decision-trust-and-integrity)).
 
 **Before 1.0.** These cannot change afterwards without a major release, so they
 land first: the signal rename, typed CEL, the check ID grammar, removal of the
@@ -1497,8 +1570,3 @@ config's flat layout, and the first stable schema version (`v1`).
   [Decision: measurements and signals](#decision-measurements-and-signals).
 - Whether collection-failure actions can be overridden. See
   [Decision: operator overrides (#272)](#decision-operator-overrides-272).
-- Should a pack be able to ship threshold presets for built-in checks, or only
-  new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
-  overlay kind.)
-- Load directories (`--checks dir/`) as AICR's `--data` does, or only named
-  files?
