@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"google.golang.org/protobuf/encoding/protojson"
 
 	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
 
@@ -268,4 +271,56 @@ func TestNextRunFindsTimedOutReadBusy(t *testing.T) {
 	if v := run(exitOK); v.OverallSeverity != health.Pass {
 		t.Errorf("run 3 severity = %s, want PASS", v.OverallSeverity)
 	}
+}
+
+// collect reads the architecture under the collection cycle: a hung discovery
+// is recorded as a timeout instead of blocking the command, and the node GPU
+// count reuses the snapshot.
+func TestCollectBoundsArchitectureDiscovery(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(config, []byte("collection_timeout_seconds: 1\nchecks:\n  gpu_count: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	collectArchitecture := func(t *testing.T, inventory *gpuinventory.Inventory) *observation.Observation {
+		t.Helper()
+		a := cadenceRunApp()
+		a.host = sharedInventoryHost{fakeHost: fakeHost{b: spyBackend{called: new(bool)}}, inventory: inventory}
+		var stdout, stderr bytes.Buffer
+		if code := a.Run([]string{"collect", "--node-id", testNodeID, "--config", config}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("collect exit = %d; stderr = %q", code, stderr.String())
+		}
+		var batch observation.ObservationBatch
+		if err := protojson.Unmarshal(stdout.Bytes(), &batch); err != nil {
+			t.Fatal(err)
+		}
+		for _, current := range batch.GetObservations() {
+			if current.GetSignalId() == architectureSignal {
+				return current
+			}
+		}
+		t.Fatalf("batch has no %s observation:\n%s", architectureSignal, stdout.String())
+		return nil
+	}
+
+	t.Run("shares one inventory read", func(t *testing.T) {
+		var reads atomic.Int32
+		recorded := collectArchitecture(t, gpuinventory.New(func() (gpuinventory.Reader, error) { return countingReader{reads: &reads}, nil }))
+		if got := recorded.GetValue().GetStringValue(); got != "GB200" {
+			t.Errorf("architecture = %q, want GB200", got)
+		}
+		if n := reads.Load(); n != 1 {
+			t.Errorf("inventory reads = %d, want 1", n)
+		}
+	})
+	t.Run("hung discovery times out", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		recorded := collectArchitecture(t, gpuinventory.New(func() (gpuinventory.Reader, error) {
+			<-release
+			return nil, errors.New("released")
+		}))
+		if got := recorded.GetCollectionError().GetCategory(); got != observation.CollectionErrorCategoryTimeout {
+			t.Errorf("architecture = %v, want a timeout collection error", recorded)
+		}
+	})
 }

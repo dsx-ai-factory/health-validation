@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -819,9 +820,17 @@ func (a *App) evaluateCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	// An architecture no check declares, a typo or "unknown", would skip
+	// every scoped check and the node would read healthy.
+	if declared := declaredArchitectures(cat); supplied["architecture"] && !slices.Contains(declared, recordedArch) {
+		fmt.Fprintf(stderr, "%s: --architecture %q is not declared by any registered check; use one of %s\n",
+			a.prog, recordedArch, strings.Join(declared, ", "))
+		return exitError
+	}
 	if archErr != nil {
 		return writeVerdict(discoveryFailureVerdict(archErr, false), a.prog, recordedNodeID, stdout, stderr)
 	}
+	warnUnknownArchitecture(slog.Default(), recordedArch, nil)
 	measurements := observations.ToMeasurements(batch.GetObservations())
 	if len(measurements) == 0 {
 		fmt.Fprintf(stderr, "%s: batch contains no supported health signals\n", a.prog)
@@ -833,6 +842,23 @@ func (a *App) evaluateCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	return writeVerdict(verdict, a.prog, recordedNodeID, stdout, stderr)
+}
+
+// declaredArchitectures lists the architectures cat's checks, custom ones
+// included, are scoped to or set thresholds for.
+func declaredArchitectures(cat *catalog.Catalog) []string {
+	seen := make(map[string]bool)
+	for _, check := range cat.List(catalog.Filter{}) {
+		for _, arch := range check.Architectures {
+			seen[arch] = true
+		}
+		for _, threshold := range check.Thresholds {
+			for arch := range threshold.PerArchitecture {
+				seen[arch] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // batchContext reads the captured node and architecture, rejecting mixed nodes.

@@ -50,7 +50,9 @@ func TestEvaluateObservationBatches(t *testing.T) {
 		}
 	}
 	write(t, config, []byte("checks:\n  gpu_count: {}\n  cpu_count: {}\n"))
-	a := cadenceRunApp().WithChecks(customCheck())
+	scoped := customCheck()
+	scoped.ID, scoped.Architectures = "test_scoped_check", []string{"TEST-ARCH"}
+	a := cadenceRunApp().WithChecks(customCheck(), scoped)
 	var stdout, stderr bytes.Buffer
 	if code := a.Run([]string{"collect", "--node-id", testNodeID, "--config", config}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("collect exit = %d: %s", code, stderr.String())
@@ -162,6 +164,26 @@ func TestEvaluateObservationBatches(t *testing.T) {
 		save(t, old)
 		evaluate(t, exitError)
 		evaluate(t, exitOK, "--architecture", "GB200")
+	})
+	t.Run("supplied architecture must be one a check declares", func(t *testing.T) {
+		old := proto.Clone(&batch).(*observation.ObservationBatch)
+		old.Observations = slices.DeleteFunc(old.Observations, func(current *observation.Observation) bool { return current.SignalId == "node.architecture" })
+		for _, current := range old.Observations {
+			if current.SignalId == "node.gpu_count" {
+				current.Outcome = &observation.Observation_Value{Value: &observation.Value{Kind: &observation.Value_IntValue{IntValue: 3}}}
+			}
+		}
+		save(t, old)
+		if check(t, evaluate(t, exitUnhealthy, "--architecture", "GB200"), "gpu_count").Severity != health.Critical {
+			t.Fatal("missing GPU not reported")
+		}
+		// Either would skip every scoped check and pass the node.
+		for _, undeclared := range []string{"GB20O", "gb200", "GB200,GB300", gpuinventory.ArchitectureUnknown} {
+			evaluate(t, exitError, "--architecture", undeclared)
+		}
+		if result := check(t, evaluate(t, exitOK, "--architecture", "TEST-ARCH"), "test_scoped_check"); result.Severity != health.Pass || result.Skipped {
+			t.Fatalf("custom architecture: %+v", result)
+		}
 	})
 	t.Run("invalid input never emits a verdict", func(t *testing.T) {
 		for _, data := range [][]byte{[]byte("{"), []byte("{}"), []byte("{\"unknown\":1}"), append(slices.Clone(original), []byte("\n{}")...)} {
