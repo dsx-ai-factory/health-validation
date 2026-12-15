@@ -221,8 +221,9 @@ schema and any exporter must keep `value: []` distinct from no `value`.
 lets the later of two same-named files win silently and regrets it). But a
 built-in that NVIDIA adds later can then take an ID a deployed file already
 uses, and after the upgrade every node carrying that file fails to start.
-Decided: files namespace their IDs (`acme.gpu_clock_floor`) and built-ins never
-do. See [Decision: check ID namespace](#decision-check-id-namespace).
+Decided: files and Go extensions namespace their IDs (`acme.gpu_clock_floor`)
+and built-ins never do. See
+[Decision: check ID namespace](#decision-check-id-namespace).
 
 ### H8. Signal reference for authors
 
@@ -700,9 +701,9 @@ pack tests should make rare.
   such as `fix_check_definition`). It is an unqualified NVIDIA action, which
   fits the [proposed naming rule](#remediation-action-names-proposed).
 - **Not a rule's verdict.** The engine produces it, not a rule, so #272's
-  severity-keyed action overrides do not reach it. It follows whatever is
-  decided for collection-failure actions, the open item under
-  [operator overrides](#decision-operator-overrides-272).
+  severity-keyed action overrides do not reach it. Like collection-failure
+  actions, it is not overridable for now
+  ([operator overrides](#collection-failure-actions)).
 - **Grouping by author.** The metric's `check_id` attribute carries the
   namespace (`acme.…`), so a fleet dashboard groups evaluation failures by pack
   author without a new attribute.
@@ -719,7 +720,8 @@ asks for it; a follow-up if both camps appear).
 
 Decided: option C, a required publisher namespace for every check that is not
 built in, with `.` as the separator. Expands H7. The spike's loader enforces
-it; one smaller point is still open (below).
+it. Checks added from Go must use a namespace too
+([below](#checks-added-from-go)).
 
 ### Today
 
@@ -863,10 +865,26 @@ What follows from it:
 - Docs write a check ID in config paths as a quoted key
   (`checks."acme.gpu_clock_floor"`) where it would otherwise read as nesting.
 
-### Still open
+### Checks added from Go
 
-1. **Go path.** Recommend the namespace until 1.0, or require it now, while
-   pre-1.0 breaks are cheap.
+Decided: `Catalog.Register` accepts an unqualified ID only if it is a built-in
+check's ID, so "unqualified means built-in" holds for Go as well as files.
+
+- Without it, a consumer's unqualified Go check (`gpu_ecc_errors`) and a later
+  built-in with the same ID collide at startup after an upgrade. That is loud,
+  but the fix renames the consumer's check, breaking their config keys,
+  dashboards and audit history.
+- Enforcing it in `Register` covers every seam: `App.WithChecks` and direct
+  `Register` calls alike. Building a `NewEmpty` catalog from chosen built-ins
+  (`agentkit/examples/scan-one-off-evaluate`) keeps working, since those IDs
+  are built-in. The check is a lookup in the built-in ID set, not logic keyed
+  on a particular check ID.
+- Cost: about 70 unqualified test IDs across about 40 test files move to a
+  `test.` namespace, and a breaking-change changelog entry, before 1.0 while
+  breaks are cheap. Design only; the spike enforces namespaces for files only.
+
+Rejected: recommending the namespace without requiring it (the risk stays), and
+requiring it only at `App.WithChecks` (direct `Register` callers stay open).
 
 ## Decision: measurements and signals
 
@@ -1167,7 +1185,9 @@ overrides of the operational state and ordered remediation actions. Decided
 here: an action override replaces the actions of all of a check's rules, check
 authors cannot lock their actions, an override cannot drain on WARNING or INFO,
 and the override is keyed by severity (agreed at first glance; confirm when
-#272 is designed). Design only; the spike has no code for it.
+#272 is designed). Collection-failure actions are not overridable for now
+([below](#collection-failure-actions)). Design only; the spike has no code
+for it.
 
 ### What #272 settled
 
@@ -1276,12 +1296,26 @@ list of strings.
 #272 does not depend on check files, so it lands first. Take its config shapes
 from the shared schema so check files reuse them later.
 
-### Still open
+### Collection-failure actions
 
-1. **Collection-failure actions.** Whether operators need to change them; if
-   so, through a separate setting for the whole node. The evaluation-error
-   verdict follows the same answer
-   ([error isolation](#decision-per-check-error-isolation)).
+Decided: not overridable for now. A check whose signals could not be collected
+reports UNKNOWN with `drain` and `check_collection`, or `retry_collection` for
+a timeout. The engine produces that verdict, not a rule, so severity-keyed
+overrides do not reach it, and neither does the evaluation-error verdict
+([error isolation](#decision-per-check-error-isolation)).
+
+- The verdict already tells downstream that this is not a hardware fault;
+  that is what `check_collection` and `retry_collection` are for. A downstream
+  system that does not want to drain on collection failures (a DCGM hostengine
+  down across a fleet makes every DCGM-backed GPU check recommend drain) can
+  act on them. NVHV emits verdicts and downstream decides, and the fail-closed
+  stance stays.
+- If an operator asks, add one node-wide config setting (for example
+  `collection_failure: {operational_state: monitor}`), audited like any other
+  override, which the evaluation-error verdict follows too.
+
+Rejected: letting severity-keyed overrides reach these verdicts, which would
+conflate a rule's UNKNOWN with a collection failure.
 
 ## Decision: trust and integrity
 
@@ -1522,8 +1556,9 @@ What that suggests here:
    `check_files:` taking files or directories
    ([packs decision](#decision-packs)), `metadata.version` and a `source` on
    each file check's verdict (verdict schema 0.8),
-   [namespaced IDs](#decision-check-id-namespace)
-   (H7), and `health-validation checks lint|list`. Rename every catalog signal
+   [namespaced IDs](#decision-check-id-namespace) (H7) with `Register`
+   accepting unqualified IDs only for built-ins, and
+   `health-validation checks lint|list`. Rename every catalog signal
    ([signal names](#signal-names)) before files ship. Keep the round-trip test,
    through the converters, as a parity gate over every built-in, and record "no
    Go logic keyed on a check ID" as a convention in `AGENTS.md`
@@ -1555,18 +1590,15 @@ What that suggests here:
    `community` needs proof ([decision](#decision-trust-and-integrity)).
 
 **Before 1.0.** These cannot change afterwards without a major release, so they
-land first: the signal rename, typed CEL, the check ID grammar, removal of the
-config's flat layout, and the first stable schema version (`v1`).
+land first: the signal rename, typed CEL, the check ID grammar and namespaces
+for Go checks, removal of the config's flat layout, and the first stable schema
+version (`v1`).
 
 ## Open questions
 
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
-- Whether Go extensions must use a namespace. See
-  [Decision: check ID namespace](#decision-check-id-namespace).
 - Namespacing signals that consumers expose, narrowing the `collect`
   subcommand, and pstate's naming. See
   [Decision: measurements and signals](#decision-measurements-and-signals).
-- Whether collection-failure actions can be overridden. See
-  [Decision: operator overrides (#272)](#decision-operator-overrides-272).
