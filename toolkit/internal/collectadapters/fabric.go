@@ -60,7 +60,7 @@ var portFieldNames = map[string]string{
 	infiniband.SignalIBLinkLayer:     "link layer",
 }
 
-// fabricLinkLayers are the link layers a compute-fabric port may report.
+// fabricLinkLayers are the link layers an east/west port may report.
 var fabricLinkLayers = []string{"InfiniBand", "Ethernet"}
 
 // deviceIdentity is what the sysfs source reported about one HCA.

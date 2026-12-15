@@ -70,7 +70,7 @@ var fabricMeasurementSignals = []string{
 // The returned slice is a copy.
 func FabricMeasurementSignals() []string { return slices.Clone(fabricMeasurementSignals) }
 
-// FabricMeasurement describes the node's east/west compute-fabric ports:
+// FabricMeasurement describes the node's east/west ports:
 // which were classified east/west and why (see [ClassifyDevice]), their
 // link layers, states and rates, and the active bandwidth in total and per
 // GPU. It is node-wide, so it carries no entity identity.

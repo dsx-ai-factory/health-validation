@@ -12,15 +12,15 @@ import (
 type DeviceRole int
 
 const (
-	// RoleExcluded means the device is outside the compute fabric or could not be identified.
+	// RoleExcluded means the device is outside the east/west fabric or could not be identified.
 	RoleExcluded DeviceRole = iota
-	// RoleEastWest is a ConnectX port on the compute fabric.
+	// RoleEastWest is a ConnectX port on the east/west fabric.
 	RoleEastWest
 	// RoleVirtualFunction is an SR-IOV VF: another view of a physical
 	// function's link, not a link of its own.
 	RoleVirtualFunction
 	// RoleBoardUnknown is a ConnectX-7 or ConnectX-8 with no PSID to say
-	// whether it is on the compute fabric.
+	// whether it is on the east/west fabric.
 	RoleBoardUnknown
 )
 
@@ -36,7 +36,7 @@ func ClassifyDevice(boardID, hcaType string) (DeviceRole, string) {
 			return RoleBoardUnknown, "board_id unknown for hca_type " + hcaType
 		}
 		if strings.HasPrefix(boardID, "MT_") || strings.HasPrefix(boardID, "NVD") {
-			return RoleEastWest, "ConnectX compute-fabric board (PSID " + boardID + ")"
+			return RoleEastWest, "ConnectX east/west board (PSID " + boardID + ")"
 		}
 		return RoleExcluded, "north/south ConnectX board (PSID " + boardID + ")"
 	case "MT4133":

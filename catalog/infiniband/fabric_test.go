@@ -111,7 +111,7 @@ func TestFabricPorts_DownRail(t *testing.T) {
 // link points at the port, cable and switch, and a port with its link up
 // points at the subnet manager.
 func TestFabricPorts_GuidanceFollowsThePhysicalLink(t *testing.T) {
-	const noLink, noSM = "cable", "subnet manager"
+	const noLink, noSM, badState = "enabled and connected", "problem with the subnet manager", "driver state"
 	set := func(m infiniband.FabricMeasurement, port, state, physical string) infiniband.FabricMeasurement {
 		m = down(m, port)
 		m.PortStates[port], m.PortPhysicalStates[port] = state, physical
@@ -129,6 +129,8 @@ func TestFabricPorts_GuidanceFollowsThePhysicalLink(t *testing.T) {
 		{name: "INIT while polling", m: set(healthyFabric(), "mlx5_3/1", "INIT", "Polling"), want: []string{noLink}},
 		{name: "INIT with link up", m: set(healthyFabric(), "mlx5_3/1", "INIT", "LinkUp"), want: []string{noSM}},
 		{name: "ARMED with link up", m: set(healthyFabric(), "mlx5_3/1", "ARMED", "LinkUp"), want: []string{noSM}},
+		{name: "DOWN with link up", m: set(healthyFabric(), "mlx5_3/1", "DOWN", "LinkUp"), want: []string{badState}},
+		{name: "ACTIVE_DEFER with link up", m: set(healthyFabric(), "mlx5_3/1", "ACTIVE_DEFER", "LinkUp"), want: []string{badState}},
 		{name: "one of each", m: set(set(healthyFabric(), "mlx5_3/1", "DOWN", "Polling"), "mlx5_4/1", "INIT", "LinkUp"), want: []string{noLink, noSM}},
 		// A measurement built without the per-port states still fails.
 		{name: "state not recorded", m: unrecorded, want: []string{noLink}},
