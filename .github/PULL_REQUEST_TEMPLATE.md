@@ -8,7 +8,7 @@
 
 ## Type
 
-<!-- Tick the type your PR title starts with. The types are the ones CONTRIBUTING.md lists under "Commit and PR Titles". -->
+<!-- Tick the type your PR title starts with. The types are listed in CONTRIBUTING.md: https://github.com/dsx-ai-factory/health-validation/blob/main/CONTRIBUTING.md#commit-and-pr-titles -->
 
 - [ ] `build`: build system or dependency update
 - [ ] `chore`: tooling or other maintenance
