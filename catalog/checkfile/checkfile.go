@@ -6,7 +6,8 @@
 // SPIKE: this package exists to test whether [health.CheckDefinition] can be
 // authored in YAML. It decodes through the definition's JSON tags, so the
 // file schema is exactly the Go struct; a production version would likely
-// carry its own versioned schema instead (see docs/design).
+// carry its own versioned schema instead (see
+// docs/design/0003-yaml-check-definitions.md).
 //
 // A file holds one or more documents:
 //
