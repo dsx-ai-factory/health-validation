@@ -1,17 +1,32 @@
-# Feasibility: check definitions in YAML
-
-Notes from a spike on writing check definitions in YAML, with the decisions
-taken so far. They are input to a numbered design proposal, not the proposal
-itself. Each decision section says what is decided and what is still open.
+# 0003: Check definitions in YAML
 
 | Field | Value |
 | --- | --- |
-| Status | Draft: spike notes with recorded decisions |
+| Status | Proposed |
+| Authors | Wesley Graybill |
 | Created | 2026-12-10 |
-| Based on | `main` at `13ae34a9` |
-| Code | [`catalog/checkfile`](../../../catalog/checkfile), [`toolkit/app/checkfiles.go`](../../../toolkit/app/checkfiles.go) |
+| Issue | Not yet opened; see the [design guide](index.md#propose-and-review). |
+| Design review | Add when opened |
+| Supersedes | None |
 
-## Verdict
+## Summary
+
+Let consumers write health checks in YAML and load them into the stock binary
+with `--checks` or the config's `check_files:`, without a custom build. A check
+file reads the catalog's signals and, through a declarative signal layer, most
+signals the stock collectors already read; a signal nothing collects still
+needs a Go sensor and a custom binary. Built-in checks stay Go for now, and the
+18 hand-written ones move to embedded YAML once the file format reaches beta and
+declarative coverage has landed.
+Reviewers need to agree on the decisions below, which range from trust defaults
+and check ID namespaces to the file format, operator overrides, signal exposure
+and packs, and on the order in
+[Suggested shape and phasing](#suggested-shape-and-phasing).
+
+A spike informed the design. Each decision section says what is decided and what
+is still open. Counts and code references are as of `main` at `13ae34a9`.
+
+## Feasibility
 
 **Feasible, with no blocker in the check data model.** `health.CheckDefinition`
 is already pure data (the extension guide says so, and `healthdump` already
@@ -109,7 +124,7 @@ later. None blocks it.
 
 `Provenance` zero value is `NVIDIA`, and `CheckVerdict.NVIDIAEndorsed =
 cd.Provenance == health.NVIDIA`
-([evaluate.go](../../../catalog/internal/evaluation/evaluate.go)). YAML that
+([evaluate.go](../../catalog/internal/evaluation/evaluate.go)). YAML that
 omits the field is NVIDIA-endorsed. Other zero values carry meaning too:
 `MaturityLevel` defaults to `stable`, `SchedulingCadence` to `CONTINUOUS`,
 `ConditionScope` to `NODE`.
@@ -133,7 +148,7 @@ five couplings:
 | --- | --- | --- |
 | Catch-all coverage | `builtinCovered` (Xid), `covered(system, code)` (DCGM) from Go tables | A code a YAML check covers is also reported by `gpu_xid_unknown` / `dcgm_health_unknown_*`. |
 | DCGM per-system maps hold listed codes only | `split` in `Set`, called by the toolkit adapter during collection | A YAML check on an unlisted DCGM code never sees it in `dcgm_<system>_codes`; it lands only in `dcgm_unknown_codes`. |
-| Per-check event scoping | `checkScopes` map by check ID ([scope.go](../../../catalog/xid/scope.go)) | A YAML check's `observed_values.events` holds every code's events. The code comments this as a known shortcut. |
+| Per-check event scoping | `checkScopes` map by check ID ([scope.go](../../catalog/xid/scope.go)) | A YAML check's `observed_values.events` holds every code's events. The code comments this as a known shortcut. |
 | Derived value depends on check table | `subXidCodeCounts` counts only sub-components with Go sub-code checks (`hasSubXidCodeChecks`) | A YAML per-subcode check for a subtype the Go table does not list always sees zero. |
 | Rule literals mirror Go decoder keys | Xid 74 group keys (`fabric_reset`, `ecc`, ...), Xid 154 action codes (`"0x1"`), sub-code labels (`"149.4"`) | Correct only while YAML rules and Go decoders agree; drift is caught only by tests. |
 
@@ -149,16 +164,18 @@ rather than a Go table keyed by its ID, for example:
 ```
 
 Coverage, scoping, and the sub-code derivation then read the registered
-definitions. This is the same idea as `xid.Accumulator{CoveredCodes:
-map[checkID][]code}` in [#302](https://github.com/dsx-ai-factory/health-validation/pull/302), moved from the accumulator's
-Go configuration into the check, where a file can carry it. It works with
+definitions. This is the same idea as
+`xid.Accumulator{CoveredCodes: map[checkID][]code}` in
+[#302](https://github.com/dsx-ai-factory/health-validation/pull/302), moved
+from the accumulator's Go configuration into the check, where a file can carry
+it. It works with
 today's `DerivedSignaler` or with accumulators; see
 [Decision: declarative coverage](#decision-declarative-coverage).
 
 ### H3. One bad rule takes down the node's verdict
 
 `EvaluateBatch` returns on the first CEL evaluation error
-([evaluate.go](../../../catalog/internal/evaluation/evaluate.go), `evaluating %q: %w`),
+([evaluate.go](../../catalog/internal/evaluation/evaluate.go), `evaluating %q: %w`),
 which the CLI turns into exit 2 with no verdict. For built-ins that is a
 reasonable fail-closed choice backed by tests. For a third-party file it means
 any author's mistake removes every other check's result. The most common CEL
@@ -575,7 +592,7 @@ Every piece of Go keyed on a check ID belongs to the generated families, and
 all of it is H2 or next to it:
 
 - **Xid scoping.** `ScopeObservedValues` in
-  [`catalog/xid/scope.go`](../../../catalog/xid/scope.go) switches on the
+  [`catalog/xid/scope.go`](../../catalog/xid/scope.go) switches on the
   check ID and looks it up in `checkScopes`.
 - **Catch-all coverage.** `gpu_xid_unknown`, `gpu_xid_informational` and
   `dcgm_health_unknown_*` find what other checks cover in Go tables
@@ -585,7 +602,7 @@ all of it is H2 or next to it:
 - **The `collect` subcommand.** Only `run` and `serve` evaluate DCGM health
   checks, and `collect` leaves them out by testing each ID against
   `dcgmhealth.IsCheck`, a set of IDs
-  ([`toolkit/app/app.go`](../../../toolkit/app/app.go)). It can test the
+  ([`toolkit/app/app.go`](../../toolkit/app/app.go)). It can test the
   check's required signals instead.
 
 The IDs the app writes on its own verdicts (`architecture_discovery`,
@@ -627,7 +644,7 @@ Two errors can escape one check's evaluation: a CEL runtime error (missing map
 key, a type mismatch not caught statically, division by zero, overflow, a
 non-boolean result) and a threshold resolution error (rare, since overrides are
 validated at config load). Either aborts the whole batch
-([evaluate.go](../../../catalog/internal/evaluation/evaluate.go),
+([evaluate.go](../../catalog/internal/evaluation/evaluate.go),
 `check %q rule %q: %w`): `run` exits 2 with empty stdout and publishes no
 metrics, and `serve` returns a server error. Every other check's result is lost.
 
@@ -928,7 +945,7 @@ so approximate). GPU has 136 collect signals (50 memory, 41 NVLink, plus clocks,
 temperatures and thermal limits) against 24 mapping rows. The stock backend
 already gives every NVML and DCGM GPU signal exactly one built-in source, which
 an adapter can request without registering a sensor
-([backend_linux.go](../../../toolkit/app/backend_linux.go)). Memory, disk,
+([backend_linux.go](../../toolkit/app/backend_linux.go)). Memory, disk,
 host, FUSE, pstore and kmsg have collect sensors but no catalog measurement,
 and the CLI does not wire them.
 
@@ -945,7 +962,7 @@ This decision is about tier b. Tier c stays Go and needs a custom binary.
 The toolkit collects only what the checks that will run need, and that has to
 hold however many signals are exposed:
 
-1. `requiredFor` ([collect.go](../../../toolkit/app/collect.go)) takes the union
+1. `requiredFor` ([collect.go](../../toolkit/app/collect.go)) takes the union
    of the runnable checks' required signals per category. Disabled checks,
    experimental checks not enabled, and checks skipped for cadence,
    architecture or context contribute nothing.
@@ -1321,7 +1338,7 @@ result.
 
 A verdict has one severity, the worst matched rule's, and one action: that
 rule's own action if it has one, otherwise the check's
-([evaluate.go](../../../catalog/internal/evaluation/evaluate.go)). An override
+([evaluate.go](../../catalog/internal/evaluation/evaluate.go)). An override
 keyed by severity replaces exactly what the verdict reports, keeps drain valid,
 and removes a quiet tie-break: today, when several rules match at the top
 severity, the first one listed wins.
@@ -1362,7 +1379,7 @@ the config's per-architecture value, then the config's value, then the check's
 per-architecture value, then the check's default. That is today's behavior
 with one layer added: a config override already applies on top of the check's
 per-architecture value
-([thresholds.go](../../../catalog/internal/evaluation/thresholds.go)). Each
+([thresholds.go](../../catalog/internal/evaluation/thresholds.go)). Each
 per-architecture entry is coerced and bounds-checked like a value, FIXED
 thresholds reject it too, and an unknown architecture key is an error rather
 than a silent no-op. Threshold overrides already reach file checks
@@ -1687,7 +1704,7 @@ land first: the signal rename, typed CEL, the check ID grammar and namespaces
 for Go checks, removal of the config's flat layout, and the first stable schema
 version (`v1`).
 
-## Open questions
+## Open questions and references
 
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
@@ -1695,3 +1712,25 @@ version (`v1`).
 - How cross-node consistency results come back to a node's verdict, when that
   work starts: as observations for NVHV checks to judge, or as the external
   system's own judgment. See [the `collect` subcommand](#the-collect-subcommand).
+
+References:
+
+- [#272](https://github.com/dsx-ai-factory/health-validation/issues/272),
+  operator overrides of thresholds and actions.
+- Design 0002, accumulators for derived measurements
+  ([#318](https://github.com/dsx-ai-factory/health-validation/pull/318)), and
+  its draft implementation
+  ([#302](https://github.com/dsx-ai-factory/health-validation/pull/302)).
+- [#164](https://github.com/dsx-ai-factory/health-validation/pull/164),
+  `evaluate --input`.
+- [AICR](https://github.com/NVIDIA/aicr), prior art for a YAML catalog loaded
+  by a Go CLI.
+
+## Implementation
+
+Nothing is implemented. The spike that informed this design loads check files
+in [`catalog/checkfile`](../../catalog/checkfile) and wires them into the CLI
+in [`toolkit/app/checkfiles.go`](../../toolkit/app/checkfiles.go). It is
+evidence for the design, not code proposed for merge. Implementation follows
+[Suggested shape and phasing](#suggested-shape-and-phasing), starting with
+#272.
