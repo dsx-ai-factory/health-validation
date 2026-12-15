@@ -242,8 +242,10 @@ checks:
 		deps                         []string
 		trusted                      bool
 	}{
-		{name: "qualified", namespace: "acme", id: "acme.gpu_clock_floor", deps: []string{"gpu_count", "acme-corp.other_check"}},
-		{name: "hyphenated namespace", namespace: "acme-corp", id: "acme-corp.gpu_clock_floor"},
+		{name: "qualified", namespace: "acme", id: "acme.gpu_clock_floor", deps: []string{"gpu_count", "acmecorp.other_check"}},
+		{name: "namespace with digits", namespace: "acme2", id: "acme2.gpu_clock_floor"},
+		{name: "hyphenated namespace", namespace: "acme-corp", id: "acme-corp.gpu_clock_floor", wantErr: "lowercase letters and digits"},
+		{name: "namespace starting with a digit", namespace: "2acme", id: "2acme.gpu_clock_floor", wantErr: "starting with a letter"},
 		{name: "longest ID", namespace: "acme", id: "acme." + strings.Repeat("x", 58)},
 		{name: "built-in file", id: "gpu_clock_floor", trusted: true},
 		{name: "reserved namespace in a trusted file", namespace: "nvidia", id: "nvidia.gpu_clock_floor", trusted: true},
@@ -252,7 +254,7 @@ checks:
 		{name: "another namespace", namespace: "acme", id: "other.gpu_clock_floor", wantErr: "ID must be acme.<name>"},
 		{name: "qualified ID in a built-in file", id: "acme.gpu_clock_floor", trusted: true, wantErr: "holds only unqualified IDs"},
 		{name: "reserved namespace", namespace: "nvidia", id: "nvidia.gpu_clock_floor", wantErr: `"nvidia" is reserved`},
-		{name: "uppercase namespace", namespace: "Acme", id: "Acme.gpu_clock_floor", wantErr: "lowercase letters, digits and inner hyphens"},
+		{name: "uppercase namespace", namespace: "Acme", id: "Acme.gpu_clock_floor", wantErr: "lowercase letters and digits"},
 		{name: "uppercase name", namespace: "acme", id: "acme.GPU_clock_floor", wantErr: "lowercase snake_case"},
 		{name: "two separators", namespace: "acme", id: "acme.gpu.clock_floor", wantErr: "lowercase snake_case"},
 		{name: "hyphenated name", namespace: "acme", id: "acme.gpu-clock-floor", wantErr: "lowercase snake_case"},

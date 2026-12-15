@@ -54,7 +54,7 @@ const NamespaceSeparator = "."
 const MaxIDLength = 63
 
 var (
-	idNamespace = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+	idNamespace = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 	idName      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
@@ -72,7 +72,7 @@ type Metadata struct {
 
 // SplitID returns a check ID's namespace (empty for an unqualified ID) and
 // name, or an error if the ID breaks the grammar: an optional namespace of
-// lowercase letters, digits and inner hyphens, one separator, and a
+// lowercase letters and digits starting with a letter, one separator, and a
 // lowercase snake_case name.
 func SplitID(id string) (namespace, name string, err error) {
 	if len(id) > MaxIDLength {
@@ -83,7 +83,7 @@ func SplitID(id string) (namespace, name string, err error) {
 		namespace, name = "", id
 	}
 	if qualified && !idNamespace.MatchString(namespace) {
-		return "", "", fmt.Errorf("check ID %q: namespace must be lowercase letters, digits and inner hyphens", id)
+		return "", "", fmt.Errorf("check ID %q: namespace must be lowercase letters and digits, starting with a letter", id)
 	}
 	if !idName.MatchString(name) {
 		return "", "", fmt.Errorf("check ID %q: name must be lowercase snake_case after at most one %q", id, NamespaceSeparator)
@@ -216,7 +216,7 @@ func checkNamespace(namespace string, o options) error {
 	case namespace == "":
 		return nil
 	case !idNamespace.MatchString(namespace):
-		return fmt.Errorf("%q must be lowercase letters, digits and inner hyphens", namespace)
+		return fmt.Errorf("%q must be lowercase letters and digits, starting with a letter", namespace)
 	case reservedNamespaces[namespace] && !o.trusted:
 		return fmt.Errorf("%q is reserved", namespace)
 	}
