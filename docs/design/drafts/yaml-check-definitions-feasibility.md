@@ -780,8 +780,10 @@ can assign namespaces instead (Ansible Galaxy's model).
 
 As implemented in the spike (`checkfile.SplitID`, `TestCheckIDNamespace`):
 
-- **Grammar.** `[<namespace>.]<name>`. The namespace is lowercase letters,
-  digits and inner hyphens (`acme-corp`); the name is lowercase snake_case; at
+- **Grammar.** `[<namespace>.]<name>`. The namespace is lowercase letters and
+  digits, starting with a letter (`acmecorp`), with no hyphens, so it is also a
+  valid CEL identifier and the same spelling namespaces consumers' signals
+  ([signal names](#signal-names)); the name is lowercase snake_case; at
   most one separator; at most 63 characters, the length of a Kubernetes label
   value (the longest built-in is 56).
 - **One namespace per document.** A document declares `metadata.namespace`,
@@ -966,7 +968,7 @@ A declarative row has to do these jobs, or leave them to Go:
 | --- | --- | --- |
 | Check the unit | watts on power draw | Yes |
 | Handle a reported-unsupported value | count it as neutral, fail it, or use a stand-in value | Yes |
-| Convert a value | pstate 32 becomes a collection error; Fabric Manager status becomes two booleans | Only by moving the logic into CEL |
+| Convert a value | pstate 32 becomes a collection error; Fabric Manager status becomes two booleans | A declared valid range, outside which a value is a collection error, covers pstate; other conversions only by moving the logic into CEL |
 | Aggregate | per-link and per-peer NVLink readings become per-GPU counts | Hard; CEL over a list might |
 | Key the entity | a GPU by UUID, or by source and slot; reject duplicates | Yes, by target kind |
 | Fail a whole domain | one errored measurement naming every signal | Yes, generically |
@@ -1030,9 +1032,28 @@ A computed value must not take its input's name. `gpu.power.draw` is a
 one-second average on some architectures and instantaneous on others, and the
 catalog's value is gated to the averaging ones. So the gated value gets a
 computed name (for example `gpu_power_draw_average`), and the raw
-`gpu_power_draw` is exposed beside it with that caveat documented. Pstate is
-borderline: its conversion only turns the unknown value 32 into a collection
-error, which a row could declare.
+`gpu_power_draw` is exposed beside it with that caveat documented.
+
+**Pstate** stays a pass-through (decided). Its only conversion turns NVML's
+"unknown" value 32 into a collection error, so its `SignalSet` row declares a
+valid range (`valid: [0, 15]`), and a value outside it becomes a collection
+error naming the value. Its name is generated (`gpu_performance_state`, from
+`gpu.performance.state`) and its last Go mapping row goes. The range is a
+generic row feature, so consumers can declare their own sensors' sentinels the
+same way. The DCGM source already turns its generic blank and not-found values
+into errors; a range is for sentinels specific to one signal.
+
+**Consumers' signals** carry the publisher's namespace (decided), with the same
+separator as check IDs. A consumer's collect IDs start with its namespace
+(`acme.gpu.fan_rpm`), its `SignalSet` declares that namespace, and the CEL name
+keeps the first dot: `acme.gpu_fan_rpm`. CEL resolves qualified names, so a
+variable declared as `acme.gpu_fan_rpm` compiles, type-checks and sits beside
+`gpu_fan_rpm` (probed against the repo's cel-go), and message placeholders
+accept `${acme.gpu_fan_rpm}`. NVIDIA's names never contain a dot, so the two
+cannot collide by construction, and one namespace spelling serves check IDs,
+signals and packs. Namespaces therefore have no hyphens, which CEL would read
+as subtraction ([the rules](#the-rules)). Rejected: a `__` separator
+(`acme__gpu_fan_rpm`), a second spelling of the namespace.
 
 With generated names, pass-through signals no longer need Go struct fields or
 mapping rows. The default `SignalSet` supplies them, the Go mapping keeps only
@@ -1055,14 +1076,11 @@ be a second config break with no gain in consistency.
 
 ### Still open
 
-1. **Namespacing signals that consumers expose.** CEL identifiers cannot
-   contain `.`, so the check ID rule does not carry over. A generated name
-   inherits its collect ID's prefix, so a consumer sensor whose IDs start with
-   a domain NVIDIA uses could collide.
-2. **The `collect` subcommand.** How it narrows once categories are large, and
+1. **The `collect` subcommand.** How it narrows once categories are large, and
    whether its measurement-shaped export gives way to collect's native IDs.
-3. **Pstate:** pass-through with a declared invalid value, or computed.
-4. **Demand.** There is no list of signals consumers have asked for, so the
+   Being worked through against the cross-node consistency use it was built
+   for.
+2. **Demand.** There is no list of signals consumers have asked for, so the
    first version is sized by what the default `SignalSet` can expose rather
    than by requests.
 
@@ -1599,6 +1617,6 @@ version (`v1`).
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
-- Namespacing signals that consumers expose, narrowing the `collect`
-  subcommand, and pstate's naming. See
+- How the `collect` subcommand narrows and what it exports, given the
+  cross-node consistency use it serves. See
   [Decision: measurements and signals](#decision-measurements-and-signals).
