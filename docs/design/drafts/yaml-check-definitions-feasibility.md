@@ -62,7 +62,7 @@ pass was not run).
 | `catalog/checkfile` `TestBuiltinChecksRoundTrip` | All 165 built-ins export to YAML (about 4,600 lines expanded), parse, register, and match the Go definitions byte for byte as JSON. |
 | `TestCompactXidMatchesBuiltin` | Hand-written YAML using anchors and merge keys (`<<: *xid_base`) reproduces Go-generated Xid checks exactly, one from each family: critical, critical with bespoke message, warning, NVLink5 Fatal/Nonfatal. |
 | `TestPrivateCheckExtendsCatalog` | A private check reading built-in GPU signals registers beside the stock catalog and evaluates, with a custom remediation step. |
-| `TestProvenance` | A file that omits `provenance` loads as `private`; `nvidia` is refused unless the loader is told the source is trusted. |
+| `TestProvenance` | A file that omits `provenance` loads as `private`; `nvidia` and `community` are refused unless the loader is told the source is trusted. |
 | `TestStrictErrorsNameTheLine` | Unknown fields at any depth and unsupported `apiVersion` are rejected, with `file:line` and the check ID. |
 | `TestCustomXidCodeIsStillReportedUnknown` | **Hurdle:** a YAML check for Xid 999 fires, but `gpu_xid_unknown` also reports 999, and the custom check's `events` include other codes. |
 | `TestCELRuntimeErrorFailsTheBatch` | **Hurdle:** `xid_counts[999] >= 1` (no `in` guard) registers, then fails `EvaluateAll` for the whole node with `no such key`. |
@@ -82,8 +82,8 @@ config overrides, `disabled_checks`, experimental opt-in, collection planning
 all already treat those checks like built-ins. The spike only feeds parsed
 files into the same list.
 
-The measurement and signal decision and the operator override decision below
-are design only; the spike has no code for them.
+Of the decisions below, the spike has code only for the check ID namespace and
+the reserved provenances; the rest are design only.
 
 ## What can and cannot move to YAML
 
@@ -116,9 +116,9 @@ omits the field is NVIDIA-endorsed. Other zero values carry meaning too:
 The Go path deliberately passes provenance through (`TestWithChecksPreservesProvenance`):
 compiled code is the consumer's own. A file read at runtime is a different trust
 boundary. The spike's loader defaults omitted provenance to `private` and
-refuses `nvidia` from any file but the binary's own. Decide also whether
-`community` ("NVIDIA-reviewed") needs proof, such as a signature, once
-packs are shared.
+refuses `nvidia` from any file but the binary's own. Decided: `community`
+("NVIDIA-reviewed") is reserved the same way until a pack's review can be
+verified. See [Decision: trust and integrity](#decision-trust-and-integrity).
 
 ### H2. Xid and DCGM logic keyed on Go tables
 
@@ -256,7 +256,10 @@ H2 has landed. See
 If files are shared between organizations, they become a supply-chain input that
 decides node drains. Consider integrity (digest pinning, signatures), recording
 the source pack and version on each verdict for audit, CEL cost limits (H3), and
-yaml.v3's alias expansion limits for hostile input.
+yaml.v3's alias expansion limits for hostile input. Decided: four controls
+ship with the loader (robustness limits, a digest on the verdict, a
+permissions check and an optional digest pin), and signatures wait. See
+[Decision: trust and integrity](#decision-trust-and-integrity).
 
 ### H11. Checks reach only a fraction of what collect reads
 
@@ -583,9 +586,10 @@ change.
   in the binary, so each release can rewrite them to the newest schema
   version. Only NVIDIA packs shipped outside the binary would have to keep
   loading in older versions.
-- **Namespace.** Built-ins stay unqualified with provenance `nvidia` under any
-  option. Whether NVIDIA ships packs outside the binary is the open question
-  both decisions share.
+- **Namespace and trust.** Built-ins stay unqualified with provenance `nvidia`
+  under any option, and `nvidia` stays reserved for the binary's own
+  definitions ([trust decision](#decision-trust-and-integrity)). NVIDIA packs
+  outside the binary are revisited together with this decision.
 
 ### When to revisit
 
@@ -713,7 +717,7 @@ asks for it; a follow-up if both camps appear).
 
 Decided: option C, a required publisher namespace for every check that is not
 built in, with `.` as the separator. Expands H7. The spike's loader enforces
-it; three smaller points are still open (below).
+it; two smaller points are still open (below).
 
 ### Today
 
@@ -862,9 +866,6 @@ What follows from it:
    pre-1.0 breaks are cheap.
 2. **One namespace per file.** The spike's rule. Relax it only if a real pack
    needs several.
-3. **NVIDIA packs outside the binary.** If NVIDIA publishes checks outside the
-   binary, an `nvidia.` pack needs a trust mechanism such as signing, beyond
-   the namespace. If not, `nvidia` stays reserved for trusted sources.
 
 ## Decision: measurements and signals
 
@@ -1281,6 +1282,77 @@ from the shared schema so check files reuse them later.
    verdict follows the same answer
    ([error isolation](#decision-per-check-error-isolation)).
 
+## Decision: trust and integrity
+
+Decided: `nvidia` and `community` provenance stay reserved for the binary's own
+definitions, and the loader ships four integrity controls. Signatures wait
+until a pack crosses an organization boundary or `community` needs proof.
+Expands H1 and H10.
+
+### Provenance
+
+- A file's checks load as `private`. `nvidia` and `community` are refused
+  unless the source is the binary itself. The Go path keeps passing provenance
+  through: whoever compiles Go checks built the binary.
+- `community` means "community-contributed, NVIDIA-reviewed", and nothing in a
+  file can prove a review. No built-in uses it. Today it surfaces only in the
+  reference docs and the override audit's `PROVENANCE` field; the verdict
+  carries only `nvidia_endorsed`. Reserving it before 1.0 can be relaxed later
+  without a break (a pack signed with an NVIDIA review key could declare it),
+  while reserving it after 1.0 would reject files that used to load.
+- The check compares values after case folding, since enum values are accepted
+  in any case ([enum spelling](#enum-spelling)), so `NVIDIA` cannot get past it.
+- NVIDIA packs outside the binary: not now. `nvidia` stays reserved for the
+  binary's own definitions. Revisit with the question of shipping check updates
+  without a binary ([built-ins decision](#decision-where-built-in-checks-live)),
+  which would also need signing.
+
+The spike implements the reservation (`TestProvenance`).
+
+### Integrity
+
+NVHV is node-local and never fetches anything: packs reach the node through an
+image build, config management or a ConfigMap mount, and those own transport. A
+check file in the same protected place as the config adds no power the config
+lacks, since the config can already disable any check or set a threshold that
+drains. What it adds is one more file to protect and one more way to drift: a
+partial rollout that leaves two pack versions in the fleet, a pack in a
+directory a workload can write, or a copy edited by hand on a few nodes.
+
+The loader ships four controls (P1):
+
+1. **Robustness, always on.** Size caps, strict decoding, the CEL cost limit
+   (H3), `os.OpenRoot` for directories, and yaml.v3's alias-expansion limit
+   (built into v3.0.1).
+2. **A digest on the verdict.** The loader hashes each file, and the verdict
+   records the hash with the check's source, so drift shows fleet-wide from
+   verdicts alone. The shape of the source on the verdict is one of the open
+   pack questions.
+3. **A permissions check**, like sshd's `StrictModes`. A check file or
+   directory that is group- or world-writable, or owned by a user other than
+   root or the running user, is an error when running as root and a warning
+   otherwise, so development setups keep working.
+4. **An optional digest pin** in the config, such as
+   `check_files: [{path: …, sha256: …}]`. A mismatch is a config error (exit 2)
+   like any other. It makes the config the root of trust for its files and
+   turns drift detection into enforcement. Each pack update then changes the
+   config too, which is the point.
+
+### Signatures, later
+
+Signatures prove who published a pack. They wait until a pack crosses an
+organization boundary, `community` needs proof, or NVIDIA ships packs outside
+the binary. Within one organization, the digest pin and the permissions check
+are enough. When signatures come:
+
+- Signers map to namespaces (key K may sign `acme.*`). That proves who owns a
+  namespace; the [namespace decision](#decision-check-id-namespace) makes IDs
+  unique, not owned.
+- Candidates are SSH signatures (`golang.org/x/crypto/ssh`, small) and
+  Sigstore/cosign (keyless identities and a transparency log, verifiable
+  offline from a bundle, but a large dependency tree in `SHIPPED_MODULES.txt`
+  and `NOTICE`). Neither is a dependency today.
+
 ## Override and layering: what AICR does
 
 [AICR](https://github.com/NVIDIA/aicr) (NVIDIA AI Cluster Runtime, Apache-2.0,
@@ -1374,7 +1446,9 @@ What that suggests here:
 1. **Loader and CLI (P1).** Versioned schema in `catalog/` (no toolkit
    dependency) with converters, a frozen corpus per version, and a generated
    JSON Schema with a frozen baseline; strict decoding with enums in any case;
-   safe defaults (H1), load-time coverage in the app and typed CEL (H4), `--checks` (files or directories, repeatable),
+   safe defaults with `nvidia` and `community` reserved (H1) and the four
+   integrity controls (H10, [decision](#decision-trust-and-integrity)),
+   load-time coverage in the app and typed CEL (H4), `--checks` (files or directories, repeatable),
    `check_files:` in config, [namespaced IDs](#decision-check-id-namespace)
    (H7), and `health-validation checks lint|list`. Rename every catalog signal
    ([signal names](#signal-names)) before files ship. Keep the round-trip test,
@@ -1402,8 +1476,10 @@ What that suggests here:
    option C of the [decision](#decision-where-built-in-checks-live). The factory
    functions become wrappers or go (H9). Choose X1, X2 or X3 for Xid and DCGM
    health then.
-5. **Packs (P5).** Distribution and integrity (H10), pack metadata on verdicts,
-   override profiles, and `SignalSet`s for consumers' own sensors.
+5. **Packs (P5).** Pack metadata on verdicts, override profiles, and
+   `SignalSet`s for consumers' own sensors. Signatures mapped to namespaces
+   once a pack crosses an organization boundary or `community` needs proof
+   ([decision](#decision-trust-and-integrity)).
 
 **Before 1.0.** These cannot change afterwards without a major release, so they
 land first: the signal rename, typed CEL, the check ID grammar, removal of the
@@ -1421,7 +1497,6 @@ config's flat layout, and the first stable schema version (`v1`).
   [Decision: measurements and signals](#decision-measurements-and-signals).
 - Whether collection-failure actions can be overridden. See
   [Decision: operator overrides (#272)](#decision-operator-overrides-272).
-- Does a shared pack need `community` provenance and a signature?
 - Should a pack be able to ship threshold presets for built-in checks, or only
   new checks? (AICR's answer for its equivalent is a narrow, owner-allowlisted
   overlay kind.)
