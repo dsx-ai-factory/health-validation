@@ -89,8 +89,8 @@ A DCGM deployment has two components with separate versions:
 
 Health Validation is also compiled against NVIDIA's `go-dcgm` bindings, at the
 version pinned in this repository's `go.mod`. That version is build-time only:
-it does not need to match the hostengine or the client library, and a binary
-that builds on this library should keep the pinned version or newer.
+it does not need to match the hostengine or the client library. A binary that
+builds on this library should use the pinned version.
 
 When DCGM is installed from NVIDIA's packages on the node, both come from one
 installation and match. They can differ when:
