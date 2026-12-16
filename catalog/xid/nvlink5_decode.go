@@ -221,9 +221,7 @@ type nvlink5Resolution struct {
 // log line by toolkit/xid.ParseXid, e.g. via one of
 // [xid.XidMeasurement.Events]) against NVIDIA's Xid 144-150 decode
 // table for the given Xid code and driver era. era must come from
-// classifying the host's driver version (see [driverEraFrom] and
-// [health.Host]) —
-// passing [driverEraUnknown] limits matching to subcodes NVIDIA's
+// classifying the node's driver version (see [driverEraFrom]); passing [driverEraUnknown] limits matching to subcodes NVIDIA's
 // table disambiguates by ErrorStatus alone, since pre-/post-R575
 // drivers place the IntrInfo subcode at different bit positions and
 // guessing the wrong one risks matching an unrelated row.

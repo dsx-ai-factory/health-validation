@@ -81,7 +81,8 @@ func TestFromMeasurementsKeepsCatalogSignalNames(t *testing.T) {
 }
 
 // Every json-tagged field of every built-in measurement is exported, so the
-// batch carries every signal the catalog's checks can read.
+// batch carries every signal the catalog's checks can read, except the
+// refined signals an accumulator fills in at evaluation.
 func TestFromMeasurementsExportsEveryField(t *testing.T) {
 	for _, m := range []health.Measurement{
 		gpu.GPUMeasurement{GPUID: "GPU-0"},
@@ -95,9 +96,13 @@ func TestFromMeasurementsExportsEveryField(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%T", m), func(t *testing.T) {
 			var want []string
+			var refined []string
+			if r, ok := m.(health.Refinable); ok {
+				refined = r.RefinedSignals()
+			}
 			typ := reflect.TypeOf(m)
 			for i := range typ.NumField() {
-				if name, ok := signalName(typ.Field(i)); ok {
+				if name, ok := signalName(typ.Field(i)); ok && !slices.Contains(refined, name) {
 					want = append(want, m.Category().String()+"."+name)
 				}
 			}
