@@ -74,8 +74,8 @@ runs on, even though the stock binary does not.
 
 The same applies to connecting: library callers that pass a `tcp://`,
 `unix://` or `vsock://` connection string need **4.5.0**. The binary's
-`HV_DCGM_ADDRESS` entries (`host:port` and `unix:<path>`) use the older connect
-call and work on any 4.x hostengine.
+`HV_DCGM_ADDRESS` entries (`host:port`, `unix:<path>` and `unix://<path>`) use
+the older connect call and work on any 4.x hostengine.
 
 ## Two versions matter
 
