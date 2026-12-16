@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
+	"github.com/dsx-ai-factory/health-validation/catalog/node"
 	"github.com/dsx-ai-factory/health-validation/catalog/xid"
 )
 
@@ -558,4 +560,21 @@ func TestNVLink5Check_ReportsOnlyItsOwnOutcomes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// hostCatalog evaluates with the Xid catalog on a node whose collected
+// driver version is driverVersion, which the accumulator reads from the
+// node measurement.
+func hostCatalog(t *testing.T, driverVersion string) hostEvaluator {
+	t.Helper()
+	return hostEvaluator{cat: xidCatalog(t), driverVersion: driverVersion}
+}
+
+type hostEvaluator struct {
+	cat           *catalog.Catalog
+	driverVersion string
+}
+
+func (h hostEvaluator) EvaluateAll(ms ...health.Measurement) (health.NodeVerdict, error) {
+	return h.cat.EvaluateAll(append(ms, node.NodeMeasurement{DriverVersion: h.driverVersion})...)
 }

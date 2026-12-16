@@ -176,9 +176,14 @@ var schemas = sync.OnceValue(func() []*schema {
 
 func newSchema(m health.Measurement) *schema {
 	s := &schema{typ: reflect.TypeOf(m), category: m.Category().String(), fields: make(map[string]int), gpuID: -1}
+	// An accumulator fills refined signals in at evaluation; no observation feeds them.
+	var refined []string
+	if r, ok := m.(health.Refinable); ok {
+		refined = r.RefinedSignals()
+	}
 	for i := range s.typ.NumField() {
 		name, ok := signalName(s.typ.Field(i))
-		if !ok {
+		if !ok || slices.Contains(refined, name) {
 			continue
 		}
 		s.fields[name] = i

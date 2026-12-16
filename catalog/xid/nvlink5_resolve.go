@@ -96,7 +96,7 @@ func nvlink5ResolutionKey(code int64, bucket string) string {
 // the same Xid 145 subtype in one window with only one of them logging
 // an Xid 154.
 //
-// driverVersion is the host's driver version (see [health.Host]),
+// driverVersion is the node's driver version (see [Accumulator]),
 // classified into the era that decides which IntrInfo bit layout the
 // table is read against; an unknown version limits matching to rows
 // NVIDIA's table disambiguates by ErrorStatus alone rather than guessing

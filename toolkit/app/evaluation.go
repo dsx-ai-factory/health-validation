@@ -55,11 +55,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		return verdict, nil
 	}
 	warnUnknownArchitecture(slog.Default(), arch, snapshot)
-	driverVersion, ok := gpuinventory.DriverVersion(snapshot)
-	if !ok {
-		slog.Warn("driver version unreadable; continuing without it")
-	}
-	cat, timeout, err := buildCatalog(cfg, a.customChecks, arch, driverVersion, request.ExecutionContext)
+	cat, timeout, err := buildCatalog(cfg, a.customChecks, arch, request.ExecutionContext)
 	if err != nil {
 		return health.NodeVerdict{}, err
 	}
@@ -79,7 +75,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		scoped.collectSources[claim.index].sensor = claim.sensor
 		collectionApp = &scoped
 	}
-	sensors, err := collectionApp.sensorsContext(ctx, cycle, requiredFor(runnable), request.xidJournal)
+	sensors, err := collectionApp.sensorsContext(ctx, cycle, requiredFor(cat, runnable), request.xidJournal)
 	if err != nil {
 		return health.NodeVerdict{}, fmt.Errorf("register collect sensors: %w", err)
 	}

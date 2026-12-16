@@ -31,6 +31,9 @@ type LinkMeasurement struct {
 	unsupported           []string
 	PCIeMaxLinkWidth      int64 `json:"max_link_width"`
 	PCIeMaxLinkGeneration int64 `json:"max_link_generation"`
+	// Derived; see [LinkAccumulator].
+	PCIeMaxLinkWidthSupported      bool `json:"max_link_width_supported"`
+	PCIeMaxLinkGenerationSupported bool `json:"max_link_generation_supported"`
 }
 
 // ErroredLink marks the named signals as failed, or every signal when omitted.
@@ -85,11 +88,3 @@ func (m *LinkMeasurement) MarkUnsupported(signals ...string) {
 
 // UnsupportedSignals implements [health.UnsupportedSignaler].
 func (m LinkMeasurement) UnsupportedSignals() []string { return m.unsupported }
-
-// DerivedSignals exposes capability support to the check rules.
-func (m LinkMeasurement) DerivedSignals(health.Host) map[string]any {
-	return map[string]any{
-		SignalPCIeMaxLinkWidthSupported:      !slices.Contains(m.unsupported, SignalPCIeMaxLinkWidth),
-		SignalPCIeMaxLinkGenerationSupported: !slices.Contains(m.unsupported, SignalPCIeMaxLinkGeneration),
-	}
-}

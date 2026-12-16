@@ -124,7 +124,7 @@ func TestBuiltinCollectNarrowsInfiniBandToPortChecks(t *testing.T) {
 			for i := range test.runnable {
 				runnable = append(runnable, &test.runnable[i])
 			}
-			sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand()}, requiredFor(runnable))
+			sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand()}, requiredFor(catalog.NewEmpty(), runnable))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestBuiltinCollectNarrowsInfiniBandToPortChecks(t *testing.T) {
 // End to end through the stock wiring: sysfs ports become per-port verdicts
 // that name the failing port, RoCE ports included, and a healthy fleet passes.
 func TestBuiltinCollectInfiniBandPortVerdicts(t *testing.T) {
-	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.OperatorInfra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func collectInfiniBandPorts(t *testing.T, runnable []*health.CheckDefinition, fs
 		sourceOpts = []ibsource.Option{ibsource.WithVendors(ibsource.VendorNVIDIA)}
 	}
 	source := ibsensor.New(ibsource.New(fsys, sourceOpts...), ibsensor.WithLinkLayers("InfiniBand", "Ethernet"))
-	sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand()}, requiredFor(runnable))
+	sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand()}, requiredFor(catalog.NewEmpty(), runnable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func collectInfiniBandPorts(t *testing.T, runnable []*health.CheckDefinition, fs
 // a missing driver produces the first. Each reports the port check UNKNOWN
 // without naming a port rather than letting the run report PASS.
 func TestBuiltinCollectInfiniBandAbsenceFails(t *testing.T) {
-	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.OperatorInfra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestBuiltinCollectInfiniBandAbsenceFails(t *testing.T) {
 // drops the renamed device and the same host passes, which is why the CLI
 // does not use it.
 func TestBuiltinCollectInfiniBandRenamedDevice(t *testing.T) {
-	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(ibPortConfig(), nil, "GB200", health.OperatorInfra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,7 @@ func TestWithCollectRetainsCadenceAndDependencyEvaluation(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &actual); err != nil {
 				t.Fatal(err)
 			}
-			cat, _, err := buildCatalog(nil, mixedChecks(), "GB200", health.DriverVersion{}, health.OperatorInfra)
+			cat, _, err := buildCatalog(nil, mixedChecks(), "GB200", health.OperatorInfra)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1626,7 +1626,7 @@ func TestCollectSensorsRequestsOnlyRunnableCheckSignals(t *testing.T) {
 			for i := range test.runnable {
 				runnable = append(runnable, &test.runnable[i])
 			}
-			sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.CPU()}, requiredFor(runnable))
+			sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.CPU()}, requiredFor(catalog.NewEmpty(), runnable))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1684,16 +1684,20 @@ func TestBuiltinCollectFeedsEveryBuiltinCheck(t *testing.T) {
 				fed[s] = true
 			}
 		}
+		cat := catalog.New()
 		var feedsAny int
-		for _, cd := range catalog.New().List(catalog.Filter{}) {
-			if cd.Category != adapter.Category() || !slices.ContainsFunc(cd.RequiredSignals, func(s string) bool { return fed[s] }) {
+		for _, cd := range cat.List(catalog.Filter{}) {
+			// A check reading a derived signal is fed through what the
+			// catalog derives it from.
+			collected := cat.CollectedSignals(cd)[adapter.Category()]
+			if !slices.ContainsFunc(collected, func(s string) bool { return fed[s] }) {
 				continue
 			}
 			feedsAny++
-			for _, s := range cd.RequiredSignals {
+			for _, s := range collected {
 				// gpu_id, ib_device, and ib_port come from each observation's target.
 				if !fed[s] && !slices.Contains(identity, s) {
-					t.Errorf("built-in check %s requires %q, which adapter %q does not feed", cd.ID, s, adapter.Name())
+					t.Errorf("built-in check %s needs %q collected, which adapter %q does not feed", cd.ID, s, adapter.Name())
 				}
 			}
 		}
@@ -1725,7 +1729,7 @@ func TestDefaultRunHasNoLegacySensors(t *testing.T) {
 // collected and the CPU measurement carries a failure for it. cpu_count must
 // still pass: a measurement error fails only checks requiring that signal.
 func TestCollectSensorsUncollectedSiblingSignalLeavesCheckPassing(t *testing.T) {
-	cat, _, err := buildCatalog(nil, nil, "H100", health.DriverVersion{}, health.OperatorInfra)
+	cat, _, err := buildCatalog(nil, nil, "H100", health.OperatorInfra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1737,7 +1741,7 @@ func TestCollectSensorsUncollectedSiblingSignalLeavesCheckPassing(t *testing.T) 
 		"sys/devices/system/cpu/possible": {Data: []byte("0-143\n")},
 		"sys/devices/system/cpu/online":   {Data: []byte("0-143\n")},
 	}
-	sensors, err := New().collectSensors(time.Second, []collect.Sensor{cpusensor.New(sysfs)}, []CollectAdapter{collectadapters.CPU()}, requiredFor(runnable))
+	sensors, err := New().collectSensors(time.Second, []collect.Sensor{cpusensor.New(sysfs)}, []CollectAdapter{collectadapters.CPU()}, requiredFor(cat, runnable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2002,7 +2006,7 @@ func TestRDMATopoCollectionFailures(t *testing.T) {
 			}))
 			a := New().WithCollect(sensor, sensor.Signals().IDs()...)
 			sources, adapters := a.builtinCollect(context.Background(), nil)
-			sensors, err := a.collectSensors(100*time.Millisecond, sources, adapters, requiredFor([]*health.CheckDefinition{&check}))
+			sensors, err := a.collectSensors(100*time.Millisecond, sources, adapters, requiredFor(catalog.New(), []*health.CheckDefinition{&check}))
 			if err != nil || len(sensors) != 1 {
 				t.Fatalf("collection failed or waited for the blocked command: sensors=%v err=%v", sensors, err)
 			}
@@ -2560,7 +2564,7 @@ func collectPCIeMeasurements(t *testing.T, a *App, sources []collect.Sensor, ada
 	t.Helper()
 	// Request only the link check's signals, as a run with rdma_topo skipped does.
 	check := pcie.GPUPCIeMaxLink()
-	sensors, err := a.collectSensors(time.Second, sources, []CollectAdapter{adapter}, requiredFor([]*health.CheckDefinition{&check}))
+	sensors, err := a.collectSensors(time.Second, sources, []CollectAdapter{adapter}, requiredFor(catalog.New(), []*health.CheckDefinition{&check}))
 	if err != nil || len(sensors) != 1 {
 		t.Fatalf("sensors=%v err=%v", sensors, err)
 	}

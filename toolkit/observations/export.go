@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,8 +56,8 @@ const toolkitSourcePrefix = "toolkit."
 // fields keep their type; maps, slices, and structs are encoded as a JSON
 // string. A field named by a measurement error becomes a CollectionError,
 // and one the source reported unsupported becomes a NoValue, so a zero
-// value is never published as an observation. Values the catalog derives
-// at evaluation ([health.DerivedSignaler]) are not exported. rdma_topo
+// value is never published as an observation. Measurements the catalog's
+// accumulators derive at evaluation are not exported. rdma_topo
 // measurements instead use canonical signal IDs, keeping findings and
 // collection failures separate and writing shared invocation evidence once.
 func FromMeasurements(sensor, nodeID string, observedAt time.Time, measurements ...health.Measurement) ([]*observation.Observation, error) {
@@ -125,11 +126,16 @@ func export(source, nodeID string, at *timestamppb.Timestamp, m health.Measureme
 	if key := health.KeyOf(m); key.Provisional() {
 		source = key.Source()
 	}
+	// An accumulator fills these in at evaluation; they were not observed.
+	var refined []string
+	if r, ok := m.(health.Refinable); ok {
+		refined = r.RefinedSignals()
+	}
 	prefix := m.Category().String() + "."
 	var out []*observation.Observation
 	for i := range v.NumField() {
 		field, ok := signalName(v.Type().Field(i))
-		if !ok {
+		if !ok || slices.Contains(refined, field) {
 			continue
 		}
 		signalID := prefix + field

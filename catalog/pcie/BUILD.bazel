@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "doc.go",
         "gpu_pcie_max_link.go",
+        "link_accumulator.go",
         "measurement_link.go",
         "measurement_rdma_topo.go",
         "rdma_topo.go",
