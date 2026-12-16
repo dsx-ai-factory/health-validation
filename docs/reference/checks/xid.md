@@ -435,18 +435,21 @@ Detects NVRM Xid 144 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"144.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["144.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("144.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU"] : 0) > 0 && ("144.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU"] : 0) + ("144.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 144 detected: NVLink SAW error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"144.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["144.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 144 detected: NVLink SAW error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("144.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("144.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU"] : 0) + ("144.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["144.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 144 detected: NVLink SAW error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"144.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["144.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 144 detected: NVLink SAW error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 144 detected: NVLink SAW error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"144.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["144.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 144 detected: NVLink SAW error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"144.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["144.IGNORE"] >= occurrences`
   - Message: GPU Xid 144 detected: NVLink SAW error. This occurrence resolves to no action.
@@ -472,21 +475,24 @@ Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"145.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("145.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU"] : 0) > 0 && ("145.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU"] : 0) + ("145.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"145.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("145.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("145.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU"] : 0) + ("145.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["145.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"145.XID_154_MISSING" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.XID_154_MISSING"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and no Xid 154 for the affected GPU requests a recovery action, which normally means the driver wants none. Restart the faulting application.
+  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and the scan found no mapped recovery request for this GPU. Restart the faulting application.
   - Action: operational state `monitor`; remediation `restart_app`
 - **WARNING** when `"145.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 145 detected: NVLink RLW error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"145.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"145.XID_154_EVAL" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.XID_154_EVAL"] >= occurrences`
   - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to the Xid 154 logged for the affected GPU; gpu_xid_154 reports the recovery action the driver requested.
@@ -514,18 +520,21 @@ Detects NVRM Xid 146 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"146.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["146.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("146.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU"] : 0) > 0 && ("146.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU"] : 0) + ("146.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 146 detected: NVLink TLW error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"146.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["146.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 146 detected: NVLink TLW error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("146.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("146.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU"] : 0) + ("146.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["146.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 146 detected: NVLink TLW error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"146.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["146.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 146 detected: NVLink TLW error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 146 detected: NVLink TLW error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"146.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["146.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 146 detected: NVLink TLW error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"146.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["146.IGNORE"] >= occurrences`
   - Message: GPU Xid 146 detected: NVLink TLW error. This occurrence resolves to no action.
@@ -551,18 +560,21 @@ Detects NVRM Xid 147 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"147.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["147.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("147.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU"] : 0) > 0 && ("147.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU"] : 0) + ("147.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 147 detected: NVLink TREX error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"147.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["147.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 147 detected: NVLink TREX error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("147.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("147.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU"] : 0) + ("147.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["147.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 147 detected: NVLink TREX error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"147.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["147.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 147 detected: NVLink TREX error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 147 detected: NVLink TREX error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"147.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["147.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 147 detected: NVLink TREX error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"147.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["147.IGNORE"] >= occurrences`
   - Message: GPU Xid 147 detected: NVLink TREX error. This occurrence resolves to no action.
@@ -588,18 +600,21 @@ Detects NVRM Xid 148 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"148.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["148.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("148.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU"] : 0) > 0 && ("148.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU"] : 0) + ("148.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"148.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["148.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("148.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("148.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU"] : 0) + ("148.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["148.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"148.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["148.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"148.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["148.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"148.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["148.IGNORE"] >= occurrences`
   - Message: GPU Xid 148 detected: NVLink NVLPW_CTRL error. This occurrence resolves to no action.
@@ -625,18 +640,21 @@ Detects NVRM Xid 149 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"149.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["149.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("149.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU"] : 0) > 0 && ("149.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU"] : 0) + ("149.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 149 detected: NVLink NETIR error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"149.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["149.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 149 detected: NVLink NETIR error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("149.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("149.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU"] : 0) + ("149.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["149.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 149 detected: NVLink NETIR error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"149.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["149.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 149 detected: NVLink NETIR error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 149 detected: NVLink NETIR error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"149.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["149.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 149 detected: NVLink NETIR error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"149.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["149.IGNORE"] >= occurrences`
   - Message: GPU Xid 149 detected: NVLink NETIR error. This occurrence resolves to no action.
@@ -662,18 +680,21 @@ Detects NVRM Xid 150 and reports it by the immediate action NVIDIA's Xid 144-150
 
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
-| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together. |
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together. |
 
 **Rules**
 
-- **CRITICAL** when `"150.RESET_GPU" in nvlink5_resolution_counts && nvlink5_resolution_counts["150.RESET_GPU"] >= occurrences`
+- **CRITICAL** when `("150.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU"] : 0) > 0 && ("150.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU"] : 0) + ("150.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
   - Message: GPU Xid 150 detected: NVLink MSE error. NVIDIA's decode table resolves this occurrence to a GPU reset.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
-- **CRITICAL** when `"150.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["150.RESET_GPU_UNCONFIRMED"] >= occurrences`
-  - Message: GPU Xid 150 detected: NVLink MSE error. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.
+- **CRITICAL** when `("150.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU_UNCONFIRMED"] : 0) > 0 && ("150.RESET_GPU" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU"] : 0) + ("150.RESET_GPU_UNCONFIRMED" in nvlink5_resolution_counts ? nvlink5_resolution_counts["150.RESET_GPU_UNCONFIRMED"] : 0) >= occurrences`
+  - Message: GPU Xid 150 detected: NVLink MSE error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"150.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["150.UNDECODED"] >= occurrences`
-  - Message: GPU Xid 150 detected: NVLink MSE error. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.
+  - Message: GPU Xid 150 detected: NVLink MSE error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
+  - Action: operational state `monitor`
+- **WARNING** when `"150.IGNORE_UNCONFIRMED" in nvlink5_resolution_counts && nvlink5_resolution_counts["150.IGNORE_UNCONFIRMED"] >= occurrences`
+  - Message: GPU Xid 150 detected: NVLink MSE error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"150.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["150.IGNORE"] >= occurrences`
   - Message: GPU Xid 150 detected: NVLink MSE error. This occurrence resolves to no action.

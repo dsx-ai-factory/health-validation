@@ -190,42 +190,30 @@ var nvlink5DecodeTable = []nvlink5DecodeRow{
 	{code: 150, subcode: "MSE_WATCHDOG", v1Pattern: "------000000----------0000000000", v2Pattern: "------000000-------------0000000", errorStatus: "0x00000000", resolution: "RESET_GPU", investigatory: "CONTACT_SUPPORT"},
 }
 
-// nvlink5resolutionPair is the pair of actions a matched row or the
-// fallback resolves to, before [nvlink5Resolution.Matched] is known.
-type nvlink5resolutionPair struct {
-	immediate     string
-	investigatory string
-}
-
 // nvlink5FallbackResolution derives a conservative resolution from the
 // literal Fatal/Nonfatal text NVRM prints in the log line, used when
 // [nvlink5DecodeTable] has no confirmed entry for an event (driver era
 // unknown, IntrInfo/ErrorStatus unparseable, or a genuinely
-// undocumented combination). Favors the safer direction on ambiguity:
-// an unconfirmed Fatal event still recommends RESET_GPU + CONTACT_SUPPORT
-// rather than defaulting toward IGNORE.
-func nvlink5FallbackResolution(fatal bool) nvlink5resolutionPair {
+// undocumented combination). An unconfirmed Fatal event still resolves
+// to RESET_GPU rather than defaulting toward IGNORE.
+func nvlink5FallbackResolution(fatal bool) string {
 	if fatal {
-		return nvlink5resolutionPair{immediate: "RESET_GPU", investigatory: "CONTACT_SUPPORT"}
+		return resolutionResetGPU
 	}
-	return nvlink5resolutionPair{immediate: "IGNORE", investigatory: "CONTACT_SUPPORT"}
+	return resolutionIgnore
 }
 
-// nvlink5Resolution is NVIDIA's documented immediate/investigatory
-// guidance for one NVLink5-family (Xid 144-150) occurrence, decoded
-// from its raw log-line fields against NVIDIA's Xid 144-150 decode
-// table. Checks use this to decide severity and recommended
-// remediation action.
+// nvlink5Resolution is the immediate action NVIDIA's Xid 144-150 decode
+// table gives one NVLink5-family occurrence, decoded from its raw
+// log-line fields.
 type nvlink5Resolution struct {
-	Resolution    string
-	Investigation string
-	// Matched reports whether Resolution/Investigation came from an
-	// exact (code, subcode, error-status) table entry NVIDIA's
-	// docs stated unambiguously, as opposed to the generic
-	// Fatal-flag-derived fallback (RESET_GPU/CONTACT_SUPPORT when
-	// Fatal, IGNORE/CONTACT_SUPPORT when not) used when the table has
-	// no confirmed entry for this combination. It is also false for a
-	// row's escalation taken without a known driver era to confirm it.
+	Resolution string
+	// Matched reports whether Resolution came from an exact (code,
+	// subcode, error-status) table entry NVIDIA's docs stated
+	// unambiguously, as opposed to the Fatal-flag fallback used when the
+	// table has no confirmed entry for this combination. It is also
+	// false for a row's escalation taken without a known driver era to
+	// confirm it.
 	Matched bool
 }
 
@@ -282,8 +270,7 @@ func decodeNVLink5Resolution(code int64, era driverEra, detail NVLink5Detail) nv
 		}
 	}
 
-	res := nvlink5FallbackResolution(detail.Fatal)
-	return nvlink5Resolution{Resolution: res.immediate, Investigation: res.investigatory, Matched: false}
+	return nvlink5Resolution{Resolution: nvlink5FallbackResolution(detail.Fatal)}
 }
 
 // applyResolution builds the matched resolution for row, promoting
@@ -294,7 +281,7 @@ func decodeNVLink5Resolution(code int64, era driverEra, detail NVLink5Detail) nv
 // RLW_RXPIPE), where a second, more specific bit must also be set to
 // escalate past the base resolution.
 func applyResolution(row nvlink5DecodeRow, era driverEra, intrInfoHex string) nvlink5Resolution {
-	res := nvlink5Resolution{Resolution: row.resolution, Investigation: row.investigatory, Matched: true}
+	res := nvlink5Resolution{Resolution: row.resolution, Matched: true}
 
 	if row.action2V1Pattern == "" && row.action2V2Pattern == "" {
 		return res

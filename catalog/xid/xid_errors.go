@@ -486,7 +486,7 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 	def := baseCheck(codeCheckID(c.code), fmt.Sprintf("GPU Xid %d (%s)", c.code, c.description), description, health.NoAction)
 	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalNVLink5ResolutionCounts}
 	occurrences := def.Thresholds["occurrences"]
-	occurrences.Description = "Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Occurrences with different outcomes are not added together."
+	occurrences.Description = "Occurrences on one GPU within the collection window that resolve to the same decode-table outcome, such as a GPU reset, that cause that outcome's rule to fire. Confirmed and unconfirmed resets count together; other outcomes are not added together."
 	def.Thresholds["occurrences"] = occurrences
 	// NVIDIA's Xid catalog marks 144-150 for Blackwell and Rubin only.
 	def.Architectures = slices.Clone(blackwellRubinArchitectures)
@@ -496,17 +496,23 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 	key := func(bucket string) string {
 		return fmt.Sprintf("%[1]q in nvlink5_resolution_counts && nvlink5_resolution_counts[%[1]q] >= occurrences", nvlink5ResolutionKey(c.code, bucket))
 	}
+	count := func(bucket string) string {
+		return fmt.Sprintf("(%[1]q in nvlink5_resolution_counts ? nvlink5_resolution_counts[%[1]q] : 0)", nvlink5ResolutionKey(c.code, bucket))
+	}
+	// Confirmed and unconfirmed resets are one outcome for the threshold;
+	// the buckets only decide which message reports it, confirmed first.
+	resets := count(resolutionResetGPU) + " + " + count(resolutionResetGPUUnconfirmed) + " >= occurrences"
 	def.Rules = []health.Rule{
 		{
-			Expression:        key(resolutionResetGPU),
+			Expression:        count(resolutionResetGPU) + " > 0 && " + resets,
 			Severity:          health.Critical,
 			Message:           fmt.Sprintf("GPU Xid %d detected: %s. NVIDIA's decode table resolves this occurrence to a GPU reset.", c.code, c.description),
 			RecommendedAction: resetAndService(),
 		},
 		{
-			Expression:        key(resolutionResetGPUUnconfirmed),
+			Expression:        count(resolutionResetGPUUnconfirmed) + " > 0 && " + resets,
 			Severity:          health.Critical,
-			Message:           fmt.Sprintf("GPU Xid %d detected: %s. NVIDIA's decode table does not confirm a reset for this occurrence, either because it has no entry for this subcomponent and error status (NVRM marked it Fatal) or because the driver version needed to read its registers is unknown, so it is escalated conservatively.", c.code, c.description),
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.", c.code, c.description),
 			RecommendedAction: resetAndService(),
 		},
 	}
@@ -514,16 +520,24 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression:        key(resolutionXid154Missing),
 			Severity:          health.Warning,
-			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and no Xid 154 for the affected GPU requests a recovery action, which normally means the driver wants none. Restart the faulting application.", c.code, c.description),
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and the scan found no mapped recovery request for this GPU. Restart the faulting application.", c.code, c.description),
 			RecommendedAction: health.MonitorWith(health.RemediationActionRestartApp),
 		})
 	}
-	def.Rules = append(def.Rules, health.Rule{
-		Expression:        key(resolutionUndecoded),
-		Severity:          health.Warning,
-		Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its log line could not be decoded, so its severity and required action are unknown; inspect the line in the system journal.", c.code, c.description),
-		RecommendedAction: health.Monitor,
-	})
+	def.Rules = append(def.Rules,
+		health.Rule{
+			Expression:        key(resolutionUndecoded),
+			Severity:          health.Warning,
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.", c.code, c.description),
+			RecommendedAction: health.Monitor,
+		},
+		health.Rule{
+			Expression:        key(resolutionIgnoreUnconfirmed),
+			Severity:          health.Warning,
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.", c.code, c.description),
+			RecommendedAction: health.Monitor,
+		},
+	)
 	if defers {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression: key(resolutionXid154Eval),

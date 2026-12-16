@@ -98,8 +98,8 @@ func TestDecodeNVLink5Resolution_ExactErrorStatusMatch(t *testing.T) {
 	if !got.Matched {
 		t.Fatalf("Matched = false, want true (ErrorStatus alone disambiguates, no era needed)")
 	}
-	if got.Resolution != "IGNORE" || got.Investigation != "CONTACT_SUPPORT" {
-		t.Errorf("Resolution/Investigation = %q/%q, want IGNORE/CONTACT_SUPPORT", got.Resolution, got.Investigation)
+	if got.Resolution != "IGNORE" {
+		t.Errorf("Resolution = %q, want IGNORE", got.Resolution)
 	}
 }
 
@@ -136,8 +136,8 @@ func TestDecodeNVLink5Resolution_RequiresEraWhenAmbiguous(t *testing.T) {
 	if got.Matched {
 		t.Errorf("Matched = true with driverEraUnknown, want false (must not guess which era's bit layout applies)")
 	}
-	if got.Resolution != "RESET_GPU" || got.Investigation != "CONTACT_SUPPORT" {
-		t.Errorf("fallback Resolution/Investigation = %q/%q, want the Fatal-derived RESET_GPU/CONTACT_SUPPORT", got.Resolution, got.Investigation)
+	if got.Resolution != "RESET_GPU" {
+		t.Errorf("fallback Resolution = %q, want the Fatal-derived RESET_GPU", got.Resolution)
 	}
 }
 
@@ -148,8 +148,8 @@ func TestDecodeNVLink5Resolution_NoMatchFallsBackToFatalFlag(t *testing.T) {
 	if fatal.Matched {
 		t.Errorf("Matched = true for an unrecognized sub-component, want false")
 	}
-	if fatal.Resolution != "RESET_GPU" || fatal.Investigation != "CONTACT_SUPPORT" {
-		t.Errorf("fallback (Fatal) = %q/%q, want RESET_GPU/CONTACT_SUPPORT", fatal.Resolution, fatal.Investigation)
+	if fatal.Resolution != "RESET_GPU" {
+		t.Errorf("fallback (Fatal) = %q, want RESET_GPU", fatal.Resolution)
 	}
 
 	nonfatal := decodeNVLink5Resolution(144, driverEraUnknown, NVLink5Detail{SubComponent: "UNKNOWN_FUTURE_SUBCODE", ErrorStatus: "0x12345678", Fatal: false})
@@ -200,9 +200,6 @@ func TestDecodeNVLink5Resolution_Action2Escalation(t *testing.T) {
 	escalated := decodeNVLink5Resolution(145, driverEraV2, NVLink5Detail{SubComponent: "RLW_RXPIPE", ErrorStatus: "0x00000001", IntrInfo: "0x00000086", Fatal: false})
 	if !escalated.Matched || escalated.Resolution != "RESET_GPU" {
 		t.Errorf("action2 pattern: Resolution = %q matched=%v, want RESET_GPU/true (escalated)", escalated.Resolution, escalated.Matched)
-	}
-	if escalated.Investigation != "CONTACT_SUPPORT" {
-		t.Errorf("action2 pattern: Investigation = %q, want CONTACT_SUPPORT (unchanged by escalation)", escalated.Investigation)
 	}
 
 	// A sub-component with no action2 data must be unaffected regardless

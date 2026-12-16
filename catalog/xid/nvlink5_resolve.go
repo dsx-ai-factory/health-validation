@@ -25,6 +25,13 @@ const (
 	// escalate, but only one of them is documented guidance.
 	resolutionResetGPUUnconfirmed = "RESET_GPU_UNCONFIRMED"
 
+	// resolutionIgnoreUnconfirmed is the non-Fatal counterpart: no row
+	// confirms the occurrence, and the line is not marked Fatal (it may be
+	// Nonfatal, Link-Fatal, or carry no register detail). The table's
+	// IGNORE is a documented decision to take no action; this is the
+	// absence of one, so it must not report the same way.
+	resolutionIgnoreUnconfirmed = "IGNORE_UNCONFIRMED"
+
 	// resolutionUndecoded marks an NVLink5 event whose log line carried
 	// no fields to decode, such as one in a format the sensor does not
 	// parse. The fault still happened, so it is counted rather than
@@ -55,8 +62,13 @@ func resolveNVLink5Event(code int64, era driverEra, detail NVLink5Detail, reques
 		return resolutionXid154Missing
 	}
 
-	if !decoded.Matched && decoded.Resolution == resolutionResetGPU {
-		return resolutionResetGPUUnconfirmed
+	if !decoded.Matched {
+		switch decoded.Resolution {
+		case resolutionResetGPU:
+			return resolutionResetGPUUnconfirmed
+		case resolutionIgnore:
+			return resolutionIgnoreUnconfirmed
+		}
 	}
 	return decoded.Resolution
 }
@@ -78,10 +90,11 @@ func nvlink5ResolutionKey(code int64, bucket string) string {
 //
 // A row resolving to XID_154_EVAL names no action by itself: the action
 // is whatever the Xid 154 logged for that same GPU requested, and
-// gpu_xid_154 reports it. Here it only matters whether the GPU logged
-// one, readable or not. Attribution is by GPU, not proximity in
-// the log: captured logs show two GPUs reporting the same Xid 145
-// subtype in one window with only one of them logging an Xid 154.
+// gpu_xid_154 reports it. Here it only matters whether the GPU's latest
+// readable Xid 154 requests an action gpu_xid_154 maps. Attribution is by
+// GPU, not proximity in the log: captured logs show two GPUs reporting
+// the same Xid 145 subtype in one window with only one of them logging
+// an Xid 154.
 //
 // driverVersion is the host's driver version (see [health.Host]),
 // classified into the era that decides which IntrInfo bit layout the

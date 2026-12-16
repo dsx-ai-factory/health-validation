@@ -434,27 +434,128 @@ func TestXidErrors_NVLink5_FatalIsCritical(t *testing.T) {
 	}
 }
 
-// TestXidErrors_NVLink5_NonfatalIsInfoNoAction pins what a Nonfatal
-// occurrence the decode table has no row for costs the node: nothing. It
-// falls back to IGNORE, so it is reported at INFO (which exits 0) rather
-// than drawing a WARNING the operator cannot act on.
-func TestXidErrors_NVLink5_NonfatalIsInfoNoAction(t *testing.T) {
+// TestXidErrors_NVLink5_UnmatchedNonfatalIsWarning pins a Nonfatal
+// occurrence the decode table has no row for: no row says to ignore it,
+// so it reports WARNING with monitor rather than the INFO a confirmed
+// IGNORE gets.
+func TestXidErrors_NVLink5_UnmatchedNonfatalIsWarning(t *testing.T) {
 	nv, err := xidCatalog(t).EvaluateAll(nvlink5MeasurementFor(146, false))
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	v, ok := checkResult(nv, "gpu_xid_146")
+	if !ok {
+		t.Fatalf("gpu_xid_146 verdict not found")
+	}
+	if v.Severity != health.Warning {
+		t.Errorf("gpu_xid_146 severity = %v, want WARNING", v.Severity)
+	}
+	if !v.RecommendedAction.Equal(health.Monitor) {
+		t.Errorf("RecommendedAction = %v, want monitor", v.RecommendedAction)
+	}
+}
+
+// TestXidErrors_NVLink5_ConfirmedIgnoreIsInfoNoAction is the other half:
+// a row the table resolves to IGNORE costs the node nothing. Xid 148
+// NVLPW_CTRL is disambiguated by ErrorStatus alone, so it matches without
+// a driver version.
+func TestXidErrors_NVLink5_ConfirmedIgnoreIsInfoNoAction(t *testing.T) {
+	m := nvlink5MeasurementFor(148, false)
+	m.Events[0].NVLink5 = &xid.NVLink5Detail{SubComponent: "NVLPW_CTRL", ErrorStatus: "0x80000000", Link: 8}
+	nv, err := xidCatalog(t).EvaluateAll(m)
 	if err != nil {
 		t.Fatalf("EvaluateAll: %v", err)
 	}
 	if nv.OverallSeverity != health.Info {
 		t.Errorf("OverallSeverity = %v, want INFO", nv.OverallSeverity)
 	}
-	v, ok := checkResult(nv, "gpu_xid_146")
+	v, ok := checkResult(nv, "gpu_xid_148")
 	if !ok {
-		t.Fatalf("gpu_xid_146 verdict not found")
+		t.Fatalf("gpu_xid_148 verdict not found")
 	}
-	if v.Severity != health.Info {
-		t.Errorf("gpu_xid_146 severity = %v, want INFO", v.Severity)
+	if v.Severity != health.Info || !v.RecommendedAction.Equal(health.NoAction) {
+		t.Errorf("gpu_xid_148 = %v %v, want INFO with no action", v.Severity, v.RecommendedAction)
 	}
-	if !v.RecommendedAction.Equal(health.NoAction) {
-		t.Errorf("RecommendedAction = %v, want NoAction", v.RecommendedAction)
+}
+
+// TestXidErrors_NVLink5_ConfirmedAndUnconfirmedResetsCountTogether pins
+// both kinds of reset against one occurrences threshold: they are the
+// same outcome, and splitting them would let two resets pass at 2.
+func TestXidErrors_NVLink5_ConfirmedAndUnconfirmedResetsCountTogether(t *testing.T) {
+	cat := xidCatalog(t, thresholdOverride("gpu_xid_144", "occurrences", 2))
+	confirmed := xid.XidEvent{
+		PCIAddress: "0000:01:00",
+		XidCode:    144,
+		NVLink5:    &xid.NVLink5Detail{SubComponent: "SAW_MVB", ErrorStatus: "0x00000002", Fatal: true, Link: 8},
+	}
+	unconfirmed := xid.XidEvent{
+		PCIAddress: "0000:01:00",
+		XidCode:    144,
+		NVLink5:    &xid.NVLink5Detail{SubComponent: "UNKNOWN_FUTURE_SUBCODE", ErrorStatus: "0x12345678", Fatal: true, Link: 8},
+	}
+	const confirmedMsg, unconfirmedMsg = "resolves this occurrence to a GPU reset", "does not confirm a reset"
+	for _, tt := range []struct {
+		name     string
+		events   []xid.XidEvent
+		messages []string
+		want     health.Severity
+	}{
+		{name: "one confirmed and one unconfirmed", events: []xid.XidEvent{confirmed, unconfirmed}, want: health.Critical, messages: []string{confirmedMsg, unconfirmedMsg}},
+		{name: "two unconfirmed", events: []xid.XidEvent{unconfirmed, unconfirmed}, want: health.Critical, messages: []string{unconfirmedMsg}},
+		{name: "one confirmed", events: []xid.XidEvent{confirmed}, want: health.Pass},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := int64(len(tt.events))
+			m := xid.XidMeasurement{
+				Since:          "boot",
+				XidCounts:      map[int64]int64{144: n},
+				FatalXidCounts: map[int64]int64{144: n},
+				Events:         tt.events,
+				EventCount:     n,
+			}
+			v, err := cat.Evaluate("gpu_xid_144", m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Severity != tt.want {
+				t.Fatalf("severity = %v %q, want %v", v.Severity, v.Messages, tt.want)
+			}
+			if len(v.Messages) != len(tt.messages) {
+				t.Fatalf("Messages = %q, want %d", v.Messages, len(tt.messages))
+			}
+			for i, want := range tt.messages {
+				if !strings.Contains(v.Messages[i], want) {
+					t.Errorf("Messages[%d] = %q, want it to contain %q", i, v.Messages[i], want)
+				}
+			}
+		})
+	}
+}
+
+// TestXidErrors_NVLink5_LinkFatalParentIsUnconfirmed pins the Xid 149
+// parent and subtype checks for a Link-Fatal 149.4 with no driver
+// version: the parent cannot place it in a row and says so (WARNING), and
+// the subtype keeps its reset.
+func TestXidErrors_NVLink5_LinkFatalParentIsUnconfirmed(t *testing.T) {
+	m := nvlink5SubXidCodeMeasurementFor("149.4", false)
+	m.Events[0].NVLink5.LinkFatal = true
+	nv, err := xidCatalog(t).EvaluateAll(m)
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	parent, ok := checkResult(nv, "gpu_xid_149")
+	if !ok {
+		t.Fatalf("gpu_xid_149 verdict not found")
+	}
+	if parent.Severity != health.Warning || len(parent.Messages) != 1 || !strings.Contains(parent.Messages[0], "no confirmed entry") {
+		t.Errorf("gpu_xid_149 = %v %q, want WARNING saying the table has no confirmed entry", parent.Severity, parent.Messages)
+	}
+	subtype, ok := checkResult(nv, "gpu_xid_149_4")
+	if !ok {
+		t.Fatalf("gpu_xid_149_4 verdict not found")
+	}
+	if subtype.Severity != health.Critical {
+		t.Errorf("gpu_xid_149_4 severity = %v, want CRITICAL", subtype.Severity)
 	}
 }
 
@@ -962,8 +1063,8 @@ func TestXidErrors_NVLink5PerGPU(t *testing.T) {
 	if v := results["GPU-a"]; v.Severity != health.Critical || len(v.Messages) != 1 || !slices.Equal(v.AffectedEntities, []string{"GPU-a"}) {
 		t.Errorf("GPU-a gpu_xid_149 = %v %q %v, want CRITICAL with one message naming GPU-a", v.Severity, v.Messages, v.AffectedEntities)
 	}
-	if v := results["GPU-b"]; v.Severity != health.Info || len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no action") {
-		t.Errorf("GPU-b gpu_xid_149 = %v %q, want INFO with only the no-action message", v.Severity, v.Messages)
+	if v := results["GPU-b"]; v.Severity != health.Warning || len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no confirmed entry") {
+		t.Errorf("GPU-b gpu_xid_149 = %v %q, want WARNING with only the unconfirmed message", v.Severity, v.Messages)
 	}
 	subCode := resultsFor(nv, "gpu_xid_149_4")
 	if subCode["GPU-a"].Severity != health.Critical || subCode["GPU-b"].Severity != health.Pass {
@@ -1035,7 +1136,7 @@ func TestXidErrors_VR(t *testing.T) {
 	}{
 		{name: "Xid 79 is critical", checkID: "gpu_xid_79", measurement: measurementFor(79), wantSeverity: health.Critical},
 		{name: "Fatal NVLink5 Xid 146 is critical", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, true), wantSeverity: health.Critical},
-		{name: "Nonfatal NVLink5 Xid 146 resolves to no action", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, false), wantSeverity: health.Info},
+		{name: "unmatched Nonfatal NVLink5 Xid 146 is a warning", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, false), wantSeverity: health.Warning},
 		{name: "Xid 13 is a warning", checkID: "gpu_xid_13", measurement: measurementFor(13), wantSeverity: health.Warning},
 		{name: "a code no check covers is unknown", checkID: unknownID, measurement: measurementFor(9999), wantSeverity: health.Warning},
 		{name: "an informational code is info", checkID: informationalID, measurement: measurementFor(14), wantSeverity: health.Info},
@@ -1185,10 +1286,10 @@ func TestXidErrors_NVLink5_NonfatalStillReports(t *testing.T) {
 		t.Fatalf("gpu_xid_146 verdict not found")
 	}
 
-	if v.Severity != health.Info {
-		t.Errorf("Severity = %v, want INFO", v.Severity)
+	if v.Severity != health.Warning {
+		t.Errorf("Severity = %v, want WARNING", v.Severity)
 	}
-	if len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no action") {
-		t.Errorf("Messages = %q, want one message stating no action is needed", v.Messages)
+	if len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no confirmed entry") {
+		t.Errorf("Messages = %q, want one message saying the table has no confirmed entry", v.Messages)
 	}
 }

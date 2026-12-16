@@ -30,6 +30,7 @@ func TerminalRecoveryActions(events []XidEvent) map[string]RecoveryAction {
 
 const (
 	ResolutionIgnore              = resolutionIgnore
+	ResolutionIgnoreUnconfirmed   = resolutionIgnoreUnconfirmed
 	ResolutionResetGPU            = resolutionResetGPU
 	ResolutionResetGPUUnconfirmed = resolutionResetGPUUnconfirmed
 	ResolutionUndecoded           = resolutionUndecoded

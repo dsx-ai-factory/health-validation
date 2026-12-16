@@ -211,13 +211,19 @@ func TestNVLink5ResolutionCounts_UnmatchedFatalIsUnconfirmed(t *testing.T) {
 	}
 }
 
-func TestNVLink5ResolutionCounts_UnmatchedNonfatalStaysIgnore(t *testing.T) {
+// TestNVLink5ResolutionCounts_UnmatchedNonfatalIsUnconfirmed keeps the
+// Nonfatal fallback apart from a row that says IGNORE: one is NVIDIA's
+// guidance, the other is the absence of any.
+func TestNVLink5ResolutionCounts_UnmatchedNonfatalIsUnconfirmed(t *testing.T) {
 	got := xid.NVLink5ResolutionCounts([]xid.XidEvent{
 		unmatchedEvent("0019:01:00", false),
 	}, driver575)
 
-	if got[k146(xid.ResolutionIgnore)] != 1 {
-		t.Errorf("counts = %v, want %s -> 1", got, k146(xid.ResolutionIgnore))
+	if got[k146(xid.ResolutionIgnoreUnconfirmed)] != 1 {
+		t.Errorf("counts = %v, want %s -> 1", got, k146(xid.ResolutionIgnoreUnconfirmed))
+	}
+	if got[k146(xid.ResolutionIgnore)] != 0 {
+		t.Errorf("counts = %v, a fallback ignore must not report as table-confirmed", got)
 	}
 }
 
