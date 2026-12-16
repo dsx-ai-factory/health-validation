@@ -29,9 +29,6 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-    outputs:
-      summary: ${{ steps.report.outputs.summary }}
-      artifact: ${{ steps.upload.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,90 +37,26 @@ jobs:
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
 
+      # Flags live in .bazel/coverage.bazelrc. If any test fails the step fails, so
+      # the steps below are skipped and a partial report is never uploaded.
       - name: Measure Go unit tests
-        id: report
-        shell: bash
         run: |
-          partial=()
-          complete=true
-          # Generated protobuf code is not measured.
-          if ! bazel coverage --config=ci \
-              --combined_report=lcov --test_lang_filters=go --instrument_test_targets=false \
-              --instrumentation_filter='^//,-^//third_party[/:],-^//proto/go[/:],-^//collect/proto/go[/:]' \
-              -- //...; then
-            echo "::warning::Bazel failed. Only passing tests can contribute coverage."
-            partial=(--partial)
-            complete=false
-          fi
-          cp "$(bazel info output_path)/_coverage/_coverage_report.dat" coverage.dat
-          summary="$(python3 tools/coverage_report.py coverage.dat coverage.html "${partial[@]}")"
-          echo "summary=$summary" >> "$GITHUB_OUTPUT"
-          echo "complete=$complete" >> "$GITHUB_OUTPUT"
-          echo "### Go line coverage $summary" >> "$GITHUB_STEP_SUMMARY"
+          bazel coverage --config=ci -- //...
+          cp bazel-out/_coverage/_coverage_report.dat coverage.dat
 
       # Informational: a Codecov outage never fails the job. The organization
-      # allows uploads without a token for public repositories. A partial report
-      # would skew later comparisons, so only complete runs are uploaded.
+      # allows uploads without a token for public repositories.
       - name: Upload to Codecov
-        if: steps.report.outputs.complete == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: coverage.dat
           disable_search: true
           fail_ci_if_error: false
 
-      - name: Upload HTML and LCOV
-        id: upload
+      - name: Upload LCOV
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-coverage-${{ github.run_attempt }}
-          path: |
-            coverage.html
-            coverage.dat
+          path: coverage.dat
           if-no-files-found: error
           retention-days: 14
-
-  # Only the reporting job can write to the PR. It never checks out the code.
-  comment:
-    name: Go coverage comment
-    needs: coverage
-    if: ${{ !cancelled() && needs.coverage.result != 'skipped' }}
-    runs-on: linux-amd64-cpu4
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      pull-requests: write
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          SUMMARY: ${{ needs.coverage.outputs.summary }}
-          ARTIFACT: ${{ needs.coverage.outputs.artifact }}
-        with:
-          script: |
-            const match = /^refs\/heads\/pull-request\/([1-9][0-9]*)$/.exec(context.ref)
-            if (!match) return
-            const issue_number = Number(match[1])
-            const repo = context.repo
-            const marker = '<!-- health-validation-go-coverage -->'
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              ...repo, issue_number, per_page: 100
-            })
-            const existing = comments.find(c =>
-              c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker))
-            const run = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`
-            const { SUMMARY, ARTIFACT } = process.env
-            const body = [
-              marker,
-              `### Go line coverage: ${SUMMARY || 'unavailable'}`,
-              `[Workflow run for \`${context.sha.slice(0, 8)}\`](${run})`,
-              ARTIFACT && `[Download HTML and LCOV](${ARTIFACT})`
-            ].filter(Boolean).join('\n\n')
-
-            // An older run may finish after the contributor pushes another commit.
-            const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: issue_number })
-            if (pr.state !== 'open' || pr.head.sha !== context.sha) return
-            if (existing) {
-              await github.rest.issues.updateComment({ ...repo, comment_id: existing.id, body })
-            } else {
-              await github.rest.issues.createComment({ ...repo, issue_number, body })
-            }
