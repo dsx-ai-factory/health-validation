@@ -481,7 +481,7 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 	defers := nvlink5Defers(c.code)
 	description := fmt.Sprintf("Detects NVRM Xid %d and reports it by the immediate action NVIDIA's Xid 144-150 decode table calls for.", c.code)
 	if defers {
-		description += " Occurrences the table defers to Xid 154 point to gpu_xid_154, which reports the recovery action the driver requested."
+		description += " Occurrences the table defers to Xid 154 point to gpu_xid_154, which reports the recovery action the driver requested. That action reaches the verdict only if gpu_xid_154 is enabled and its occurrences threshold is met."
 	}
 	def := baseCheck(codeCheckID(c.code), fmt.Sprintf("GPU Xid %d (%s)", c.code, c.description), description, health.NoAction)
 	def.RequiredSignals = []string{SignalGPUID, SignalPCIAddress, SignalNVLink5ResolutionCounts}
@@ -520,7 +520,7 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression:        key(resolutionXid154Missing),
 			Severity:          health.Warning,
-			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and the scan found no mapped recovery request for this GPU. Restart the faulting application.", c.code, c.description),
+			Message:           fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to Xid 154, and this GPU's latest readable Xid 154 requests no mapped recovery action. Restart the faulting application.", c.code, c.description),
 			RecommendedAction: health.MonitorWith(health.RemediationActionRestartApp),
 		})
 	}
@@ -542,7 +542,7 @@ func nvlink5Check(c nvlink5Xid) health.CheckDefinition {
 		def.Rules = append(def.Rules, health.Rule{
 			Expression: key(resolutionXid154Eval),
 			Severity:   health.Info,
-			Message:    fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to the Xid 154 logged for the affected GPU; gpu_xid_154 reports the recovery action the driver requested.", c.code, c.description),
+			Message:    fmt.Sprintf("GPU Xid %d detected: %s. Its resolution defers to the Xid 154 logged for the affected GPU; gpu_xid_154 reports the recovery action the driver requested, unless it is disabled or its occurrences threshold is not met.", c.code, c.description),
 		})
 	}
 	// IGNORE reports INFO, not WARNING: roughly half the table's rows

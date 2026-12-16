@@ -458,7 +458,7 @@ Detects NVRM Xid 144 and reports it by the immediate action NVIDIA's Xid 144-150
 
 `gpu_xid_145`
 
-Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150 decode table calls for. Occurrences the table defers to Xid 154 point to gpu_xid_154, which reports the recovery action the driver requested.
+Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150 decode table calls for. Occurrences the table defers to Xid 154 point to gpu_xid_154, which reports the recovery action the driver requested. That action reaches the verdict only if gpu_xid_154 is enabled and its occurrences threshold is met.
 
 | Property | Value |
 |---|---|
@@ -486,7 +486,7 @@ Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150
   - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table does not confirm a reset for it, so it is escalated conservatively: NVRM marked it Fatal and no row matches its subcomponent and registers or the count has no log line to decode, or the driver version needed to read its registers is unknown.
   - Action: operational state `drain`; remediation `reset_gpu` → `service_required`
 - **WARNING** when `"145.XID_154_MISSING" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.XID_154_MISSING"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and the scan found no mapped recovery request for this GPU. Restart the faulting application.
+  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to Xid 154, and this GPU's latest readable Xid 154 requests no mapped recovery action. Restart the faulting application.
   - Action: operational state `monitor`; remediation `restart_app`
 - **WARNING** when `"145.UNDECODED" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.UNDECODED"] >= occurrences`
   - Message: GPU Xid 145 detected: NVLink RLW error. It has no log-line fields to decode, because the line is in a format the sensor does not parse or the count has no log line behind it, so its severity and required action are unknown; inspect the system journal.
@@ -495,7 +495,7 @@ Detects NVRM Xid 145 and reports it by the immediate action NVIDIA's Xid 144-150
   - Message: GPU Xid 145 detected: NVLink RLW error. NVIDIA's decode table has no confirmed entry for its subcomponent and registers, and NVRM did not mark it Fatal, so its required action is unknown; inspect the line in the system journal.
   - Action: operational state `monitor`
 - **INFO** when `"145.XID_154_EVAL" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.XID_154_EVAL"] >= occurrences`
-  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to the Xid 154 logged for the affected GPU; gpu_xid_154 reports the recovery action the driver requested.
+  - Message: GPU Xid 145 detected: NVLink RLW error. Its resolution defers to the Xid 154 logged for the affected GPU; gpu_xid_154 reports the recovery action the driver requested, unless it is disabled or its occurrences threshold is not met.
 - **INFO** when `"145.IGNORE" in nvlink5_resolution_counts && nvlink5_resolution_counts["145.IGNORE"] >= occurrences`
   - Message: GPU Xid 145 detected: NVLink RLW error. This occurrence resolves to no action.
 
