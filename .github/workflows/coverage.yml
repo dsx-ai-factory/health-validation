@@ -13,10 +13,11 @@ on:
 
 permissions: {}
 
+# Each main commit gets its own group, so no main run is cancelled or replaced
+# while pending: Codecov compares pull requests against main commits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Keep every main run: Codecov compares pull requests against main commits.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   coverage:
@@ -44,6 +45,7 @@ jobs:
         shell: bash
         run: |
           partial=()
+          complete=true
           # Generated protobuf code is not measured.
           if ! bazel coverage --config=ci \
               --combined_report=lcov --test_lang_filters=go --instrument_test_targets=false \
@@ -51,15 +53,19 @@ jobs:
               -- //...; then
             echo "::warning::Bazel failed. Only passing tests can contribute coverage."
             partial=(--partial)
+            complete=false
           fi
           cp "$(bazel info output_path)/_coverage/_coverage_report.dat" coverage.dat
           summary="$(python3 tools/coverage_report.py coverage.dat coverage.html "${partial[@]}")"
           echo "summary=$summary" >> "$GITHUB_OUTPUT"
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
           echo "### Go line coverage $summary" >> "$GITHUB_STEP_SUMMARY"
 
       # Informational: a Codecov outage never fails the job. The organization
-      # allows uploads without a token for public repositories.
+      # allows uploads without a token for public repositories. A partial report
+      # would skew later comparisons, so only complete runs are uploaded.
       - name: Upload to Codecov
+        if: steps.report.outputs.complete == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: coverage.dat
