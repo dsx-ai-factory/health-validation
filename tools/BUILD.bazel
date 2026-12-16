@@ -48,6 +48,18 @@ py_test(
 )
 
 py_test(
+    name = "check_schema_version_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = [
+        "check_schema_version.py",
+        "check_schema_version_test.py",
+    ],
+    main = "check_schema_version_test.py",
+    tags = ["local"],
+)
+
+py_test(
     name = "check_changelog_test",
     size = "small",
     srcs = [
