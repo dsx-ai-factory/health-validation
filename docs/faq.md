@@ -98,7 +98,7 @@ All active overrides appear in `thresholds[name].overridden: true` in the output
 
 ## What Go version is required?
 
-Go 1.27.3, as declared in `go.mod`. The repo is a single Go module; `catalog`, `toolkit`, `collect`, and `agentkit` are packages within it.
+Go 1.27.5, as declared in `go.mod`. The repo is a single Go module; `catalog`, `toolkit`, `collect`, and `agentkit` are packages within it.
 
 ## What hardware is covered?
 
