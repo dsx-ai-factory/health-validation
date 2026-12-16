@@ -986,8 +986,9 @@ signal that no runnable check reads costs nothing. Caveats:
   then stays watched for the session, so in `serve` it keeps sampling after the
   first request that needed it.
 - The `collect` subcommand reads whole categories today, not required signals.
-  With broad exposure that would be every exposed signal in a category, so it
-  moves to required signals ([the `collect` subcommand](#the-collect-subcommand)).
+  With broad exposure that would be every exposed signal in a category (136
+  for GPU, with DCGM watches to match), so exposure requires it to read only
+  what `run` would read. Otherwise `collect` is outside this design.
 - Xid, RDMA link flap and RDMA topology are collected all-or-nothing, by design.
 
 ### What the mapping layer does
@@ -1095,8 +1096,8 @@ What the rename breaks, for the changelog:
 - check definitions: required signals, CEL and message placeholders (internal
   and mechanical; the round-trip test and typed CEL catch anything missed);
 - the keys of a verdict's `observed_values`;
-- the `collect` subcommand's measurement-shaped IDs (`<domain>.<field>`), and
-  replay of older exports;
+- the `collect` subcommand's measurement-shaped IDs (`<domain>.<field>`,
+  released in v0.4.0), and replay of older exports;
 - Go API: `Signal*` constants, measurement JSON tags, and the catalog field
   names that consumers' `WithCollectAdapters` feeds refer to;
 - the generated reference docs, which regenerate.
@@ -1104,73 +1105,11 @@ What the rename breaks, for the changelog:
 Threshold names stay as they are. They are config keys, and renaming them would
 be a second config break with no gain in consistency.
 
-### The `collect` subcommand
-
-Decided: for the first version, `collect` reads what `run` would read and
-writes collect's native observations; features for cross-node consistency work
-are deferred.
-
-`collect` ([#81](https://github.com/dsx-ai-factory/health-validation/pull/81))
-exists for cross-node consistency checks. Each node's `collect`
-writes an `ObservationBatch`; an external system gathers the batches from a
-rack, domain or cluster, compares them to find outliers (misconfigured NICs,
-dead links, a slower PCI bus), and feeds some of the data back to
-`evaluate --input` ([#164](https://github.com/dsx-ai-factory/health-validation/pull/164),
-open), which produces the node's verdict from a batch without touching
-hardware. Review of #81 settled `ObservationBatch` as the saved contract, kept
-free of the catalog's interpretations, and the `<domain>.<field>` export of
-measurements from [#106](https://github.com/dsx-ai-factory/health-validation/pull/106)
-was the interim shim until the migration to collect finished.
-`observations.ToMeasurements` already reads native collect IDs as well as that
-shape, and ignores any other signal.
-
-The signal design forces two changes, and the first version makes only those:
-
-- **Read what `run` reads.** `collect` plans from the required signals of the
-  checks it would run (those the config lists, or all), instead of whole
-  categories, which under `SignalSet` exposure would be every collect signal
-  of a domain (136 for GPU, with DCGM watches to match). `evaluate` on the batch
-  then gives the verdict `run` would have given.
-- **Write native observations.** Signals exposed through a `SignalSet` live in
-  no measurement field, and the rename changes the field names, so `collect`
-  writes the bridge's observations under collect IDs, as #81 intended.
-  `evaluate` rebuilds the computed signals (the gated power average, NVLink
-  aggregation, Xid derivations) through the mapping a live run uses, and the
-  external system compares raw readings rather than values shaped by policy.
-  The batch must carry the GPU inventory for PCIe's GPU identity (the contract
-  from [#95](https://github.com/dsx-ai-factory/health-validation/pull/95)); DCGM health still cannot be saved; batches in the
-  `<domain>.<field>` shape stop loading, a pre-1.0 break the rename causes
-  anyway.
-
-`evaluate` takes `--checks` like `run`, so a node's verdict does not depend on
-which command produced it.
-
-Deferred until the consistency work needs them:
-
-- **Extra signals for comparison.** Consistency work wants inventory, firmware,
-  link speed and topology that no check reads; a config list of collect ID
-  patterns (`collect: {signals: ["infiniband.*"]}`) would add them.
-- **The check selection in the batch.** `evaluate` must use the config `collect`
-  used, or checks report UNKNOWN for signals never collected. Recording the
-  selection, as #164 records the architecture, would make a mismatch fail
-  loudly.
-- **Consistency results fed back.** The external system would append its
-  results to the node's batch under its own namespace
-  (`acme.infiniband_link_speed_outlier` on a port), and a pack would ship a
-  `kind: SignalSet` declaring them, limited to the pack's namespace, beside the
-  YAML checks that judge them, so the stock binary's `evaluate` reads them with
-  no Go. In `run`, where nothing produces cross-node signals, those checks would
-  be skipped as `SIGNAL_UNAVAILABLE_DEPLOYMENT_MODEL`. The namespaced signal
-  names decided above keep this path open.
-
 ### Still open
 
-1. **Demand.** There is no list of signals consumers have asked for, so the
-   first version is sized by what the default `SignalSet` can expose rather
-   than by requests.
-2. **How consistency results come back**, when that work starts: as
-   observations for NVHV checks to judge, or as the external system's own
-   judgment.
+**Demand.** There is no list of signals consumers have asked for, so the first
+version is sized by what the default `SignalSet` can expose rather than by
+requests.
 
 ## Decision: file format and compatibility
 
@@ -1673,10 +1612,9 @@ What that suggests here:
    ([decision](#decision-per-check-error-isolation), H3).
 2. **Signal exposure (P2).** A default `SignalSet` for scalar signals on node,
    GPU and InfiniBand-port entities; value types in collect's signal
-   definitions; the remaining collect sensors wired; `collect` reading what
-   `run` reads and writing native collect observations
-   ([decision](#the-collect-subcommand)); pass-through signals moved out of
-   the Go measurement structs
+   definitions; the remaining collect sensors wired; `collect` reading only
+   what `run` reads; pass-through signals moved out of the Go measurement
+   structs
    ([decision](#decision-measurements-and-signals)). It comes before P3
    because it widens what every check file can read.
 3. **Declarative Xid and DCGM coverage (P3).** A `covers` field on the check
@@ -1692,12 +1630,9 @@ What that suggests here:
    functions become wrappers or go (H9). Choose X1, X2 or X3 for Xid and DCGM
    health then.
 5. **Packs (P5).** `SignalSet`s for consumers' own sensors. On demand: a
-   threshold profile kind ([decision](#threshold-presets)), signatures mapped
-   to namespaces once a pack crosses an organization boundary or `community`
-   needs proof ([decision](#decision-trust-and-integrity)), and cross-node
-   consistency support (extra signals in `collect`, the check selection in the
-   batch, and `SignalSet`s declared in files for results fed back;
-   [decision](#the-collect-subcommand)).
+   threshold profile kind ([decision](#threshold-presets)), and signatures
+   mapped to namespaces once a pack crosses an organization boundary or
+   `community` needs proof ([decision](#decision-trust-and-integrity)).
 
 **Before 1.0.** These cannot change afterwards without a major release, so they
 land first: the signal rename, typed CEL, the check ID grammar and namespaces
@@ -1709,9 +1644,6 @@ version (`v1`).
 - Does anyone downstream want NVIDIA check updates without a new binary? That
   would bring the move of built-ins to YAML forward. See
   [Decision: where built-in checks live](#decision-where-built-in-checks-live).
-- How cross-node consistency results come back to a node's verdict, when that
-  work starts: as observations for NVHV checks to judge, or as the external
-  system's own judgment. See [the `collect` subcommand](#the-collect-subcommand).
 
 References:
 
@@ -1721,8 +1653,6 @@ References:
   ([#318](https://github.com/dsx-ai-factory/health-validation/pull/318)), and
   its draft implementation
   ([#302](https://github.com/dsx-ai-factory/health-validation/pull/302)).
-- [#164](https://github.com/dsx-ai-factory/health-validation/pull/164),
-  `evaluate --input`.
 - [AICR](https://github.com/NVIDIA/aicr), prior art for a YAML catalog loaded
   by a Go CLI.
 
