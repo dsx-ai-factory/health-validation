@@ -6,7 +6,7 @@
 | Authors | Wesley Graybill |
 | Created | 2026-12-10 |
 | Issue | Not yet opened; see the [design guide](index.md#propose-and-review). |
-| Design review | Add when opened |
+| Design review | [#452](https://github.com/dsx-ai-factory/health-validation/pull/452) |
 | Supersedes | None |
 
 ## Summary
