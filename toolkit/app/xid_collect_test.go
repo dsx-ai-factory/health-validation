@@ -241,3 +241,48 @@ func TestWithCollectRejectsPartialXidClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCommandXidCursorFlag(t *testing.T) {
+	cursor := "s=0123456789abcdef0123456789abcdef;i=1a2b;b=fedcba9876543210fedcba9876543210;m=5f5e100;t=63a1b2c3d4e5f;x=9a8b7c6d5e4f3a2b"
+	for name, tc := range map[string]struct {
+		stderr string
+		args   []string
+	}{
+		"with --xid-from":         {args: []string{"--xid-cursor", cursor, "--xid-from", "100"}, stderr: "--xid-cursor replaces --xid-from"},
+		"with a per-GPU start":    {args: []string{"--xid-cursor", cursor, "--xid-from", "0000:01:00=100"}, stderr: "--xid-cursor replaces --xid-from"},
+		"malformed":               {args: []string{"--xid-cursor", "c1"}, stderr: "invalid --xid-cursor"},
+		"empty":                   {args: []string{"--xid-cursor="}, stderr: "invalid --xid-cursor"},
+		"--xid-to not after zero": {args: []string{"--xid-cursor", cursor, "--xid-to", "0"}, stderr: "end time must be a positive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			a := testApp()
+			a.WithCollect(xidAppSensor{calls: &calls, obs: []*observation.Observation{xidAppMarker()}}, xidsignals.All().IDs()...)
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"run", "--node-id", testNodeID}, tc.args...)
+			if code := a.Run(args, &stdout, &stderr); code != exitError || stdout.Len() != 0 {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.stderr) || calls != 0 {
+				t.Fatalf("stderr=%q calls=%d, want %q before collection", stderr.String(), calls, tc.stderr)
+			}
+		})
+	}
+
+	// The claimed source reads no cursor of its own, so the verdict returns
+	// the one passed in.
+	calls := 0
+	a := testApp()
+	a.WithCollect(xidAppSensor{calls: &calls, obs: []*observation.Observation{xidAppMarker()}}, xidsignals.All().IDs()...)
+	var stdout, stderr bytes.Buffer
+	if code := a.Run([]string{"run", "--node-id", testNodeID, "--xid-cursor", cursor}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+	}
+	var verdict health.NodeVerdict
+	if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
+		t.Fatal(err)
+	}
+	if verdict.XidCursor != cursor {
+		t.Fatalf("xid_cursor=%q, want %q", verdict.XidCursor, cursor)
+	}
+}

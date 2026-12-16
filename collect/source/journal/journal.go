@@ -26,6 +26,11 @@ var (
 	// ErrMalformedEntry reports journalctl output that is not a valid JSON
 	// entry.
 	ErrMalformedEntry = errors.New("malformed journal entry")
+	// ErrInvalidCursor reports a cursor that journalctl did not write.
+	ErrInvalidCursor = errors.New("invalid journal cursor")
+	// ErrStop, returned by a read's callback, ends the read early. The read
+	// then succeeds with the entries already delivered.
+	ErrStop = errors.New("stop journal read")
 )
 
 const (
@@ -69,7 +74,8 @@ func New(run Runner) *Reader {
 }
 
 // ReadKernelBoot calls each for every kernel entry of the current boot, in
-// journal order. An error from each stops the read and is returned.
+// journal order. An error from each stops the read and is returned, except
+// ErrStop, which ends the read successfully.
 func (r *Reader) ReadKernelBoot(ctx context.Context, each func(Entry) error) error {
 	entries, err := r.readKernelBoot(ctx, kernelBootArgs, each, false)
 	if err == nil && entries == 0 {
@@ -105,8 +111,80 @@ func (r *Reader) ReadKernelBootRange(ctx context.Context, from, to *int64, each 
 	if err != nil || entries > 0 {
 		return err
 	}
+	return r.probe(ctx)
+}
+
+// cursorFields are the fields of a journal cursor as journald writes it,
+// s=SEQNUM_ID;i=SEQNUM;b=BOOT_ID;m=MONOTONIC;t=REALTIME;x=XOR_HASH, mapped to
+// their most hexadecimal digits. The two IDs are 128-bit and always have 32.
+var cursorFields = map[byte]int{'s': 32, 'i': 16, 'b': 32, 'm': 16, 't': 16, 'x': 16}
+
+// ValidateCursor accepts only a cursor in the form journalctl writes, each of
+// its six fields once in lowercase hexadecimal. journalctl reads a cursor it
+// cannot place from the nearest entry, so a typo would otherwise pass.
+func ValidateCursor(cursor string) error {
+	invalid := func() error {
+		return fmt.Errorf("%w: %q", ErrInvalidCursor, boundedUTF8(cursor, maxErrorMsg))
+	}
+	seen := make(map[byte]bool, len(cursorFields))
+	for field := range strings.SplitSeq(cursor, ";") {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok || len(key) != 1 || seen[key[0]] {
+			return invalid()
+		}
+		width, known := cursorFields[key[0]]
+		if !known || value == "" || len(value) > width || (width == 32 && len(value) != width) ||
+			strings.Trim(value, "0123456789abcdef") != "" {
+			return invalid()
+		}
+		seen[key[0]] = true
+	}
+	if len(seen) != len(cursorFields) {
+		return invalid()
+	}
+	return nil
+}
+
+// ReadKernelBootCursor calls each for every kernel entry of the current boot
+// after cursor. It reads with --cursor, not --after-cursor: through systemd
+// v255, --after-cursor skips the first entry without checking it, so a cursor
+// from an earlier boot, or one whose entry was rotated out, would drop a real
+// entry. Here the first entry is skipped only when it carries cursor;
+// otherwise the read starts at the nearest entry. to, when non-nil, is an
+// inclusive Unix-second upper bound. An empty read succeeds only when an
+// unbounded kernel-journal probe confirms the journal is readable.
+func (r *Reader) ReadKernelBootCursor(ctx context.Context, cursor string, to *int64, each func(Entry) error) error {
+	if err := ValidateCursor(cursor); err != nil {
+		return err
+	}
+	if to != nil && *to <= 0 {
+		return fmt.Errorf("end time must be positive")
+	}
+	args := append(append([]string(nil), kernelBootArgs...), "--cursor="+cursor)
+	if to != nil {
+		args = append(args, fmt.Sprintf("--until=@%d", *to))
+	}
+	first := true
+	entries, err := r.readKernelBoot(ctx, args, func(e Entry) error {
+		if first {
+			first = false
+			if e.Cursor == cursor {
+				return nil
+			}
+		}
+		return each(e)
+	}, true)
+	if err != nil || entries > 0 {
+		return err
+	}
+	return r.probe(ctx)
+}
+
+// probe reads one kernel entry, so an empty bounded read is told apart from a
+// journal this process cannot read.
+func (r *Reader) probe(ctx context.Context) error {
 	probeArgs := append(append([]string(nil), kernelBootArgs...), "-n", "1")
-	entries, err = r.readKernelBoot(ctx, probeArgs, func(Entry) error { return nil }, false)
+	entries, err := r.readKernelBoot(ctx, probeArgs, func(Entry) error { return nil }, false)
 	if err == nil && entries == 0 {
 		return ErrNoEntries
 	}
@@ -120,7 +198,8 @@ func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(En
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("journalctl: %w", err)
 	}
-	if lines.err != nil {
+	stopped := errors.Is(lines.err, ErrStop)
+	if lines.err != nil && !stopped {
 		return 0, lines.err
 	}
 	// Some journalctl versions return exit 1 for an empty time window.
@@ -135,6 +214,9 @@ func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(En
 			return 0, fmt.Errorf("journalctl: %w: %s", runErr, detail)
 		}
 		return 0, fmt.Errorf("journalctl: %w", runErr)
+	}
+	if stopped {
+		return lines.entries, nil
 	}
 	if err := lines.flush(); err != nil {
 		return 0, err

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
@@ -22,6 +23,7 @@ type evaluationRequest struct {
 	xidClaim         *boundedXidClaim
 	Cadence          *health.SchedulingCadence
 	NodeID           string
+	xidCursor        string
 	ExecutionContext health.ExecutionContext
 	audit            bool
 	includeActive    bool
@@ -30,6 +32,27 @@ type evaluationRequest struct {
 type boundedXidClaim struct {
 	sensor collect.Sensor
 	index  int
+}
+
+// cursorXidSource is an Xid source that can read from a journal cursor.
+type cursorXidSource interface {
+	WithCursor(cursor string, to *time.Time) (collect.Sensor, error)
+}
+
+// resultXidCursor returns where the request's Xid read ended, or the cursor passed
+// in when the read named none, so a failed read never moves a consumer past
+// entries it did not read.
+func (request evaluationRequest) resultXidCursor() string {
+	source := request.xidJournal
+	if request.xidClaim != nil {
+		source = request.xidClaim.sensor
+	}
+	if reporter, ok := source.(interface{ JournalCursor() string }); ok && !isNilCollectInput(source) {
+		if cursor := reporter.JournalCursor(); cursor != "" {
+			return cursor
+		}
+	}
+	return request.xidCursor
 }
 
 // evaluateOnce owns only per-request state. Its caller owns backend and source
@@ -53,6 +76,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		slog.Warn("architecture discovery failed", "err", discoveryErr)
 		verdict := discoveryFailureVerdict(discoveryErr, errors.Is(inventory.Cause(cycle), gpuinventory.ErrSourceBusy))
 		verdict.NodeID = request.NodeID
+		verdict.XidCursor = request.xidCursor
 		return verdict, nil
 	}
 	warnUnknownArchitecture(slog.Default(), arch, snapshot)
@@ -101,5 +125,6 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 	mode, refusal := a.dcgmSessionInfo()
 	annotateDCGMMode(&verdict, cat, mode, refusal, a.collectSources)
 	verdict.NodeID = request.NodeID
+	verdict.XidCursor = request.resultXidCursor()
 	return verdict, nil
 }

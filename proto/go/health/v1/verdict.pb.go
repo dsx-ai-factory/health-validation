@@ -525,6 +525,10 @@ type EvaluateRequest struct {
 	XidTo   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=xid_to,json=xidTo,proto3,oneof" json:"xid_to,omitempty"`
 	// Allow active hardware diagnostics for this request.
 	IncludeActive *bool `protobuf:"varint,8,opt,name=include_active,json=includeActive,proto3,oneof" json:"include_active,omitempty"`
+	// Journal cursor from an earlier verdict's xid_cursor. The Xid read starts
+	// after its entry and ends at xid_to when set. It replaces xid_from, so a
+	// request may not carry both.
+	XidCursor     *string `protobuf:"bytes,9,opt,name=xid_cursor,json=xidCursor,proto3,oneof" json:"xid_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -601,7 +605,14 @@ func (x *EvaluateRequest) GetIncludeActive() bool {
 	return false
 }
 
-// The schema version follows catalog/health/node-verdict.schema.json, currently 0.8.
+func (x *EvaluateRequest) GetXidCursor() string {
+	if x != nil && x.XidCursor != nil {
+		return *x.XidCursor
+	}
+	return ""
+}
+
+// The schema version follows catalog/health/node-verdict.schema.json, currently 0.9.
 // Required catalog scalars use presence so protojson retains zero-valued fields.
 // Timestamps are RFC3339 strings to preserve the catalog's offset and precision.
 type NodeVerdict struct {
@@ -617,6 +628,7 @@ type NodeVerdict struct {
 	AffectedComponents []*AffectedComponent   `protobuf:"bytes,9,rep,name=affected_components,json=affectedComponents,proto3" json:"affected_components,omitempty"`
 	CheckResults       []*CheckVerdict        `protobuf:"bytes,10,rep,name=check_results,json=checkResults,proto3" json:"check_results,omitempty"`
 	SkippedChecks      []*CheckVerdict        `protobuf:"bytes,11,rep,name=skipped_checks,json=skippedChecks,proto3" json:"skipped_checks,omitempty"`
+	XidCursor          *string                `protobuf:"bytes,12,opt,name=xid_cursor,json=xidCursor,proto3,oneof" json:"xid_cursor,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -726,6 +738,13 @@ func (x *NodeVerdict) GetSkippedChecks() []*CheckVerdict {
 		return x.SkippedChecks
 	}
 	return nil
+}
+
+func (x *NodeVerdict) GetXidCursor() string {
+	if x != nil && x.XidCursor != nil {
+		return *x.XidCursor
+	}
+	return ""
 }
 
 type CheckVerdict struct {
@@ -1136,14 +1155,16 @@ var File_health_v1_verdict_proto protoreflect.FileDescriptor
 
 const file_health_v1_verdict_proto_rawDesc = "" +
 	"\n" +
-	"\x17health/v1/verdict.proto\x12\x11health.verdict.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd0\x03\n" +
+	"\x17health/v1/verdict.proto\x12\x11health.verdict.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x83\x04\n" +
 	"\x0fEvaluateRequest\x12C\n" +
 	"\acadence\x18\x01 \x01(\x0e2$.health.verdict.v1.SchedulingCadenceH\x00R\acadence\x88\x01\x01\x12U\n" +
 	"\x11execution_context\x18\x02 \x01(\x0e2#.health.verdict.v1.ExecutionContextH\x01R\x10executionContext\x88\x01\x01\x12\x1c\n" +
 	"\anode_id\x18\x03 \x01(\tH\x02R\x06nodeId\x88\x01\x01\x12:\n" +
 	"\bxid_from\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampH\x03R\axidFrom\x88\x01\x01\x126\n" +
 	"\x06xid_to\x18\a \x01(\v2\x1a.google.protobuf.TimestampH\x04R\x05xidTo\x88\x01\x01\x12*\n" +
-	"\x0einclude_active\x18\b \x01(\bH\x05R\rincludeActive\x88\x01\x01B\n" +
+	"\x0einclude_active\x18\b \x01(\bH\x05R\rincludeActive\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"xid_cursor\x18\t \x01(\tH\x06R\txidCursor\x88\x01\x01B\n" +
 	"\n" +
 	"\b_cadenceB\x14\n" +
 	"\x12_execution_contextB\n" +
@@ -1151,7 +1172,8 @@ const file_health_v1_verdict_proto_rawDesc = "" +
 	"\b_node_idB\v\n" +
 	"\t_xid_fromB\t\n" +
 	"\a_xid_toB\x11\n" +
-	"\x0f_include_activeJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"\xf8\x06\n" +
+	"\x0f_include_activeB\r\n" +
+	"\v_xid_cursorJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"\xab\a\n" +
 	"\vNodeVerdict\x12*\n" +
 	"\x0eschema_version\x18\x01 \x01(\tH\x00R\rschemaVersion\x88\x01\x01\x12,\n" +
 	"\x0fcatalog_version\x18\x02 \x01(\tH\x01R\x0ecatalogVersion\x88\x01\x01\x12!\n" +
@@ -1164,7 +1186,9 @@ const file_health_v1_verdict_proto_rawDesc = "" +
 	"\x13affected_components\x18\t \x03(\v2$.health.verdict.v1.AffectedComponentR\x12affectedComponents\x12D\n" +
 	"\rcheck_results\x18\n" +
 	" \x03(\v2\x1f.health.verdict.v1.CheckVerdictR\fcheckResults\x12F\n" +
-	"\x0eskipped_checks\x18\v \x03(\v2\x1f.health.verdict.v1.CheckVerdictR\rskippedChecks\x1a`\n" +
+	"\x0eskipped_checks\x18\v \x03(\v2\x1f.health.verdict.v1.CheckVerdictR\rskippedChecks\x12\"\n" +
+	"\n" +
+	"xid_cursor\x18\f \x01(\tH\x06R\txidCursor\x88\x01\x01\x1a`\n" +
 	"\x15SeverityByDomainEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
 	"\x05value\x18\x02 \x01(\x0e2\x1b.health.verdict.v1.SeverityR\x05value:\x028\x01B\x11\n" +
@@ -1175,7 +1199,8 @@ const file_health_v1_verdict_proto_rawDesc = "" +
 	"\n" +
 	"\b_node_idB\v\n" +
 	"\t_trace_idB\x13\n" +
-	"\x11_overall_severity\"\xa4\n" +
+	"\x11_overall_severityB\r\n" +
+	"\v_xid_cursor\"\xa4\n" +
 	"\n" +
 	"\fCheckVerdict\x12!\n" +
 	"\ttimestamp\x18\x01 \x01(\tH\x00R\ttimestamp\x88\x01\x01\x12\x1e\n" +

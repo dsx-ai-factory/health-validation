@@ -29,6 +29,9 @@ var errInUse = errors.New("xid journal read already in progress")
 
 type sensor struct {
 	reader *journal.Reader
+	// cursor is where the last successful scan ended; empty when it ended
+	// nowhere this sensor can name.
+	cursor string
 	ranges timeRanges
 	mu     sync.Mutex
 }
@@ -70,23 +73,33 @@ func (s *sensor) Measure(ctx context.Context, opts ...collect.OpOption) (*observ
 		return batch, nil
 	}
 	defer s.mu.Unlock()
+	s.cursor = ""
 
 	scan := &scan{want: map[string]bool{}, at: now, ranges: s.ranges}
 	for _, definition := range selected {
 		scan.want[definition.ID()] = true
 	}
 	var readErr error
-	if len(s.ranges.gpuFrom) == 0 {
+	switch {
+	case s.ranges.cursor != "":
+		_, until := s.ranges.journalSeconds()
+		readErr = s.reader.ReadKernelBootCursor(ctx, s.ranges.cursor, until, scan.entry)
+	case len(s.ranges.gpuFrom) == 0:
 		// The reader's inclusive whole-second bounds reduce output; scan keeps
 		// the exact bounds. GPU overrides require boot history for unconfigured GPUs.
 		since, until := s.ranges.journalSeconds()
 		readErr = s.reader.ReadKernelBootRange(ctx, since, until, scan.entry)
-	} else {
+	default:
 		readErr = s.reader.ReadKernelBoot(ctx, scan.entry)
 	}
 	if readErr != nil {
 		batch.Observations = scanFailure(selected, now, readErr)
 		return batch, nil
+	}
+	s.cursor = scan.cursor
+	if s.cursor == "" {
+		// Nothing after the cursor: the next read starts from it again.
+		s.cursor = s.ranges.cursor
 	}
 	batch.Observations = scan.observations
 	if scan.want[xidsignals.ScanWindow.ID()] {
@@ -96,16 +109,40 @@ func (s *sensor) Measure(ctx context.Context, opts ...collect.OpOption) (*observ
 	return batch, nil
 }
 
+// JournalCursor returns the cursor of the last journal entry the latest
+// successful scan read at or before its end time, or the cursor it started
+// from when it read nothing new. It is empty after a failed scan, and after a
+// time-bounded scan that read no entries.
+func (s *sensor) JournalCursor() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cursor
+}
+
 type scan struct {
 	ranges       timeRanges
 	want         map[string]bool
 	at           *timestamppb.Timestamp
+	cursor       string
 	observations []*observation.Observation
 	entries      int
+	pastEnd      bool
 }
 
 func (s *scan) entry(e journal.Entry) error {
 	s.entries++
+	if s.ranges.to != nil && e.Realtime.After(*s.ranges.to) {
+		if s.ranges.cursor != "" {
+			// The next read resumes after the last entry this one kept.
+			return journal.ErrStop
+		}
+		// A time window still reads past an entry stamped after its end, for
+		// entries written before a backward clock step; the cursor stays put.
+		s.pastEnd = true
+	}
+	if !s.pastEnd && e.Cursor != "" {
+		s.cursor = e.Cursor
+	}
 	if !xidsignals.Match(e.Message) {
 		return nil
 	}

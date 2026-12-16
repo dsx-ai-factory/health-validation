@@ -29,6 +29,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
 	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
+	"github.com/dsx-ai-factory/health-validation/collect/source/journal"
 	healthv1 "github.com/dsx-ai-factory/health-validation/proto/go/health/v1"
 	"github.com/dsx-ai-factory/health-validation/toolkit/verdictproto"
 )
@@ -224,7 +225,26 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 	}
 
 	request.xidJournal = agent.journal
-	if req.XidFrom != nil || req.XidTo != nil {
+	if req.XidCursor != nil {
+		if req.XidFrom != nil {
+			return request, status.Error(codes.InvalidArgument, "xid_cursor replaces xid_from; send only one")
+		}
+		if err := journal.ValidateCursor(req.GetXidCursor()); err != nil {
+			return request, status.Errorf(codes.InvalidArgument, "invalid xid_cursor: %v", err)
+		}
+		request.xidCursor = req.GetXidCursor()
+	}
+	if req.XidFrom == nil && req.XidTo == nil && req.XidCursor == nil {
+		// A fresh copy per request, so a verdict never reports the cursor of
+		// an earlier request's read.
+		if inherited, ok := agent.journal.(timeBoundedXidSource); ok && !isNilCollectInput(agent.journal) {
+			fresh, err := inherited.WithTimeBounds(nil, nil)
+			if err != nil {
+				return request, status.Errorf(codes.Internal, "copy Xid source: %v", err)
+			}
+			request.xidJournal = fresh
+		}
+	} else {
 		from, err := xidBound("xid_from", req.XidFrom)
 		if err != nil {
 			return request, err
@@ -256,26 +276,41 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		if claimIndex < 0 && source == nil {
 			source = xidsensor.New(nil)
 		}
-		bounded, ok := source.(interface {
-			WithTimeBounds(from, to *time.Time) (collect.Sensor, error)
-		})
-		if !ok || isNilCollectInput(source) {
-			return request, status.Error(codes.InvalidArgument, "configured Xid source does not support time bounds")
+		var scoped collect.Sensor
+		if req.XidCursor != nil {
+			withCursor, ok := source.(cursorXidSource)
+			if !ok || isNilCollectInput(source) {
+				return request, status.Error(codes.InvalidArgument, "configured Xid source does not support xid_cursor")
+			}
+			scoped, err = withCursor.WithCursor(request.xidCursor, to)
+			if err != nil {
+				return request, status.Errorf(codes.InvalidArgument, "invalid xid_cursor/xid_to: %v", err)
+			}
+		} else {
+			bounded, ok := source.(timeBoundedXidSource)
+			if !ok || isNilCollectInput(source) {
+				return request, status.Error(codes.InvalidArgument, "configured Xid source does not support time bounds")
+			}
+			scoped, err = bounded.WithTimeBounds(from, to)
+			if err != nil {
+				return request, status.Errorf(codes.InvalidArgument, "invalid xid_from/xid_to bounds: %v", err)
+			}
 		}
-		journal, err := bounded.WithTimeBounds(from, to)
-		if err != nil {
-			return request, status.Errorf(codes.InvalidArgument, "invalid xid_from/xid_to bounds: %v", err)
-		}
-		if isNilCollectInput(journal) {
+		if isNilCollectInput(scoped) {
 			return request, status.Error(codes.Internal, "configured Xid source returned no bounded sensor")
 		}
 		if claimIndex >= 0 {
-			request.xidClaim = &boundedXidClaim{index: claimIndex, sensor: journal}
+			request.xidClaim = &boundedXidClaim{index: claimIndex, sensor: scoped}
 		} else {
-			request.xidJournal = journal
+			request.xidJournal = scoped
 		}
 	}
 	return request, nil
+}
+
+// timeBoundedXidSource is an Xid source that accepts per-request time bounds.
+type timeBoundedXidSource interface {
+	WithTimeBounds(from, to *time.Time) (collect.Sensor, error)
 }
 
 // xidBound checks precision here as well as in the built-in sensor, so a custom

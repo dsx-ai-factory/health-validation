@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
+	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
 	"github.com/dsx-ai-factory/health-validation/collect/source/journal"
 	healthv1 "github.com/dsx-ai-factory/health-validation/proto/go/health/v1"
 	"github.com/dsx-ai-factory/health-validation/proto/verdictjson"
@@ -1036,5 +1038,182 @@ func TestServeRejectsStuckCallDeadlineNotAboveRequestTimeout(t *testing.T) {
 		if code != exitError || !strings.Contains(stderr.String(), "--stuck-call-deadline") {
 			t.Fatalf("deadline %s: exit=%d: %s", deadline, code, &stderr)
 		}
+	}
+}
+
+// journalCursorAt is a well-formed journal cursor for the entry at micros.
+func journalCursorAt(micros int64) string {
+	return fmt.Sprintf("s=%032x;i=%x;b=%032x;m=%x;t=%x;x=%x", 1, micros, 2, micros, micros, micros)
+}
+
+func TestAgentXidCursorOverHTTPAndGRPC(t *testing.T) {
+	entries := []int64{100_000_000, 150_000_000, 200_000_000, 250_000_000, 250_400_000, 300_000_000}
+	// The fake journal starts a --cursor read at the cursor's own entry, as
+	// journalctl does, and leaves time filtering to the sensor.
+	reader := journal.New(func(_ context.Context, args []string, out io.Writer, _ io.Writer) error {
+		start := ""
+		for _, arg := range args {
+			if cursor, ok := strings.CutPrefix(arg, "--cursor="); ok {
+				start = cursor
+			}
+		}
+		for _, micros := range entries {
+			if start != "" && journalCursorAt(micros) != start {
+				continue
+			}
+			start = ""
+			fmt.Fprintf(out, `{"__CURSOR":%q,"__REALTIME_TIMESTAMP":"%d","_BOOT_ID":"0123456789abcdef0123456789abcdef","MESSAGE":"NVRM: Xid (PCI:0008:06:00): 79"}`+"\n", journalCursorAt(micros), micros)
+		}
+		return nil
+	})
+	agent := testApp().newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, xidsensor.New(reader))
+	address := startAppAgent(t, agent)
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+	last := journalCursorAt(300_000_000)
+	for _, transport := range []string{"GET", "POST", "gRPC"} {
+		t.Run(transport, func(t *testing.T) {
+			for _, tc := range []struct {
+				request    *healthv1.EvaluateRequest
+				wantCursor string
+				count      float64
+				invalid    bool
+			}{
+				{request: &healthv1.EvaluateRequest{}, count: 6, wantCursor: last},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String(journalCursorAt(150_000_000))}, count: 4, wantCursor: last},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String(last)}, count: 0, wantCursor: last},
+				// The read stops at the 250.4 entry and resumes after 250.
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String(journalCursorAt(150_000_000)), XidTo: unixBound(250)}, count: 2, wantCursor: journalCursorAt(250_000_000)},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String(journalCursorAt(250_000_000))}, count: 2, wantCursor: last},
+				// Time windows return a cursor too, so a consumer can switch to cursors.
+				{request: &healthv1.EvaluateRequest{XidFrom: unixBound(200)}, count: 3, wantCursor: last},
+				{request: &healthv1.EvaluateRequest{XidTo: unixBound(200)}, count: 3, wantCursor: journalCursorAt(200_000_000)},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String(last), XidFrom: unixBound(100)}, invalid: true},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String("c1")}, invalid: true},
+				{request: &healthv1.EvaluateRequest{XidCursor: proto.String("")}, invalid: true},
+			} {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				var verdict *healthv1.NodeVerdict
+				if transport == "gRPC" {
+					verdict, err = healthv1.NewVerdictServiceClient(conn).Evaluate(ctx, tc.request)
+					cancel()
+					if tc.invalid {
+						if status.Code(err) != codes.InvalidArgument {
+							t.Fatalf("request %v: %v", tc.request, err)
+						}
+						continue
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					body, marshalErr := protojson.Marshal(tc.request)
+					if marshalErr != nil {
+						t.Fatal(marshalErr)
+					}
+					path := "http://" + address + "/verdict"
+					if transport == "GET" {
+						query := url.Values{}
+						if tc.request.XidFrom != nil {
+							query.Set("xid_from", tc.request.GetXidFrom().AsTime().Format(time.RFC3339Nano))
+						}
+						if tc.request.XidTo != nil {
+							query.Set("xid_to", tc.request.GetXidTo().AsTime().Format(time.RFC3339Nano))
+						}
+						if tc.request.XidCursor != nil {
+							query.Set("xid_cursor", tc.request.GetXidCursor())
+						}
+						if len(query) > 0 {
+							path += "?" + query.Encode()
+						}
+						body = nil
+					}
+					req, requestErr := http.NewRequestWithContext(ctx, transport, path, bytes.NewReader(body))
+					if requestErr != nil {
+						cancel()
+						t.Fatal(requestErr)
+					}
+					resp, requestErr := client.Do(req)
+					if requestErr != nil {
+						cancel()
+						t.Fatal(requestErr)
+					}
+					data, readErr := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					cancel()
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					if tc.invalid {
+						if resp.StatusCode != http.StatusBadRequest {
+							t.Fatalf("request %v: HTTP %d: %s", tc.request, resp.StatusCode, data)
+						}
+						continue
+					}
+					if resp.StatusCode != http.StatusOK {
+						t.Fatalf("HTTP %d: %s", resp.StatusCode, data)
+					}
+					verdict = &healthv1.NodeVerdict{}
+					if decodeErr := protojson.Unmarshal(data, verdict); decodeErr != nil {
+						t.Fatal(decodeErr)
+					}
+				}
+				if got := verdict.GetXidCursor(); got != tc.wantCursor {
+					t.Fatalf("request %v: xid_cursor=%q, want %q", tc.request, got, tc.wantCursor)
+				}
+				var count float64
+				for _, check := range verdict.CheckResults {
+					if check.GetCheckId() == "gpu_xid_79" {
+						count = check.ObservedValues["xid_counts"].GetStructValue().GetFields()["79"].GetNumberValue()
+					}
+				}
+				if count != tc.count {
+					t.Fatalf("request %v: count=%v, want %v", tc.request, count, tc.count)
+				}
+			}
+		})
+	}
+}
+
+// A failed Xid read returns the cursor passed in, so the consumer never skips
+// entries that were not read; without one, the verdict names no cursor.
+func TestAgentXidCursorOnFailedRead(t *testing.T) {
+	reader := journal.New(func(context.Context, []string, io.Writer, io.Writer) error {
+		return os.ErrPermission
+	})
+	agent := testApp().newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, xidsensor.New(reader))
+	for _, tc := range []struct {
+		request *healthv1.EvaluateRequest
+		want    string
+	}{
+		{request: &healthv1.EvaluateRequest{XidCursor: proto.String(journalCursorAt(1))}, want: journalCursorAt(1)},
+		{request: &healthv1.EvaluateRequest{XidFrom: unixBound(100)}},
+		{request: &healthv1.EvaluateRequest{}},
+	} {
+		verdict, err := agent.evaluate(context.Background(), tc.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict.GetXidCursor() != tc.want {
+			t.Fatalf("request %v: xid_cursor=%q, want %q", tc.request, verdict.GetXidCursor(), tc.want)
+		}
+		if verdict.GetOverallSeverity() != healthv1.Severity_UNKNOWN {
+			t.Fatalf("request %v: overall=%v, want UNKNOWN for a failed Xid read", tc.request, verdict.GetOverallSeverity())
+		}
+	}
+}
+
+func TestAgentRejectsXidCursorUnsupportedByClaimedSource(t *testing.T) {
+	calls := 0
+	a := testApp()
+	a.WithCollect(xidAppSensor{calls: &calls}, xidsignals.All().IDs()...)
+	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+	_, err := agent.request(&healthv1.EvaluateRequest{XidCursor: proto.String(journalCursorAt(1))})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "does not support xid_cursor") {
+		t.Fatalf("err = %v", err)
 	}
 }
