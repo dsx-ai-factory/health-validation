@@ -269,7 +269,7 @@ Warning-class Xids are individual `gpu_xid_<code>` checks.
 
 ## Prerequisites
 
-- go 1.27.3
+- go 1.27.5
 - Linux sysfs exposing `/sys/devices/system/cpu/{possible,online}` and `/sys/devices/system/node/online` (required for CPU collection)
 - NVIDIA driver with NVML (libnvidia-ml), for GPU inventory, compute processes, NVLink, and PCIe device matching (not required if you supply measurements directly)
 - For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`.
@@ -296,10 +296,10 @@ The binary is written to `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when
 `health-validation run`.
 
 The CLI links NVML and DCGM through cgo, so this needs a C compiler. It also
-needs Go 1.27.3 or later. Go 1.21 or later switches to a newer toolchain on its
+needs Go 1.27.5 or later. Go 1.21 or later switches to a newer toolchain on its
 own when `GOTOOLCHAIN` is `auto` (the default), and may pick a release newer
-than 1.27.3. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
-`golang-go` (1.18), install Go 1.27.3 or later yourself.
+than 1.27.5. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
+`golang-go` (1.18), install Go 1.27.5 or later yourself.
 
 `@main` is not supported for `go install`: it still resolves to a pre-merge
 `toolkit` pseudo-version. To install the tip of `main`, pin the root module's
