@@ -3,17 +3,20 @@
 
 name: Go coverage
 
-# copy-pr-bot pushes approved PR commits here. Skip main and release tags.
+# copy-pr-bot pushes approved PR commits to pull-request/<n>. Runs on main give
+# Codecov the base each pull request is compared against. Skip release tags.
 on:
   push:
     branches:
+      - main
       - "pull-request/[0-9]+"
 
 permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep every main run: Codecov compares pull requests against main commits.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   coverage:
@@ -53,6 +56,15 @@ jobs:
           summary="$(python3 tools/coverage_report.py coverage.dat coverage.html "${partial[@]}")"
           echo "summary=$summary" >> "$GITHUB_OUTPUT"
           echo "### Go line coverage $summary" >> "$GITHUB_STEP_SUMMARY"
+
+      # Informational: a Codecov outage never fails the job. The organization
+      # allows uploads without a token for public repositories.
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.dat
+          disable_search: true
+          fail_ci_if_error: false
 
       - name: Upload HTML and LCOV
         id: upload
