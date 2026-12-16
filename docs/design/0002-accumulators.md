@@ -39,6 +39,11 @@ doesn't:
   `catalog.WithDriverVersion` just to hand it to the derivation. Every new fact
   a derivation needs from outside its measurement means growing `Host` and
   plumbing it through the CLI.
+- **PCIe.** [#279] made `pcie.LinkMeasurement` a `DerivedSignaler` too, to
+  expose `max_link_width_supported` and `max_link_generation_supported` from
+  what the source reported unsupported. That one depends only on its own
+  measurement, so whatever replaces `DerivedSignaler` has to handle the simple
+  case as well as the joins.
 - **Hooks on the measurement.** [#241] and [#260] needed a scoper so each
   verdict shows only its own events, and a table of the codes some check covers
   so `gpu_xid_unknown` knows what is unknown. That table only knows the built-in
@@ -70,9 +75,10 @@ stateless), and moving the NVLink or InfiniBand toolkit aggregations in this
 change. Those can follow if the mechanism is accepted.
 
 Affected components: `catalog/health` and `catalog` (interface and evaluation),
-`catalog/xid` (the first accumulator), `catalog/node` and the GPU inventory
-adapter (the driver version becomes a collected signal), and `toolkit/app`
-(collection planning).
+`catalog/xid` and `catalog/pcie` (the two accumulators), `catalog/node` and the
+GPU inventory adapter (the driver version becomes a collected signal),
+`toolkit/app` (collection planning), and `toolkit/observations` (ingest and
+export skip refined signals).
 
 ## Design and rationale
 
@@ -99,7 +105,8 @@ An accumulator can do one of two things with its outputs:
   `XidMeasurement` with its derived fields filled in, joined with the driver
   version from `NodeMeasurement`. The GPU's identity, events and errors stay on
   the same measurement, so a check reading a derived signal still names the GPU
-  and shows its events.
+  and shows its events. `pcie.LinkAccumulator` refines each `LinkMeasurement`
+  the same way, filling in its two `*_supported` fields.
 
 Guardrails keep this from failing quietly:
 
@@ -116,6 +123,10 @@ Guardrails keep this from failing quietly:
 - When an input failed to collect, the accumulator carries that failure forward
   on its outputs. The error return is reserved for a fault in the accumulator
   itself and fails the evaluation.
+- Observation ingest and export skip a type's refined signals. No sensor
+  observes them, so ingest doesn't mark them uncollected, and export doesn't
+  publish them before an accumulator has filled them in. That matches how
+  `DerivedSignals` values were never exported.
 
 Ownership stays where the layering puts it. Collect sensors and toolkit adapters
 still turn raw observations into measurements, including any source-specific
@@ -149,11 +160,16 @@ Costs of the chosen approach:
 - It's more concepts than one interface method: produce vs. refine, `Derived`,
   refined signals, and one refiner per type.
 - Checks and their accumulator register separately. A catalog built with
-  `NewEmpty` that registers Xid checks also needs `xid.Accumulator`. Evaluation
+  `NewEmpty` that registers Xid checks also needs `xid.Accumulator`, and one
+  that registers `gpu_pcie_max_link` needs `pcie.LinkAccumulator`. Evaluation
   fails loudly instead of silently, but it's one more thing to get right.
+- A derivation that only reads its own measurement, like PCIe's, now takes a
+  small accumulator type instead of one method. That's more code for the simple
+  case, in exchange for one mechanism.
 - Single-check `Evaluate` only sees the measurement it's handed, so it can't
-  join anything (no driver version). That's fine today, but [#271]'s decode
-  table will care.
+  join anything (no driver version). [#271]'s decode table falls back to
+  matching on `ErrorStatus` alone there, which is the same thing it does when
+  the driver version can't be read.
 - The guardrails catch a missing accumulator, not a buggy one. An accumulator
   that forgets to carry a failure forward can still produce a pass.
 - Accumulators don't see checks, so per-check scoping of observed values keeps
@@ -168,8 +184,9 @@ breaking Go API change: `DerivedSignaler` shipped in `catalog/v0.3.2`, and the
 other two in `v0.4.0-rc.1`.
 Check IDs, signal names, verdict JSON and CLI behavior don't change.
 
-Consumers building a catalog with `New` get the Xid accumulator automatically.
-Consumers using `NewEmpty` with Xid checks register `xid.Accumulator`. Consumers
+Consumers building a catalog with `New` get the Xid and PCIe accumulators
+automatically. Consumers using `NewEmpty` register `xid.Accumulator` with Xid
+checks and `pcie.LinkAccumulator` with `gpu_pcie_max_link`. Consumers
 with their own Xid checks can declare the codes those checks cover with
 `xid.Accumulator{CoveredCodes: ...}` and `catalog.WithAccumulator`.
 
@@ -187,6 +204,9 @@ Planned and already in [#302]:
   from [#231] and [#241], with no exemptions for checks reading derived signals.
 - `CoveredCodes` tests for a consumer's own check on an unknown and an IGNORE
   code.
+- PCIe tests pass unchanged, including the observation round trip and the
+  unsupported-capability cases. The export test checks that refined signals are
+  not exported.
 - `TestRunFixtureVerdicts` in `toolkit/app` runs a real Xid 149 line through
   collection, the accumulator and the sub-code check.
 - The Linux CI configuration passes. No hardware testing is needed, since no
@@ -202,12 +222,12 @@ Planned and already in [#302]:
 - Should a cross-port check like [#256] land as a toolkit aggregation first, or
   wait for accumulators?
 
-References: [#82], [#78], [#231], [#241], [#256], [#260], [#271], [#302].
+References: [#82], [#78], [#231], [#241], [#256], [#260], [#271], [#279], [#302].
 
 ## Implementation
 
-- [#302] (draft): accumulator framework, Xid accumulator, driver version as a
-  node signal, and `CoveredCodes`.
+- [#302] (draft): accumulator framework, Xid and PCIe accumulators, driver
+  version as a node signal, and `CoveredCodes`.
 
 [#78]: https://github.com/dsx-ai-factory/health-validation/pull/78
 [#82]: https://github.com/dsx-ai-factory/health-validation/pull/82
@@ -216,6 +236,7 @@ References: [#82], [#78], [#231], [#241], [#256], [#260], [#271], [#302].
 [#256]: https://github.com/dsx-ai-factory/health-validation/pull/256
 [#260]: https://github.com/dsx-ai-factory/health-validation/pull/260
 [#271]: https://github.com/dsx-ai-factory/health-validation/pull/271
+[#279]: https://github.com/dsx-ai-factory/health-validation/pull/279
 [#302]: https://github.com/dsx-ai-factory/health-validation/pull/302
 [derived-signaler]: https://github.com/dsx-ai-factory/health-validation/blob/main/catalog/health/measurement.go
 [nvlink-aggregation]: https://github.com/dsx-ai-factory/health-validation/blob/main/toolkit/observations/nvlink.go
