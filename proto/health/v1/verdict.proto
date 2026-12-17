@@ -25,6 +25,8 @@ message EvaluateRequest {
   // precision; omitted fields inherit the service defaults.
   optional google.protobuf.Timestamp xid_from = 6;
   optional google.protobuf.Timestamp xid_to = 7;
+  // Allow active hardware diagnostics for this request.
+  optional bool include_active = 8;
 }
 
 // Valid enum spellings match the catalog JSON contract, including lowercase names.
@@ -64,6 +66,7 @@ enum SkipReason {
   NO_APPLICABLE_MEASUREMENT = 6;
   SENSOR_MISSING = 7;
   CADENCE_MISMATCH = 8;
+  ACTIVE_NOT_REQUESTED = 9;
 }
 
 enum MaturityLevel {
@@ -96,7 +99,7 @@ enum ExecutionContext {
   OUT_OF_BAND = 2;
 }
 
-// The schema version follows catalog/health/node-verdict.schema.json, currently 0.7.
+// The schema version follows catalog/health/node-verdict.schema.json, currently 0.8.
 // Required catalog scalars use presence so protojson retains zero-valued fields.
 // Timestamps are RFC3339 strings to preserve the catalog's offset and precision.
 message NodeVerdict {

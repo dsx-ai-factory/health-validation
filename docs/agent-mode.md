@@ -57,7 +57,8 @@ listener must be trusted.
 | `--request-timeout` | `2m` | Admission and evaluation budget; must exceed `collection_timeout_seconds` |
 | `--stuck-call-deadline` | `10m` | Liveness fails after a source call runs this long; must exceed `--request-timeout` |
 | `--node-id` | App-configured identifier, otherwise system hostname | Optional `node_id` replaces it for one request; whitespace-only values fail |
-| `--cadence` | Omitted: all registered checks | Optional `cadence` selects `CONTINUOUS`, `PROLOG`, or `MAINTENANCE` |
+| `--cadence` | Omitted: no cadence filter | Optional `cadence` selects `CONTINUOUS`, `PROLOG`, or `MAINTENANCE` |
+| Active diagnostics | Off | Set `include_active` to `true` in the request to enable eligible active checks |
 | `--execution-context` | `TENANT_GUEST` | Optional `execution_context` selects `OPERATOR_INFRA`, `TENANT_GUEST`, or `OUT_OF_BAND` |
 | `--config` | No overrides | Thresholds, disabled checks, collection timeout, and metrics are loaded once at startup |
 | `--xid-from`, `--xid-to` | Current boot's Xid history | Optional `xid_from` / `xid_to` replace the node-wide time bounds for one request |
@@ -66,7 +67,10 @@ Omitted request fields inherit the service defaults. Overrides do not change
 later requests. Cadence is a nested window, Continuous ⊂ Prolog ⊂ Maintenance;
 checks outside it appear in `skipped_checks` with `CADENCE_MISMATCH`. The YAML
 configuration does not select cadence or execution context. Restart the service
-to load a changed configuration file.
+to load a changed configuration file. To opt into active checks, use
+`GET /verdict?include_active=true`, a POST body of `{"include_active":true}`,
+or `include_active = true` in the gRPC request. An otherwise eligible active
+check appears in `skipped_checks` as `ACTIVE_NOT_REQUESTED` without opt-in.
 
 Configured threshold overrides are checked for wire compatibility before the
 listener starts. A numeric value that would be rounded by the verdict API is
@@ -164,8 +168,9 @@ admission occurs before body decoding; gRPC admission occurs after message
 decoding, before evaluation. This limits admitted work, not open connections.
 Library hosts can set a positive limit with `WithMaxInFlightRequests`.
 Retry overloaded requests with backoff.
-`collection_timeout_seconds` bounds each source call independently (default
-60 seconds). `--request-timeout` separately bounds admission and evaluation,
+`run` and `serve` start sources sequentially in registration order. Each
+source gets its own `collection_timeout_seconds` budget (default 60 seconds)
+when its call starts. `--request-timeout` separately bounds admission and evaluation,
 including time spent waiting for another evaluation (default 2 minutes, matching
 the raw Check API's HTTP write timeout).
 It must exceed the source timeout; allow enough time for sequential source
@@ -358,7 +363,7 @@ a handler that returns proto messages, keeping `agentkit/verdictserver` independ
 catalog and toolkit. `toolkit/verdictproto` is the conversion boundary; the
 catalog and raw collection packages acquire no dependency on it.
 
-The source of truth is the current `NodeVerdict` JSON schema **0.7**, including
+The source of truth is the current `NodeVerdict` JSON schema **0.8**, including
 ordered remediation actions. The proto package is `health.verdict.v1`; its major
 version identifies the wire API, while `schema_version` identifies the verdict
 content. Keep additive fields compatible within the wire API and never reuse

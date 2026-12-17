@@ -43,12 +43,17 @@ func fixtures() map[string]health.NodeVerdict {
 	skipped.Skipped = true
 	skipped.SkipReason = health.CadenceMismatch
 	skipped.SkipDetail = "outside requested cadence"
+	activeSkipped := pass
+	activeSkipped.Skipped = true
+	activeSkipped.SkipReason = health.ActiveNotRequested
+	activeSkipped.SkipDetail = "active check requires explicit opt-in"
 	discovery := health.CheckVerdict{Timestamp: stamp, CheckID: "architecture_discovery", Category: health.Node, Severity: health.Critical, RecommendedAction: health.Drain(health.RemediationActionCheckCollection), Messages: []string{"discovery unavailable"}}
 	return map[string]health.NodeVerdict{
 		"empty":     health.AggregateNodeVerdict(nil),
 		"pass":      health.AggregateNodeVerdict([]health.CheckVerdict{pass}),
 		"critical":  health.AggregateNodeVerdict([]health.CheckVerdict{critical}),
 		"skipped":   health.AggregateNodeVerdict([]health.CheckVerdict{skipped}),
+		"active":    health.AggregateNodeVerdict([]health.CheckVerdict{activeSkipped}),
 		"discovery": health.AggregateNodeVerdict([]health.CheckVerdict{discovery}),
 	}
 }

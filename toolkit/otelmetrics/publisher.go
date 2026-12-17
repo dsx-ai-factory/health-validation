@@ -52,6 +52,7 @@ var skipReasons = []health.SkipReason{
 	health.ArchitectureUnsupported, health.DeploymentUnsupported, health.CheckDisabled,
 	health.InsufficientHistory, health.ThresholdUnconfigured,
 	health.NoApplicableMeasurement, health.SensorMissing, health.CadenceMismatch,
+	health.ActiveNotRequested,
 }
 
 // Spelled out rather than imported from otel/semconv: the keys are stable, and

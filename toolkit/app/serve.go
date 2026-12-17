@@ -197,6 +197,7 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 	if req == nil {
 		return request, status.Error(codes.InvalidArgument, "evaluate request is required")
 	}
+	request.includeActive = req.GetIncludeActive()
 	if req.NodeId != nil {
 		nodeID := strings.TrimSpace(req.GetNodeId())
 		if nodeID == "" {
