@@ -245,6 +245,7 @@ message Value {
     bool bool_value = 4;
     uint64 uint_value = 5;
     DcgmHealthReport dcgm_health_report = 6;
+    EthernetUplinks ethernet_uplinks = 7;
   }
 }
 
@@ -379,4 +380,23 @@ enum NoValueReason {
   NO_VALUE_REASON_NOT_SUPPORTED = 1;
   // Collection succeeded, but there were no targets for this signal.
   NO_VALUE_REASON_NO_TARGETS = 2;
+}
+
+// Physical Ethernet ports exposed by one RDMA device.
+message EthernetUplinks {
+  reserved 1;
+  reserved "pci_address";
+  repeated EthernetUplink ports = 2;
+}
+
+message EthernetUplink {
+  string phys_port_name = 1;
+  string netdev = 2;
+  // When a GID identifies the RDMA port, its observations supply state and rate.
+  uint32 rdma_port = 3;
+  // Without a GID mapping, read carrier and speed directly from the netdev.
+  optional bool carrier = 4;
+  optional uint32 speed_mbps = 5;
+  // PCI function owning this netdev, which can be a sibling of the RDMA PF.
+  string pci_address = 6;
 }

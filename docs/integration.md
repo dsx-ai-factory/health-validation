@@ -132,6 +132,11 @@ which needs systemd 236 or later; without a readable kernel journal for the
 current boot, `gpu_xid_*` and `rdma_linkflap_fatal` return collection-failure
 verdicts. Neither falls back to `/dev/kmsg`, whose ring buffer cannot show
 that nothing was logged in the window.
+
+The three `ib_fabric_*` checks read the host's InfiniBand sysfs by default on
+B200, GB200, B300, GB300, and VR. If the deployment intentionally has no
+RDMA devices, list the three fabric check IDs in `disabled_checks`.
+
 `ib_port_state` is experimental, so it runs only once the config enables it (see
 [Experimental checks](#experimental-checks) below). When it does, it reads
 `/sys/class/infiniband`, which the container sees
@@ -145,7 +150,9 @@ a collection failure, not a skip: the check assumes the run sees the node's
 RDMA devices, which holds on a bare-metal host, in a container or Kubernetes
 worker on host sysfs, and in a VM with HCAs or SR-IOV VFs passed through. A
 deployment without InfiniBand, or a tenant guest with no RDMA device assigned,
-leaves the check unenabled, or lists it in `disabled_checks`.
+leaves the check unenabled, or lists it in `disabled_checks`. The three
+`ib_fabric_*` checks run by default and report UNKNOWN when no port is found,
+so that deployment lists them in `disabled_checks` as well.
 
 The `rdma_topo` check requires access to the host PCI topology. To run it,
 pass `--execution-context OPERATOR_INFRA` to `run` or `serve` (`collect` does not

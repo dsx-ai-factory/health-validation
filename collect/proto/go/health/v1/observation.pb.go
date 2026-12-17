@@ -2092,6 +2092,7 @@ type Value struct {
 	//	*Value_BoolValue
 	//	*Value_UintValue
 	//	*Value_DcgmHealthReport
+	//	*Value_EthernetUplinks
 	Kind          isValue_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2188,6 +2189,15 @@ func (x *Value) GetDcgmHealthReport() *DcgmHealthReport {
 	return nil
 }
 
+func (x *Value) GetEthernetUplinks() *EthernetUplinks {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_EthernetUplinks); ok {
+			return x.EthernetUplinks
+		}
+	}
+	return nil
+}
+
 type isValue_Kind interface {
 	isValue_Kind()
 }
@@ -2216,6 +2226,10 @@ type Value_DcgmHealthReport struct {
 	DcgmHealthReport *DcgmHealthReport `protobuf:"bytes,6,opt,name=dcgm_health_report,json=dcgmHealthReport,proto3,oneof"`
 }
 
+type Value_EthernetUplinks struct {
+	EthernetUplinks *EthernetUplinks `protobuf:"bytes,7,opt,name=ethernet_uplinks,json=ethernetUplinks,proto3,oneof"`
+}
+
 func (*Value_IntValue) isValue_Kind() {}
 
 func (*Value_DoubleValue) isValue_Kind() {}
@@ -2227,6 +2241,8 @@ func (*Value_BoolValue) isValue_Kind() {}
 func (*Value_UintValue) isValue_Kind() {}
 
 func (*Value_DcgmHealthReport) isValue_Kind() {}
+
+func (*Value_EthernetUplinks) isValue_Kind() {}
 
 // DcgmHealthReport preserves one Source health read and its coverage limitations.
 // An empty incident list means only that no incidents were reported.
@@ -2784,6 +2800,138 @@ func (x *NoValue) GetSourceStatus() string {
 	return ""
 }
 
+// Physical Ethernet ports exposed by one RDMA device.
+type EthernetUplinks struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ports         []*EthernetUplink      `protobuf:"bytes,2,rep,name=ports,proto3" json:"ports,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EthernetUplinks) Reset() {
+	*x = EthernetUplinks{}
+	mi := &file_health_v1_observation_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EthernetUplinks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EthernetUplinks) ProtoMessage() {}
+
+func (x *EthernetUplinks) ProtoReflect() protoreflect.Message {
+	mi := &file_health_v1_observation_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EthernetUplinks.ProtoReflect.Descriptor instead.
+func (*EthernetUplinks) Descriptor() ([]byte, []int) {
+	return file_health_v1_observation_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *EthernetUplinks) GetPorts() []*EthernetUplink {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+type EthernetUplink struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	PhysPortName string                 `protobuf:"bytes,1,opt,name=phys_port_name,json=physPortName,proto3" json:"phys_port_name,omitempty"`
+	Netdev       string                 `protobuf:"bytes,2,opt,name=netdev,proto3" json:"netdev,omitempty"`
+	// When a GID identifies the RDMA port, its observations supply state and rate.
+	RdmaPort uint32 `protobuf:"varint,3,opt,name=rdma_port,json=rdmaPort,proto3" json:"rdma_port,omitempty"`
+	// Without a GID mapping, read carrier and speed directly from the netdev.
+	Carrier   *bool   `protobuf:"varint,4,opt,name=carrier,proto3,oneof" json:"carrier,omitempty"`
+	SpeedMbps *uint32 `protobuf:"varint,5,opt,name=speed_mbps,json=speedMbps,proto3,oneof" json:"speed_mbps,omitempty"`
+	// PCI function owning this netdev, which can be a sibling of the RDMA PF.
+	PciAddress    string `protobuf:"bytes,6,opt,name=pci_address,json=pciAddress,proto3" json:"pci_address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EthernetUplink) Reset() {
+	*x = EthernetUplink{}
+	mi := &file_health_v1_observation_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EthernetUplink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EthernetUplink) ProtoMessage() {}
+
+func (x *EthernetUplink) ProtoReflect() protoreflect.Message {
+	mi := &file_health_v1_observation_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EthernetUplink.ProtoReflect.Descriptor instead.
+func (*EthernetUplink) Descriptor() ([]byte, []int) {
+	return file_health_v1_observation_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *EthernetUplink) GetPhysPortName() string {
+	if x != nil {
+		return x.PhysPortName
+	}
+	return ""
+}
+
+func (x *EthernetUplink) GetNetdev() string {
+	if x != nil {
+		return x.Netdev
+	}
+	return ""
+}
+
+func (x *EthernetUplink) GetRdmaPort() uint32 {
+	if x != nil {
+		return x.RdmaPort
+	}
+	return 0
+}
+
+func (x *EthernetUplink) GetCarrier() bool {
+	if x != nil && x.Carrier != nil {
+		return *x.Carrier
+	}
+	return false
+}
+
+func (x *EthernetUplink) GetSpeedMbps() uint32 {
+	if x != nil && x.SpeedMbps != nil {
+		return *x.SpeedMbps
+	}
+	return 0
+}
+
+func (x *EthernetUplink) GetPciAddress() string {
+	if x != nil {
+		return x.PciAddress
+	}
+	return ""
+}
+
 var File_health_v1_observation_proto protoreflect.FileDescriptor
 
 const file_health_v1_observation_proto_rawDesc = "" +
@@ -2936,7 +3084,7 @@ const file_health_v1_observation_proto_rawDesc = "" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"B\n" +
 	"\x0fJournalEntryRef\x12\x17\n" +
 	"\aboot_id\x18\x01 \x01(\tR\x06bootId\x12\x16\n" +
-	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\x87\x02\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\xd0\x02\n" +
 	"\x05Value\x12\x1d\n" +
 	"\tint_value\x18\x01 \x01(\x03H\x00R\bintValue\x12#\n" +
 	"\fdouble_value\x18\x02 \x01(\x01H\x00R\vdoubleValue\x12#\n" +
@@ -2945,7 +3093,8 @@ const file_health_v1_observation_proto_rawDesc = "" +
 	"bool_value\x18\x04 \x01(\bH\x00R\tboolValue\x12\x1f\n" +
 	"\n" +
 	"uint_value\x18\x05 \x01(\x04H\x00R\tuintValue\x12K\n" +
-	"\x12dcgm_health_report\x18\x06 \x01(\v2\x1b.health.v1.DcgmHealthReportH\x00R\x10dcgmHealthReportB\x06\n" +
+	"\x12dcgm_health_report\x18\x06 \x01(\v2\x1b.health.v1.DcgmHealthReportH\x00R\x10dcgmHealthReport\x12G\n" +
+	"\x10ethernet_uplinks\x18\a \x01(\v2\x1a.health.v1.EthernetUplinksH\x00R\x0fethernetUplinksB\x06\n" +
 	"\x04kind\"\xf2\x04\n" +
 	"\x10DcgmHealthReport\x12+\n" +
 	"\x11requested_systems\x18\x02 \x01(\x04R\x10requestedSystems\x12#\n" +
@@ -3005,7 +3154,21 @@ const file_health_v1_observation_proto_rawDesc = "" +
 	"\aNoValue\x120\n" +
 	"\x06reason\x18\x01 \x01(\x0e2\x18.health.v1.NoValueReasonR\x06reason\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12#\n" +
-	"\rsource_status\x18\x03 \x01(\tR\fsourceStatus*\xf7\x02\n" +
+	"\rsource_status\x18\x03 \x01(\tR\fsourceStatus\"U\n" +
+	"\x0fEthernetUplinks\x12/\n" +
+	"\x05ports\x18\x02 \x03(\v2\x19.health.v1.EthernetUplinkR\x05portsJ\x04\b\x01\x10\x02R\vpci_address\"\xea\x01\n" +
+	"\x0eEthernetUplink\x12$\n" +
+	"\x0ephys_port_name\x18\x01 \x01(\tR\fphysPortName\x12\x16\n" +
+	"\x06netdev\x18\x02 \x01(\tR\x06netdev\x12\x1b\n" +
+	"\trdma_port\x18\x03 \x01(\rR\brdmaPort\x12\x1d\n" +
+	"\acarrier\x18\x04 \x01(\bH\x00R\acarrier\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"speed_mbps\x18\x05 \x01(\rH\x01R\tspeedMbps\x88\x01\x01\x12\x1f\n" +
+	"\vpci_address\x18\x06 \x01(\tR\n" +
+	"pciAddressB\n" +
+	"\n" +
+	"\b_carrierB\r\n" +
+	"\v_speed_mbps*\xf7\x02\n" +
 	"\x17CollectionErrorCategory\x12)\n" +
 	"%COLLECTION_ERROR_CATEGORY_UNSPECIFIED\x10\x00\x12%\n" +
 	"!COLLECTION_ERROR_CATEGORY_TIMEOUT\x10\x01\x12)\n" +
@@ -3034,7 +3197,7 @@ func file_health_v1_observation_proto_rawDescGZIP() []byte {
 
 var (
 	file_health_v1_observation_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-	file_health_v1_observation_proto_msgTypes  = make([]protoimpl.MessageInfo, 35)
+	file_health_v1_observation_proto_msgTypes  = make([]protoimpl.MessageInfo, 37)
 	file_health_v1_observation_proto_goTypes   = []any{
 		(CollectionErrorCategory)(0),       // 0: health.v1.CollectionErrorCategory
 		(NoValueReason)(0),                 // 1: health.v1.NoValueReason
@@ -3072,9 +3235,11 @@ var (
 		(*DcgmHealthIncident)(nil),         // 33: health.v1.DcgmHealthIncident
 		(*CollectionError)(nil),            // 34: health.v1.CollectionError
 		(*NoValue)(nil),                    // 35: health.v1.NoValue
-		nil,                                // 36: health.v1.GpuInventoryEntry.FieldErrorsEntry
-		nil,                                // 37: health.v1.DcgmHealthReport.SystemErrorsEntry
-		(*timestamppb.Timestamp)(nil),      // 38: google.protobuf.Timestamp
+		(*EthernetUplinks)(nil),            // 36: health.v1.EthernetUplinks
+		(*EthernetUplink)(nil),             // 37: health.v1.EthernetUplink
+		nil,                                // 38: health.v1.GpuInventoryEntry.FieldErrorsEntry
+		nil,                                // 39: health.v1.DcgmHealthReport.SystemErrorsEntry
+		(*timestamppb.Timestamp)(nil),      // 40: google.protobuf.Timestamp
 	}
 )
 
@@ -3082,20 +3247,20 @@ var file_health_v1_observation_proto_depIdxs = []int32{
 	9,  // 0: health.v1.ObservationBatch.observations:type_name -> health.v1.Observation
 	4,  // 1: health.v1.ObservationBatch.inventory:type_name -> health.v1.HardwareInventory
 	5,  // 2: health.v1.HardwareInventory.gpu_snapshots:type_name -> health.v1.GpuInventorySnapshot
-	38, // 3: health.v1.GpuInventorySnapshot.collected_at:type_name -> google.protobuf.Timestamp
+	40, // 3: health.v1.GpuInventorySnapshot.collected_at:type_name -> google.protobuf.Timestamp
 	6,  // 4: health.v1.GpuInventorySnapshot.inventory:type_name -> health.v1.GpuInventory
 	34, // 5: health.v1.GpuInventorySnapshot.collection_error:type_name -> health.v1.CollectionError
 	7,  // 6: health.v1.GpuInventory.entries:type_name -> health.v1.GpuInventoryEntry
 	8,  // 7: health.v1.GpuInventoryEntry.gpu:type_name -> health.v1.GpuDevice
 	34, // 8: health.v1.GpuInventoryEntry.collection_error:type_name -> health.v1.CollectionError
-	36, // 9: health.v1.GpuInventoryEntry.field_errors:type_name -> health.v1.GpuInventoryEntry.FieldErrorsEntry
+	38, // 9: health.v1.GpuInventoryEntry.field_errors:type_name -> health.v1.GpuInventoryEntry.FieldErrorsEntry
 	10, // 10: health.v1.Observation.target:type_name -> health.v1.ObservationTarget
-	38, // 11: health.v1.Observation.observed_at:type_name -> google.protobuf.Timestamp
+	40, // 11: health.v1.Observation.observed_at:type_name -> google.protobuf.Timestamp
 	28, // 12: health.v1.Observation.value:type_name -> health.v1.Value
 	34, // 13: health.v1.Observation.collection_error:type_name -> health.v1.CollectionError
 	35, // 14: health.v1.Observation.no_value:type_name -> health.v1.NoValue
-	38, // 15: health.v1.Observation.sample_started_at:type_name -> google.protobuf.Timestamp
-	38, // 16: health.v1.Observation.sample_ended_at:type_name -> google.protobuf.Timestamp
+	40, // 15: health.v1.Observation.sample_started_at:type_name -> google.protobuf.Timestamp
+	40, // 16: health.v1.Observation.sample_ended_at:type_name -> google.protobuf.Timestamp
 	11, // 17: health.v1.ObservationTarget.node:type_name -> health.v1.NodeRef
 	12, // 18: health.v1.ObservationTarget.gpu:type_name -> health.v1.GpuRef
 	15, // 19: health.v1.ObservationTarget.nv_link_endpoint:type_name -> health.v1.NvLinkEndpointRef
@@ -3122,26 +3287,28 @@ var file_health_v1_observation_proto_depIdxs = []int32{
 	12, // 40: health.v1.GpuProcessRef.gpu:type_name -> health.v1.GpuRef
 	20, // 41: health.v1.GpuProcessRef.process:type_name -> health.v1.ProcessRef
 	29, // 42: health.v1.Value.dcgm_health_report:type_name -> health.v1.DcgmHealthReport
-	37, // 43: health.v1.DcgmHealthReport.system_errors:type_name -> health.v1.DcgmHealthReport.SystemErrorsEntry
-	30, // 44: health.v1.DcgmHealthReport.group_results:type_name -> health.v1.DcgmHealthGroupResult
-	2,  // 45: health.v1.DcgmHealthGroupResult.native_overall_health:type_name -> health.v1.DcgmHealthReport.HealthResult
-	38, // 46: health.v1.DcgmHealthGroupResult.monitored_since:type_name -> google.protobuf.Timestamp
-	34, // 47: health.v1.DcgmHealthGroupResult.collection_error:type_name -> health.v1.CollectionError
-	31, // 48: health.v1.DcgmHealthGroupResult.entity_results:type_name -> health.v1.DcgmHealthEntityResult
-	10, // 49: health.v1.DcgmHealthEntityResult.entity:type_name -> health.v1.ObservationTarget
-	33, // 50: health.v1.DcgmHealthEntityResult.incidents:type_name -> health.v1.DcgmHealthIncident
-	32, // 51: health.v1.DcgmHealthEntityResult.collection_errors:type_name -> health.v1.DcgmHealthEntityError
-	34, // 52: health.v1.DcgmHealthEntityError.error:type_name -> health.v1.CollectionError
-	2,  // 53: health.v1.DcgmHealthIncident.native_health:type_name -> health.v1.DcgmHealthReport.HealthResult
-	0,  // 54: health.v1.CollectionError.category:type_name -> health.v1.CollectionErrorCategory
-	1,  // 55: health.v1.NoValue.reason:type_name -> health.v1.NoValueReason
-	34, // 56: health.v1.GpuInventoryEntry.FieldErrorsEntry.value:type_name -> health.v1.CollectionError
-	34, // 57: health.v1.DcgmHealthReport.SystemErrorsEntry.value:type_name -> health.v1.CollectionError
-	58, // [58:58] is the sub-list for method output_type
-	58, // [58:58] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	36, // 43: health.v1.Value.ethernet_uplinks:type_name -> health.v1.EthernetUplinks
+	39, // 44: health.v1.DcgmHealthReport.system_errors:type_name -> health.v1.DcgmHealthReport.SystemErrorsEntry
+	30, // 45: health.v1.DcgmHealthReport.group_results:type_name -> health.v1.DcgmHealthGroupResult
+	2,  // 46: health.v1.DcgmHealthGroupResult.native_overall_health:type_name -> health.v1.DcgmHealthReport.HealthResult
+	40, // 47: health.v1.DcgmHealthGroupResult.monitored_since:type_name -> google.protobuf.Timestamp
+	34, // 48: health.v1.DcgmHealthGroupResult.collection_error:type_name -> health.v1.CollectionError
+	31, // 49: health.v1.DcgmHealthGroupResult.entity_results:type_name -> health.v1.DcgmHealthEntityResult
+	10, // 50: health.v1.DcgmHealthEntityResult.entity:type_name -> health.v1.ObservationTarget
+	33, // 51: health.v1.DcgmHealthEntityResult.incidents:type_name -> health.v1.DcgmHealthIncident
+	32, // 52: health.v1.DcgmHealthEntityResult.collection_errors:type_name -> health.v1.DcgmHealthEntityError
+	34, // 53: health.v1.DcgmHealthEntityError.error:type_name -> health.v1.CollectionError
+	2,  // 54: health.v1.DcgmHealthIncident.native_health:type_name -> health.v1.DcgmHealthReport.HealthResult
+	0,  // 55: health.v1.CollectionError.category:type_name -> health.v1.CollectionErrorCategory
+	1,  // 56: health.v1.NoValue.reason:type_name -> health.v1.NoValueReason
+	37, // 57: health.v1.EthernetUplinks.ports:type_name -> health.v1.EthernetUplink
+	34, // 58: health.v1.GpuInventoryEntry.FieldErrorsEntry.value:type_name -> health.v1.CollectionError
+	34, // 59: health.v1.DcgmHealthReport.SystemErrorsEntry.value:type_name -> health.v1.CollectionError
+	60, // [60:60] is the sub-list for method output_type
+	60, // [60:60] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_health_v1_observation_proto_init() }
@@ -3185,17 +3352,19 @@ func file_health_v1_observation_proto_init() {
 		(*Value_BoolValue)(nil),
 		(*Value_UintValue)(nil),
 		(*Value_DcgmHealthReport)(nil),
+		(*Value_EthernetUplinks)(nil),
 	}
 	file_health_v1_observation_proto_msgTypes[27].OneofWrappers = []any{}
 	file_health_v1_observation_proto_msgTypes[28].OneofWrappers = []any{}
 	file_health_v1_observation_proto_msgTypes[30].OneofWrappers = []any{}
+	file_health_v1_observation_proto_msgTypes[34].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_health_v1_observation_proto_rawDesc), len(file_health_v1_observation_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   35,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

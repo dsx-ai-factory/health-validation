@@ -146,11 +146,27 @@ func validateMountRef(mount *MountRef) error {
 	return nil
 }
 
+// CanonicalPCIAddress returns a lowercase domain-qualified BDF in Linux sysfs
+// form. Some providers pad the same PCI domain to eight hex digits.
+func CanonicalPCIAddress(address string) (string, error) {
+	address = strings.ToLower(strings.TrimSpace(address))
+	if err := validatePCIAddress(address); err != nil {
+		return "", err
+	}
+	for len(address) > len("0000:00:00.0") && address[0] == '0' {
+		address = address[1:]
+	}
+	return address, nil
+}
+
 func validatePCIRef(pci *PCIRef) error {
 	if pci == nil {
 		return fmt.Errorf("target has an empty PCI payload")
 	}
-	address := pci.Address
+	return validatePCIAddress(pci.Address)
+}
+
+func validatePCIAddress(address string) error {
 	if len(address) < 12 || len(address) > 16 {
 		return fmt.Errorf("PCI target requires a canonical domain-qualified address")
 	}

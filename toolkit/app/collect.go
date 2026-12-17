@@ -220,7 +220,21 @@ func (a *App) builtinCollect(ctx context.Context, cycle *collect.Cycle) ([]colle
 		collectadapters.XID(func() map[string]string {
 			return gpuinventory.UUIDsByPCI(inventory.Cached(cycle))
 		}),
-		collectadapters.InfiniBand(),
+		// The fabric measurement's per-GPU average divides by the GPUs
+		// enumerated this cycle. run and serve reuse discovery's snapshot;
+		// collect skips discovery, so this may be the read that takes it. A
+		// GPU whose handle failed still counts, or its share of the bandwidth
+		// would be credited to the others.
+		collectadapters.InfiniBand(func() (int64, error) {
+			snapshot := inventory.Snapshot(ctx, cycle)
+			if count, ok := gpuinventory.Slots(snapshot); ok {
+				return count, nil
+			}
+			if cause := inventory.Cause(cycle); cause != nil {
+				return 0, cause
+			}
+			return 0, fmt.Errorf("GPU enumeration failed: %s", snapshot.GetCollectionError().GetDetail())
+		}),
 		collectadapters.NVLink(),
 	}
 	if !a.noDCGMHealth {

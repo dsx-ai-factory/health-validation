@@ -91,11 +91,14 @@ func linkFlapVerdict(t *testing.T, m health.Measurement) health.CheckVerdict {
 // The adapter requests every mapped InfiniBand signal and builds the
 // link-flap measurement beside the ports.
 func TestInfiniBandAdapter(t *testing.T) {
-	a := InfiniBand()
+	a := InfiniBand(nil)
 	if a.Name() != "infiniband" || a.Category() != health.InfiniBand {
 		t.Fatalf("name=%q category=%v", a.Name(), a.Category())
 	}
-	if got, want := slices.Sorted(maps.Keys(a.Signals())), slices.Sorted(slices.Values(observations.MappedSignalsFor(health.InfiniBand))); !slices.Equal(got, want) {
+	// Beyond the converter's mappings, the adapter reads each device's
+	// identity for the fabric measurement it builds itself.
+	want := append(observations.MappedSignalsFor(health.InfiniBand), ibsignals.BoardID.ID(), ibsignals.HCAType.ID(), ibsignals.PhysicalFunctionPCIAddress.ID(), ibsignals.PhysicalPort.ID())
+	if got := slices.Sorted(maps.Keys(a.Signals())); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 		t.Fatalf("signals = %v, want %v", got, want)
 	}
 	ms := a.Build(slices.Concat(
@@ -128,14 +131,14 @@ func TestInfiniBandAdapterGroupsLinkFlapPerNode(t *testing.T) {
 		flapTransition("b", "c1", ibsignals.LinkStateDown, 0),
 		flapTransition("b", "c2", ibsignals.LinkStateUp, 10*time.Second),
 	)
-	m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand().Build(obs))
+	m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand(nil).Build(obs))
 	if len(m.Errors()) != 0 || !slices.Equal(m.OutageDurations, []int64{10}) {
 		t.Fatalf("measurement = %+v errors %v", m, m.Errors())
 	}
 
 	failure := observation.NewCollectionErrorObservation(ibsignals.LinkTransitionInterface.ID(), ibsignals.LinkTransitionInterface.Unit(),
 		"c", "ReadKernelBoot", nil, timestamppb.New(time.Unix(1, 0)), &observation.CollectionError{Category: observation.CollectionErrorCategoryUnavailable})
-	m = oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand().Build(append(obs, failure)))
+	m = oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand(nil).Build(append(obs, failure)))
 	if len(m.Errors()) != 1 {
 		t.Fatalf("source-scoped failure from another source: errors = %v, want one", m.Errors())
 	}
@@ -150,7 +153,7 @@ func TestInfiniBandAdapterFailsSilentSource(t *testing.T) {
 		"unrelated signals only": healthyGPUObservations()[:1],
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand().Build(obs))
+			m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand(nil).Build(obs))
 			if len(m.Errors()) != 1 || !strings.Contains(m.Errors()[0].Err().Error(), "no link-flap scan marker") {
 				t.Fatalf("errors = %v", m.Errors())
 			}
@@ -164,7 +167,7 @@ func TestInfiniBandAdapterFailsSilentSource(t *testing.T) {
 // TestInfiniBandAdapterErroredCoversLinkFlap fails the link-flap check on a
 // domain-wide failure such as a cycle timeout, with a retry recommendation.
 func TestInfiniBandAdapterErroredCoversLinkFlap(t *testing.T) {
-	m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand().Errored(health.ErrCollectionTimeout))
+	m := oneOf[infiniband.LinkFlapMeasurement](t, InfiniBand(nil).Errored(health.ErrCollectionTimeout))
 	if len(m.Errors()) != 1 || !slices.Equal(m.Errors()[0].FailedSignals(), infiniband.MeasurementSignals()) {
 		t.Fatalf("errors = %v", m.Errors())
 	}
@@ -182,7 +185,7 @@ func TestInfiniBandAdapterErroredCoversLinkFlap(t *testing.T) {
 func TestInfiniBandAdapterGroupsByPort(t *testing.T) {
 	obs := slices.Concat(portObservations("mlx5_1", 1, "Ethernet", 100), portObservations("mlx5_0", 1, "InfiniBand", 400))
 	obs = append(obs, healthyGPUObservations()...)
-	got := ports(InfiniBand().Build(obs))
+	got := ports(InfiniBand(nil).Build(obs))
 	if len(got) != 2 {
 		t.Fatalf("got %d port measurements, want two: %v", len(got), got)
 	}
@@ -221,7 +224,7 @@ func TestInfiniBandAdapterAttributesFailures(t *testing.T) {
 	obs = append(obs, replace(portObservations("mlx5_0", 1, "InfiniBand", 400), ibsignals.RateGbps.ID(), rateFailed)...)
 
 	byEntity := make(map[string]infiniband.PortMeasurement)
-	for _, m := range ports(InfiniBand().Build(obs)) {
+	for _, m := range ports(InfiniBand(nil).Build(obs)) {
 		byEntity[m.EntityID()] = m
 	}
 	if len(byEntity) != 2 {
@@ -251,9 +254,9 @@ func TestInfiniBandAdapterSourceFailure(t *testing.T) {
 		got  []health.Measurement
 		want health.EntityKey
 	}{
-		{name: "source failure", got: InfiniBand().Build([]*observation.Observation{sourceFailure()}), want: health.SourceEntity("infiniband.sysfs")},
-		{name: "no observations", got: InfiniBand().Build(nil), want: health.SourceEntity("collect.infiniband")},
-		{name: "errored", got: InfiniBand().Errored(errors.New("timeout")), want: health.SourceEntity("collect.infiniband")},
+		{name: "source failure", got: InfiniBand(nil).Build([]*observation.Observation{sourceFailure()}), want: health.SourceEntity("infiniband.sysfs")},
+		{name: "no observations", got: InfiniBand(nil).Build(nil), want: health.SourceEntity("collect.infiniband")},
+		{name: "errored", got: InfiniBand(nil).Errored(errors.New("timeout")), want: health.SourceEntity("collect.infiniband")},
 	} {
 		port := oneOf[infiniband.PortMeasurement](t, tc.got)
 		if port.EntityID() != "" {
@@ -274,7 +277,7 @@ func TestInfiniBandAdapterSourceFailure(t *testing.T) {
 func TestInfiniBandAdapterDistinguishesPortsFromEnumerationFailure(t *testing.T) {
 	obs := slices.Concat(portObservations("mlx5_0", 1, "InfiniBand", 400), portObservations("mlx5_1", 1, "InfiniBand", 400))
 	obs = append(obs, sourceFailure())
-	ms := InfiniBand().Build(obs)
+	ms := InfiniBand(nil).Build(obs)
 	var keys []health.EntityKey
 	for _, m := range ports(ms) {
 		keys = append(keys, health.KeyOf(m))

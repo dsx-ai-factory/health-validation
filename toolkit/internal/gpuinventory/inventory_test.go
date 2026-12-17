@@ -102,21 +102,25 @@ func TestGPUCountFromInventory(t *testing.T) {
 		snapshot *observation.GPUInventorySnapshot
 		name     string
 		want     int64
+		slots    int64
 	}{
-		{name: "healthy", snapshot: inventory(gpuEntry(0, gb200), gpuEntry(1, gb200), gpuEntry(2, gb200), gpuEntry(3, gb200)), want: 4},
+		{name: "healthy", snapshot: inventory(gpuEntry(0, gb200), gpuEntry(1, gb200), gpuEntry(2, gb200), gpuEntry(3, gb200)), want: 4, slots: 4},
 		// A successful enumeration that found nothing proves zero GPUs.
-		{name: "zero GPUs", snapshot: inventory(), want: 0},
+		{name: "zero GPUs", snapshot: inventory(), want: 0, slots: 0},
 		// A slot whose handle failed keeps its source index but is not
-		// counted.
-		{name: "failed handle", snapshot: inventory(gpuEntry(0, gb200), failedEntry(1, handleOperation), gpuEntry(2, gb200), gpuEntry(3, gb200)), want: 3},
-		{name: "every handle failed", snapshot: inventory(failedEntry(0, handleOperation), failedEntry(1, handleOperation)), want: 0},
+		// counted. It is still one of the node's slots.
+		{name: "failed handle", snapshot: inventory(gpuEntry(0, gb200), failedEntry(1, handleOperation), gpuEntry(2, gb200), gpuEntry(3, gb200)), want: 3, slots: 4},
+		{name: "every handle failed", snapshot: inventory(failedEntry(0, handleOperation), failedEntry(1, handleOperation)), want: 0, slots: 2},
 		// A GPU whose handle loaded still counts when a later read failed.
-		{name: "partial identity", snapshot: inventory(gpuEntry(0, gb200), failedEntry(1, "GetUUID"), failedEntry(2, "NewDevice"), failedEntry(3, "GetIndex")), want: 4},
+		{name: "partial identity", snapshot: inventory(gpuEntry(0, gb200), failedEntry(1, "GetUUID"), failedEntry(2, "NewDevice"), failedEntry(3, "GetIndex")), want: 4, slots: 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := measureCount(t, New(opened(&fakeReader{snapshot: tc.snapshot})))
 			if _, isInt := o.GetValue().GetKind().(*observation.Value_IntValue); !isInt || o.GetValue().GetIntValue() != tc.want {
 				t.Fatalf("count=%v, want int %d", o.GetValue(), tc.want)
+			}
+			if slots, ok := Slots(tc.snapshot); !ok || slots != tc.slots {
+				t.Fatalf("slots=%d, %v, want %d", slots, ok, tc.slots)
 			}
 			if o.GetTarget().GetNode() == nil || o.GetTarget().GetNode().GetId() != "" {
 				t.Fatalf("target=%v, want NodeTarget(\"\")", o.GetTarget())
@@ -125,6 +129,9 @@ func TestGPUCountFromInventory(t *testing.T) {
 				t.Fatalf("provenance not taken from the snapshot: %v", o)
 			}
 		})
+	}
+	if _, ok := Slots(enumerationFailure()); ok {
+		t.Error("a failed enumeration proved a slot count")
 	}
 }
 

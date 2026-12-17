@@ -3,8 +3,11 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "infiniband",
     srcs = [
+        "fabric.go",
+        "fabric_role.go",
         "linkflap.go",
         "measurement.go",
+        "measurement_fabric.go",
         "measurement_port.go",
         "port_state.go",
     ],
@@ -16,6 +19,8 @@ go_library(
 go_test(
     name = "infiniband_test",
     srcs = [
+        "fabric_role_test.go",
+        "fabric_test.go",
         "linkflap_test.go",
         "measurement_port_test.go",
         "port_state_test.go",

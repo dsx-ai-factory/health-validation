@@ -19,6 +19,8 @@ var paths = map[string]string{
 	ibsignals.FirmwareVersion.ID():                 "fw_ver",
 	ibsignals.BoardID.ID():                         "board_id",
 	ibsignals.HCAType.ID():                         "hca_type",
+	ibsignals.PhysicalPort.ID():                    "device/uevent",
+	ibsignals.PhysicalFunctionPCIAddress.ID():      "device/physfn",
 	ibsignals.State.ID():                           "state",
 	ibsignals.StateName.ID():                       "state",
 	ibsignals.PhysicalState.ID():                   "phys_state",
@@ -83,6 +85,18 @@ var paths = map[string]string{
 func parse(definition collect.Signal, raw string) (*observation.Value, error) {
 	raw = strings.TrimSpace(raw)
 	switch definition {
+	case ibsignals.PhysicalPort:
+		raw = pciSlotName(raw)
+		if raw == "" {
+			return nil, fmt.Errorf("missing PCI_SLOT_NAME")
+		}
+		fallthrough
+	case ibsignals.PhysicalFunctionPCIAddress:
+		address, err := observation.CanonicalPCIAddress(raw)
+		if err != nil {
+			return nil, fmt.Errorf("PCI address %q: %w", raw, err)
+		}
+		return &observation.Value{Kind: &observation.Value_StringValue{StringValue: address}}, nil
 	case ibsignals.LinkLayer, ibsignals.FirmwareVersion, ibsignals.BoardID, ibsignals.HCAType:
 		return &observation.Value{Kind: &observation.Value_StringValue{StringValue: raw}}, nil
 	case ibsignals.State, ibsignals.PhysicalState, ibsignals.StateName, ibsignals.PhysicalStateName:
@@ -124,4 +138,14 @@ func parse(definition collect.Signal, raw string) (*observation.Value, error) {
 		return &observation.Value{Kind: &observation.Value_UintValue{UintValue: value}}, nil
 	}
 	return &observation.Value{Kind: &observation.Value_IntValue{IntValue: int64(value)}}, nil
+}
+
+// pciSlotName extracts the BDF from a PCI function's uevent.
+func pciSlotName(uevent string) string {
+	for line := range strings.SplitSeq(uevent, "\n") {
+		if slot, ok := strings.CutPrefix(line, "PCI_SLOT_NAME="); ok {
+			return slot
+		}
+	}
+	return ""
 }

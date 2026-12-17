@@ -8,6 +8,7 @@ go_library(
         "fields.go",
         "parse.go",
         "source.go",
+        "topology.go",
     ],
     importpath = "github.com/dsx-ai-factory/health-validation/collect/source/infiniband",
     deps = [
