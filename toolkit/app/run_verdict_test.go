@@ -90,14 +90,14 @@ func fixtureCases() []fixtureCase {
 			{check: "gpu_xid_149_4", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 		}},
 		{name: "Xid 145 nonfatal", node: xid(xid145Line), exit: exitOK, want: []fixtureResult{
-			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
+			{check: "gpu_xid_145", severity: health.Warning, action: health.Monitor, entities: []string{"0000:5f:00"}},
 		}},
 		{name: "Xid 149 fatal with unknown pid", node: xid("NVRM: Xid (PCI:0018:01:00): 149, pid='<unknown>', name=<unknown>, NETIR_LINK_EVT Fatal XC0 i0 Link 08 (0x004505c6 0x00000000)"), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_xid_149", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 			{check: "gpu_xid_149_4", severity: health.Critical, action: resetGPU, entities: []string{"0018:01:00"}},
 		}},
 		{name: "Xid 145 nonfatal with unknown pid", node: xid("NVRM: Xid (PCI:0000:5f:00): 145, pid='<unknown>', name=<unknown>, RLW_REMAP Nonfatal XC0 i0 Link 02"), exit: exitOK, want: []fixtureResult{
-			{check: "gpu_xid_145", severity: health.Warning, action: health.NoAction, entities: []string{"0000:5f:00"}},
+			{check: "gpu_xid_145", severity: health.Warning, action: health.Monitor, entities: []string{"0000:5f:00"}},
 		}},
 		{name: "Xid 154", node: xid(xid154Line), exit: exitUnhealthy, want: []fixtureResult{
 			{check: "gpu_xid_154", severity: health.Critical, action: resetGPU, entities: []string{"GPU-0"}},
@@ -142,6 +142,11 @@ var (
 	xid48    = fixtureResult{check: "gpu_xid_48", severity: health.Critical, action: resetGPU, entities: []string{"GPU-0"}}
 	xid79    = fixtureResult{check: "gpu_xid_79", severity: health.Critical, action: health.Drain(health.RemediationActionRestartOS, health.RemediationActionServiceRequired), entities: []string{"GPU-0"}}
 )
+
+// experimentalOffByDefault is the skip a fixture on an architecture the
+// experimental port check declares (every fixture but H100) reports without
+// a config that enables it. H100 reports the architecture skip instead.
+var experimentalOffByDefault = map[string]health.SkipReason{"ib_port_state": health.CheckDisabled}
 
 // dcgmHealthOffByDefault holds the experimental DCGM health checks that apply to
 // the node. The NVLink ones come in a shared-fabric variant for GB200, GB300 and
@@ -192,8 +197,8 @@ func TestRunFixtureVerdicts(t *testing.T) {
 			}
 			sharedFabric := strings.Contains(tc.node.model, "NVIDIA GB")
 			wantSkips := dcgmHealthOffByDefault(sharedFabric)
-			if sharedFabric {
-				wantSkips["ib_port_state"] = health.CheckDisabled
+			if !strings.Contains(tc.node.model, "H100") {
+				maps.Copy(wantSkips, experimentalOffByDefault)
 			}
 			if (sharedFabric || strings.Contains(tc.node.model, "NVIDIA B300")) && !slices.Contains(tc.node.args, "OPERATOR_INFRA") {
 				wantSkips["rdma_topo"] = health.DeploymentUnsupported

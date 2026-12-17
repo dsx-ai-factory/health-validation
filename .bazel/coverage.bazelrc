@@ -1,0 +1,9 @@
+# Defaults for `bazel coverage`, shared by CI (.github/workflows/coverage.yml) and local runs.
+# The combined report lands at bazel-out/_coverage/_coverage_report.dat.
+coverage --combined_report=lcov
+coverage --test_lang_filters=go
+coverage --instrument_test_targets=false
+
+# Not measured: generated protobuf code, example programs (their tests only check wiring), and
+# the codegen tools, whose output //docs:reference_update_test already checks.
+coverage --instrumentation_filter=^//,-^//third_party[/:],-^//proto/go[/:],-^//collect/proto/go[/:],-^//agentkit/examples[/:],-^//catalog/cmd[/:],-^//proto/cmd[/:]

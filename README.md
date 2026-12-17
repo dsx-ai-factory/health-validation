@@ -1,6 +1,7 @@
 # NVIDIA Health Validation
 
 [![CI](https://github.com/dsx-ai-factory/health-validation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/health-validation/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/dsx-ai-factory/health-validation/graph/badge.svg)](https://codecov.io/gh/dsx-ai-factory/health-validation)
 
 NVIDIA Health Validation runs on a GPU node, evaluates hardware and driver state against calibrated thresholds, and returns a structured verdict. The verdict answers one question: is this node ready to accept the next workload?
 
@@ -236,7 +237,8 @@ The catalog includes these check families:
 | `ib_fabric_ports` | infiniband | Whether every east/west port is ACTIVE with its link up, and at least one exists. The check identifies physical adapters by `hca_type` and uses the board ID only for ConnectX-7 and ConnectX-8. | `excluded_ports` |
 | `ib_fabric_bandwidth_per_gpu` | infiniband | Active east/west bandwidth averaged over the node's GPUs. The minimum defaults to 400 Gb/s per GPU on B200 and GB200, 800 on B300 and GB300, and 1600 on VR200. | `min_fabric_gbps_per_gpu` |
 | `dcgm_health_<code>` | gpu, nvlink, pcie | One check per DCGM error code (`DCGM_FR_*`) its passive-health watch raises, such as `dcgm_health_row_remap_failure`, plus `dcgm_health_unknown_<category>` for codes the catalog does not list (WARNING for WARN, CRITICAL for FAIL; every result names the GPU by UUID and PCI address). Experimental: off unless enabled | None |
-| `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
+| `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences` |
+| `gpu_xid_144`..`gpu_xid_150` | xid | What each NVLink5 occurrence resolves to through NVIDIA's decode table; Xid 145 rows that defer to Xid 154 leave the action to `gpu_xid_154` | `occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |
 | `gpu_xid_154` | xid | The recovery action Xid 154 last reported per GPU (CRITICAL for a reset, reboot, or P2P drain; WARNING for an action the catalog does not map or an unreadable transition; INFO for none; `occurrences` counts reports per action) | `occurrences` |
 | `gpu_xid_informational` | xid | A logged Xid code that NVIDIA's Xid catalog marks Unused, IGNORE or gives no resolution, and no registered check covers (INFO, no action) | `occurrences` |
@@ -274,7 +276,7 @@ Warning-class Xids are individual `gpu_xid_<code>` checks.
 
 ## Prerequisites
 
-- go 1.27.3
+- go 1.27.5
 - Linux sysfs exposing `/sys/devices/system/cpu/{possible,online}` and `/sys/devices/system/node/online` (required for CPU collection)
 - NVIDIA driver with NVML (libnvidia-ml), for GPU inventory, compute processes, NVLink, and PCIe device matching (not required if you supply measurements directly)
 - For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`.
@@ -301,10 +303,10 @@ The binary is written to `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when
 `health-validation run`.
 
 The CLI links NVML and DCGM through cgo, so this needs a C compiler. It also
-needs Go 1.27.3 or later. Go 1.21 or later switches to a newer toolchain on its
+needs Go 1.27.5 or later. Go 1.21 or later switches to a newer toolchain on its
 own when `GOTOOLCHAIN` is `auto` (the default), and may pick a release newer
-than 1.27.3. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
-`golang-go` (1.18), install Go 1.27.3 or later yourself.
+than 1.27.5. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
+`golang-go` (1.18), install Go 1.27.5 or later yourself.
 
 `@main` is not supported for `go install`: it still resolves to a pre-merge
 `toolkit` pseudo-version. To install the tip of `main`, pin the root module's
@@ -519,8 +521,7 @@ checks:
   gpu_xid_79:
     occurrences: 2
   gpu_xid_149:
-    fatal_occurrences: 1
-    nonfatal_occurrences: 5
+    occurrences: 3
 disabled_checks:
   - gpu_performance_state
 ```

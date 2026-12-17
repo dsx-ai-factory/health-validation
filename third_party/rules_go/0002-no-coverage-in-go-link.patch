@@ -1,0 +1,11 @@
+--- a/go/private/actions/link.bzl
++++ b/go/private/actions/link.bzl
+@@ -76,8 +76,6 @@
+     # in archives via CGO_LDFLAGS if it's needed.
+     extldflags = [f for f in extldflags_from_cc_toolchain(go) if f not in ("-lstdc++", "-lc++", "-static")]
+ 
+-    if go.coverage_enabled:
+-        extldflags.append("--coverage")
+     if go.mode.linkmode == LINKMODE_C_SHARED and go.mode.goos in ("darwin", "ios"):
+         # The Go linker doesn't pass -install_name, so ld64 would use the
+         # execroot-relative output path as the install name. Binaries linking

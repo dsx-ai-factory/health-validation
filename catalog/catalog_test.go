@@ -137,6 +137,7 @@ func TestCatalog_B300Coverage(t *testing.T) {
 		"ib_fabric_bandwidth_per_gpu",
 		"ib_fabric_link_layer",
 		"ib_fabric_ports",
+		"ib_port_state",
 		"nvlink_active",
 		"nvlink_bandwidth_count_speed",
 		"nvlink_capabilities",
@@ -169,9 +170,7 @@ func TestCatalog_B300Coverage(t *testing.T) {
 // accident. gb300NotVR names the exceptions and why; one that gains VR, or
 // no longer exists, must be removed from it.
 func TestCatalog_VRFollowsGB300(t *testing.T) {
-	gb300NotVR := map[string]string{
-		"ib_port_state": "scoped to GB200 and GB300 in #201, pending validation on other GPUs",
-	}
+	gb300NotVR := map[string]string{}
 	seen := map[string]bool{}
 	for _, cd := range New().List(Filter{}) {
 		reason, listed := gb300NotVR[cd.ID]

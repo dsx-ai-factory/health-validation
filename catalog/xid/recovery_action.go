@@ -146,3 +146,13 @@ func recoveryActionCounts(events []XidEvent, gpu string) map[string]int64 {
 // reports whose transition could not be read. It cannot
 // collide with a code, which is always read as a hex value.
 const recoveryActionUnreadable = "unreadable"
+
+// isMappedRecoveryRequest reports whether action asks for a recovery step
+// gpu_xid_154 maps: not None, and not a code it does not recognize.
+func isMappedRecoveryRequest(action RecoveryAction) bool {
+	code, ok := parseHexUint32(action.ToCode)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(recoverySteps, func(step recoveryStep) bool { return slices.Contains(step.codes, code) })
+}
