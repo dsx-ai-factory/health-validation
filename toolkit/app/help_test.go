@@ -18,7 +18,7 @@ func TestTopLevelHelpListsCommandsAndGlobalFlags(t *testing.T) {
 			t.Errorf("top-level help does not list %q with its summary:\n%s", c.name, help)
 		}
 	}
-	for _, want := range []string{"usage: test [global flags] <run|collect|serve|version> [flags]", "-verbose", "test <command> -help"} {
+	for _, want := range []string{"usage: test [global flags] <run|collect|evaluate|serve|version> [flags]", "-verbose", "test <command> -help"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("top-level help does not contain %q:\n%s", want, help)
 		}
@@ -58,7 +58,7 @@ func TestUnknownCommandShowsUsage(t *testing.T) {
 	if code := New().WithProgramName("test").Run([]string{"bogus"}, &stdout, &stderr); code != exitError {
 		t.Fatalf("Run(bogus) = %d, want %d", code, exitError)
 	}
-	if !strings.Contains(stderr.String(), `unknown command "bogus"`) || !strings.Contains(stderr.String(), "<run|collect|serve|version>") {
+	if !strings.Contains(stderr.String(), `unknown command "bogus"`) || !strings.Contains(stderr.String(), "<run|collect|evaluate|serve|version>") {
 		t.Errorf("unknown command output = %q", stderr.String())
 	}
 }

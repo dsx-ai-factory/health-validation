@@ -73,6 +73,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   replayed. Consumers replacing the built-in PCI signals
   `pci.link.width.max` and `pci.link.generation.max` claim them with
   `WithCollect`. ([#279](https://github.com/dsx-ai-factory/health-validation/pull/279))
+- `health-validation evaluate --input <path>` evaluates an `ObservationBatch`
+  saved by `collect` and prints the node's verdict without reading the host. It
+  takes `--config`, `--cadence`, and `--execution-context` as `run` does, records
+  no override audit entries, and publishes no metrics. `collect` now reads the
+  GPU inventory on every run, under the collection timeout, and adds a
+  `node.architecture` observation holding the architecture or the discovery
+  failure. For a batch without one, pass `--architecture`: it must be an
+  architecture a registered check declares.
+  ([#164](https://github.com/dsx-ai-factory/health-validation/pull/164))
 - `--xid-from` and `--xid-to` accept up to six decimal places, such as
   `--xid-to 1792603600.4`, so back-to-back windows can be split inside a second.
   ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
