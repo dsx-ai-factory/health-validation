@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -49,9 +50,39 @@ func (reader *collectionReader) readHealth(ctx context.Context) (*observation.DC
 	if failure != nil {
 		return nil, failure
 	}
-	// Identity lookup runs last so its failure cannot discard health findings.
+	// Identity and version lookups run last so their failure cannot discard
+	// health findings.
 	reader.enrichHealthIdentities(ctx, report)
+	report.HostengineVersion = reader.hostengineVersion(ctx)
 	return report, nil
+}
+
+// hostengineVersion returns the connected hostengine's DCGM version, read once
+// per session. A failed read returns "" and is tried again next collection.
+func (reader *collectionReader) hostengineVersion(ctx context.Context) string {
+	source := reader.source
+	version, _ := runNative(ctx, reader, func(_ context.Context, session *clientSession) (string, error) {
+		if !session.hostengineVersionRead {
+			buildInfo, err := source.native.HostengineBuildInfo()
+			if err != nil {
+				return "", err
+			}
+			session.hostengineVersion, session.hostengineVersionRead = buildInfoVersion(buildInfo), true
+		}
+		return session.hostengineVersion, nil
+	})
+	return version
+}
+
+// buildInfoVersion returns the version entry of DCGM build information, which
+// is key:value pairs separated by semicolons.
+func buildInfoVersion(buildInfo string) string {
+	for pair := range strings.SplitSeq(buildInfo, ";") {
+		if key, value, ok := strings.Cut(pair, ":"); ok && strings.TrimSpace(key) == "version" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 // readHealthReport assembles the requested group outcomes into one report.

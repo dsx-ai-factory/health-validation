@@ -446,6 +446,56 @@ func TestHealthReportMetadataAndSharedClient(t *testing.T) {
 	}
 }
 
+// The report names the hostengine's DCGM version, read once per session from
+// its build information. A failed read leaves it empty without losing the
+// findings, and a later collection tries again.
+func TestHealthReportNamesHostengineVersionOncePerSession(t *testing.T) {
+	member := &observation.DCGMHealthEntityResult{Entity: healthTestGPUTarget(0), GroupMember: proto.Bool(true)}
+	raw := &observation.DCGMHealthReport{GroupResults: []*observation.DCGMHealthGroupResult{{EntityResults: []*observation.DCGMHealthEntityResult{member}}}}
+	native := &healthLifecycleNative{health: &fakeHealthWatch{report: raw}}
+	native.hostengineErr = errors.New("version unavailable")
+	source := newSource(native, &sync.Mutex{})
+	t.Cleanup(func() { _ = source.Close() })
+	registerMetricAndHealth(t, source)
+	read := func(name string) *observation.DCGMHealthReport {
+		t.Helper()
+		result := source.Collect(context.Background(), newTestCycle(t, name), CollectionRequest{Health: true})
+		if result.HealthError != nil {
+			t.Fatalf("%s: %v", name, result.HealthError)
+		}
+		return result.HealthReport
+	}
+
+	if got := read("failed"); got.GetHostengineVersion() != "" || len(got.GetGroupResults()) != 1 || len(got.GetGroupResults()[0].GetEntityResults()) != 1 {
+		t.Fatalf("report after a failed version read = %v, want the findings and no version", got)
+	}
+	native.hostengineErr = nil
+	native.hostengineBuildInfo = "version:4.4.2;arch:x86_64;buildtype:Release"
+	for _, name := range []string{"first", "second"} {
+		if got := read(name).GetHostengineVersion(); got != "4.4.2" {
+			t.Errorf("%s: hostengine version = %q, want 4.4.2", name, got)
+		}
+	}
+	if calls := native.hostengineCalls.Load(); calls != 2 {
+		t.Errorf("version reads = %d, want the failed one and one the session keeps", calls)
+	}
+}
+
+func TestBuildInfoVersion(t *testing.T) {
+	for buildInfo, want := range map[string]string{
+		"version:4.4.2;arch:x86_64;buildtype:Release": "4.4.2",
+		"arch:aarch64; version: 4.5.0 ;commit:abc":    "4.5.0",
+		"version:4.4.2":                  "4.4.2",
+		"buildversion:9.9.9;arch:x86_64": "",
+		"arch:x86_64":                    "",
+		"":                               "",
+	} {
+		if got := buildInfoVersion(buildInfo); got != want {
+			t.Errorf("buildInfoVersion(%q) = %q, want %q", buildInfo, got, want)
+		}
+	}
+}
+
 func TestHealthReportPreservesNativeAvailability(t *testing.T) {
 	switchTarget := &observation.ObservationTarget{Kind: &observation.ObservationTarget_NVSwitch{NvSwitch: &observation.NVSwitchRef{Native: &observation.NativeEntityRef{Source: Name, EntityKind: 3}}}}
 	unknownTarget := &observation.ObservationTarget{Kind: &observation.ObservationTarget_NativeEntity{NativeEntity: &observation.NativeEntityRef{Source: Name, EntityKind: 71}}}

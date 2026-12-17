@@ -135,6 +135,15 @@ func (*nativeLibrary) AllGPUIndices() ([]uint, error) {
 	return gpuIndices, nil
 }
 
+// HostengineBuildInfo reads the connected hostengine's build information.
+func (*nativeLibrary) HostengineBuildInfo() (string, error) {
+	info, err := godcgm.GetHostengineVersionInfo()
+	if err != nil {
+		return "", dcgmErrorFromError(err)
+	}
+	return info.RawBuildInfoString, nil
+}
+
 // HealthGPUIndices excludes detached GPUs, which reject health watches.
 func (library *nativeLibrary) HealthGPUIndices() ([]uint, error) {
 	ids, err := library.healthGPUIndices()
