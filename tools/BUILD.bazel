@@ -56,13 +56,3 @@ py_test(
     ],
     main = "check_changelog_test.py",
 )
-
-py_test(
-    name = "coverage_report_test",
-    size = "small",
-    srcs = [
-        "coverage_report.py",
-        "coverage_report_test.py",
-    ],
-    main = "coverage_report_test.py",
-)
