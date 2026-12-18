@@ -64,16 +64,15 @@ func FabricLinkLayer() health.CheckDefinition {
 // FabricPorts fails each east/west port (see [ClassifyDevice]) that is not
 // ACTIVE with its link up, and a node with NVIDIA RDMA devices but no
 // east/west port, so a misclassified node fails rather than passing on an
-// empty set. The expected set is the set present; a rail that is
-// deliberately down on every node is named in excluded_ports by its
-// fabric_down_ports label. A port whose state could not be read reports
+// empty set. The expected set is the set present, less any port
+// the config's infiniband.fabric_excluded_ports drops. A port whose state could not be read reports
 // UNKNOWN, never down. It reads no rate, so an unreadable one leaves it
 // evaluating.
 func FabricPorts() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "ib_fabric_ports",
 		Name:        "InfiniBand Fabric Ports",
-		Description: "Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.",
+		Description: "Requires at least one east/west port and checks that every one is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.",
 		Category:    health.InfiniBand,
 
 		RequiredSignals: []string{
@@ -96,38 +95,29 @@ func FabricPorts() health.CheckDefinition {
 		MaturityLevel:     health.Stable,
 		RecommendedAction: fabricAction(),
 
-		Thresholds: map[string]health.ThresholdSpec{
-			"excluded_ports": {
-				Value:       []string{},
-				ValueType:   health.ThresholdStringList,
-				Category:    health.DefaultThreshold,
-				Description: "East/west ports this check does not fail when down, each as fabric_down_ports names it: \"<device>/<port>\" for InfiniBand (\"mlx5_3/1\"), \"<device>/<phys_port_name>\" for Ethernet (\"mlx5_3/p0\"). Empty by default. For a rail that is deliberately down on every node that reads the config. It affects this check only: a down port adds no bandwidth to ib_fabric_bandwidth_per_gpu whether or not it is listed, and a listed port that is up still counts. A misspelled entry excludes nothing.",
-			},
-		},
-
 		Rules: []health.Rule{
 			{
 				Expression: "size(fabric_ports) == 0",
 				Severity:   health.Critical,
 				Message:    noFabricPorts,
 			},
-			// Every non-excluded down port matches exactly one of the next three
+			// Every down port matches exactly one of the next three
 			// rules, by whether its physical link is up and, if it is, whether
 			// the port is waiting for a subnet manager. A port with no
 			// recorded physical state counts as having no link, so a down
 			// port cannot pass for want of one.
 			{
-				Expression: `fabric_down_ports.exists(p, !(p in excluded_ports) && !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`,
+				Expression: `fabric_down_ports.exists(p, !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`,
 				Severity:   health.Critical,
 				Message:    "At least one east/west port does not have its physical link up; physical states: ${fabric_port_physical_states}. Check that the port is enabled and connected.",
 			},
 			{
-				Expression: `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"])`,
+				Expression: `fabric_down_ports.exists(p, p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"])`,
 				Severity:   health.Critical,
 				Message:    "At least one east/west port has its link up but is in INIT or ARMED instead of ACTIVE; port states: ${fabric_port_states}. This can indicate a problem with the subnet manager.",
 			},
 			{
-				Expression: `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && !(p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"]))`,
+				Expression: `fabric_down_ports.exists(p, p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && !(p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"]))`,
 				Severity:   health.Critical,
 				Message:    "At least one east/west port has its physical link up but is neither ACTIVE nor waiting for a subnet manager; port states: ${fabric_port_states}. Check the port and driver state on the host.",
 			},

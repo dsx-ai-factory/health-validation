@@ -72,6 +72,43 @@ func TestFabricDeduplicatesPhysicalPorts(t *testing.T) {
 	}
 }
 
+// A port named in the exclusion list is left out of the fabric whether it is
+// up, down, or on another link layer.
+func TestFabricExcludesListedPorts(t *testing.T) {
+	obs := slices.Concat(
+		deviceIdentityObservations("mlx5_0", "MT_0000000838", "MT4129", "0000:17:00.0"), portObservations("mlx5_0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:17:00.1"), downPortObservations("mlx5_1", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_2", "DEL0000000042", "MT4133", "0000:01:02.0"), portObservations("mlx5_2", 1, "Ethernet", 200),
+	)
+	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs, "mlx5_1/1", "mlx5_2/1", "mlx5_9").Build(obs))
+	if len(fabric.Errors()) != 0 {
+		t.Fatalf("errors = %v", fabric.Errors())
+	}
+	if !slices.Equal(fabric.Ports, []string{"mlx5_0/1"}) || len(fabric.DownPorts) != 0 || !slices.Equal(fabric.LinkLayers, []string{"InfiniBand"}) || !slices.Equal(fabric.HCATypes, []string{"MT4129"}) || fabric.ActiveGbps != 400 {
+		t.Errorf("ports=%v down=%v link layers=%v HCA types=%v bandwidth=%v, want only the active MT4129 mlx5_0/1 at 400 Gb/s", fabric.Ports, fabric.DownPorts, fabric.LinkLayers, fabric.HCATypes, fabric.ActiveGbps)
+	}
+	for _, port := range []string{"mlx5_1/1", "mlx5_2/1"} {
+		if fabric.ExcludedDevices[port] == "" {
+			t.Errorf("excluded devices = %v, want %s listed with its reason", fabric.ExcludedDevices, port)
+		}
+	}
+}
+
+// A physical port is excluded by the label of any RDMA name that exposes it,
+// not only the one the fabric reports it under.
+func TestFabricExcludesPortByAlias(t *testing.T) {
+	const bdf = "0001:af:00.1"
+	obs := slices.Concat(
+		deviceIdentityObservations("rdma0", "MT_123", "MT4129", bdf), portObservations("rdma0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_0", "MT_123", "MT4129", bdf), portObservations("mlx5_0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_1", "MT_123", "MT4129", "0002:af:00.1"), portObservations("mlx5_1", 1, "InfiniBand", 100),
+	)
+	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs, "rdma0/1").Build(obs))
+	if len(fabric.Errors()) != 0 || !slices.Equal(fabric.Ports, []string{"mlx5_1/1"}) || fabric.ActiveGbps != 100 || fabric.ExcludedDevices["mlx5_0/1"] == "" {
+		t.Errorf("ports=%v bandwidth=%v excluded=%v errors=%v, want mlx5_0/1 excluded through its alias rdma0/1", fabric.Ports, fabric.ActiveGbps, fabric.ExcludedDevices, fabric.Errors())
+	}
+}
+
 // OEM and unidentified ConnectX-9 boards contribute alongside the recognized ConnectX-7 rails.
 func TestFabricClassifiesByIdentity(t *testing.T) {
 	var obs []*observation.Observation

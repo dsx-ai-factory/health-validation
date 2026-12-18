@@ -86,6 +86,7 @@ func (a *App) serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	a.fabricExcludedPorts = cfg.InfiniBand.FabricExcludedPorts
 	if *requestTimeout <= collectionTimeout(cfg) {
 		return fail(fmt.Errorf("--request-timeout must exceed collection_timeout_seconds (%s)", collectionTimeout(cfg)))
 	}

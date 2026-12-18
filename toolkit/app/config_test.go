@@ -888,6 +888,13 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
+func TestInfiniBandFabricExcludedPortsConfig(t *testing.T) {
+	cfg := mustLoadConfig(t, writeConfig(t, "infiniband:\n  fabric_excluded_ports:\n    - mlx5_6/p0\n"))
+	if got := cfg.InfiniBand.FabricExcludedPorts; !slices.Equal(got, []string{"mlx5_6/p0"}) {
+		t.Errorf("fabric_excluded_ports = %v, want [mlx5_6/p0]", got)
+	}
+}
+
 func TestDCGMHealthConfigDefaultsToDCGMSettings(t *testing.T) {
 	cfg := mustLoadConfig(t, writeConfig(t, "collection_timeout_seconds: 30\n"))
 	got := cfg.DCGMHealth.watchOptions()

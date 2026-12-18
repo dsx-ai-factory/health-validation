@@ -64,7 +64,7 @@ Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no
 
 `ib_fabric_ports`
 
-Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
+Requires at least one east/west port and checks that every one is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
 
 | Property | Value |
 |---|---|
@@ -77,21 +77,15 @@ Requires at least one east/west port and checks that every non-excluded port is 
 | Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
 | Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr>, <nobr>`fabric_port_states`</nobr>, <nobr>`fabric_port_physical_states`</nobr> |
 
-**Thresholds**
-
-| Name | Value | Unit | Category | Description |
-|---|---|---|---|---|
-| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | East/west ports this check does not fail when down, each as fabric_down_ports names it: "&lt;device>/&lt;port>" for InfiniBand ("mlx5_3/1"), "&lt;device>/&lt;phys_port_name>" for Ethernet ("mlx5_3/p0"). Empty by default. For a rail that is deliberately down on every node that reads the config. It affects this check only: a down port adds no bandwidth to ib_fabric_bandwidth_per_gpu whether or not it is listed, and a listed port that is up still counts. A misspelled entry excludes nothing. |
-
 **Rules**
 
 - **CRITICAL** when `size(fabric_ports) == 0`
   - Message: No east/west fabric was identified. Networking devices were excluded with the following reasons: $\{fabric_excluded_devices\}. If this node is not expected to have an east/west fabric, add ib_fabric_ports, ib_fabric_link_layer and ib_fabric_bandwidth_per_gpu to disabled_checks.
-- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`
   - Message: At least one east/west port does not have its physical link up; physical states: $\{fabric_port_physical_states\}. Check that the port is enabled and connected.
-- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"])`
+- **CRITICAL** when `fabric_down_ports.exists(p, p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"])`
   - Message: At least one east/west port has its link up but is in INIT or ARMED instead of ACTIVE; port states: $\{fabric_port_states\}. This can indicate a problem with the subnet manager.
-- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && !(p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"]))`
+- **CRITICAL** when `fabric_down_ports.exists(p, p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && !(p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"]))`
   - Message: At least one east/west port has its physical link up but is neither ACTIVE nor waiting for a subnet manager; port states: $\{fabric_port_states\}. Check the port and driver state on the host.
 
 **Recommended action:** operational state `drain`; remediation `service_required`
@@ -100,7 +94,7 @@ Requires at least one east/west port and checks that every non-excluded port is 
 
 `ib_port_state`
 
-Verifies every port (InfiniBand and RoCE alike, unless its link layer is excluded) is in the expected logical state (ACTIVE) and physical link state (LinkUp). Fails CRITICAL per port that is not. Assumes the run sees the node's RDMA devices under /sys/class/infiniband; a guest with no RDMA device assigned sees none and reports UNKNOWN, so such deployments list the check in disabled_checks.
+Verifies every port (InfiniBand and RoCE alike, unless its link layer or the port itself is excluded) is in the expected logical state (ACTIVE) and physical link state (LinkUp). Fails CRITICAL per port that is not. Assumes the run sees the node's RDMA devices under /sys/class/infiniband; a guest with no RDMA device assigned sees none and reports UNKNOWN, so such deployments list the check in disabled_checks.
 
 | Property | Value |
 |---|---|
@@ -118,14 +112,15 @@ Verifies every port (InfiniBand and RoCE alike, unless its link layer is exclude
 | Name | Value | Unit | Category | Description |
 |---|---|---|---|---|
 | <nobr>`excluded_link_layers`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | Link layers, as sysfs names them ("InfiniBand", "Ethernet"), whose ports this check does not assess. Empty by default, so every port is checked. Add "Ethernet" for a fleet whose RoCE ports are uncabled, rather than disabling the check. A misspelled entry excludes nothing. |
+| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | Ports this check does not assess, each as "&lt;device>/&lt;port>" ("mlx5_5/1", the form the verdict's entities use) or a bare device name for every port on it. Empty by default. Applies on every node that reads the config. An excluded port whose state cannot be read still reports UNKNOWN. A misspelled entry excludes nothing. |
 | <nobr>`expected_ib_physical_state`</nobr> | LinkUp | state | <nobr>`DEFAULT`</nobr> | Physical link state every port must report, as sysfs names it in phys_state: Sleep, Polling, Disabled, PortConfigurationTraining, LinkUp, LinkErrorRecovery, or Phy Test. Case-sensitive; a misspelling fails every port rather than passing one. Override per fleet. |
 | <nobr>`expected_ib_state`</nobr> | ACTIVE | state | <nobr>`DEFAULT`</nobr> | Logical port state every port must report, as sysfs names it (the text after the colon in /sys/class/infiniband/&lt;dev>/ports/&lt;n>/state): DOWN, INIT, ARMED, ACTIVE, or ACTIVE_DEFER. Case-sensitive; a misspelling fails every port rather than passing one. Override per fleet. |
 
 **Rules**
 
-- **CRITICAL** when `!(ib_link_layer in excluded_link_layers) && ib_state != expected_ib_state`
+- **CRITICAL** when `!(ib_link_layer in excluded_link_layers) && !(ib_device in excluded_ports) && !(ib_device + "/" + string(ib_port) in excluded_ports) && ib_state != expected_ib_state`
   - Message: Port $\{ib_device\}:$\{ib_port\} ($\{ib_link_layer\}): state $\{ib_state\}, expected $\{expected_ib_state\}.
-- **CRITICAL** when `!(ib_link_layer in excluded_link_layers) && ib_physical_state != expected_ib_physical_state`
+- **CRITICAL** when `!(ib_link_layer in excluded_link_layers) && !(ib_device in excluded_ports) && !(ib_device + "/" + string(ib_port) in excluded_ports) && ib_physical_state != expected_ib_physical_state`
   - Message: Port $\{ib_device\}:$\{ib_port\} ($\{ib_link_layer\}): physical state $\{ib_physical_state\}, expected $\{expected_ib_physical_state\}.
 
 **Recommended action:** operational state `drain`; remediation `restart_os` → `service_required`

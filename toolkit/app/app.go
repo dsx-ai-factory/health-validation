@@ -116,6 +116,8 @@ type App struct {
 	customChecks    []health.CheckDefinition
 	collectSources  []collectSource
 	collectAdapters []CollectAdapter
+	// fabricExcludedPorts is the config's infiniband.fabric_excluded_ports.
+	fabricExcludedPorts []string
 	// stderrLogging, set via WithStderrLogging, asks Run to install a
 	// stderr-backed slog default honoring --verbose.
 	stderrLogging bool
@@ -352,6 +354,7 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	a.fabricExcludedPorts = cfg.InfiniBand.FabricExcludedPorts
 
 	request.audit = true
 	request.xidJournal = xidJournal
@@ -624,6 +627,7 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	a.fabricExcludedPorts = cfg.InfiniBand.FabricExcludedPorts
 	cat, timeout, err := buildCatalog(cfg, a.customChecks, "", health.DriverVersion{}, health.TenantGuest)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)

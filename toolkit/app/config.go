@@ -53,6 +53,7 @@ import (
 type Config struct {
 	Checks                   map[string]map[string]any `yaml:"checks"`
 	DisabledChecks           []string                  `yaml:"disabled_checks"`
+	InfiniBand               InfiniBandConfig          `yaml:"infiniband"`
 	Experimental             ExperimentalConfig        `yaml:"experimental"`
 	Metrics                  MetricsConfig             `yaml:"metrics"`
 	DCGMHealth               DCGMHealthConfig          `yaml:"dcgm_health"`
@@ -106,6 +107,18 @@ type MetricsConfig struct {
 	Endpoint           string            `yaml:"endpoint"`
 	TimeoutSeconds     int               `yaml:"timeout_seconds"`
 	Enabled            bool              `yaml:"enabled"`
+}
+
+// InfiniBandConfig sets how the east/west fabric is assembled for the
+// ib_fabric_* checks. A port named in FabricExcludedPorts is left out of the
+// fabric whatever its state, by the label the fabric signals give it:
+//
+//	infiniband:
+//	  fabric_excluded_ports:
+//	    - mlx5_3/1    # InfiniBand: <device>/<port>
+//	    - mlx5_6/p0   # Ethernet: <device>/<phys_port_name>
+type InfiniBandConfig struct {
+	FabricExcludedPorts []string `yaml:"fabric_excluded_ports"`
 }
 
 // DCGMHealthConfig sets how DCGM samples health for the dcgm_health_* checks.

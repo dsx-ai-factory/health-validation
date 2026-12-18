@@ -234,7 +234,7 @@ func (a *App) builtinCollect(ctx context.Context, cycle *collect.Cycle) ([]colle
 				return 0, cause
 			}
 			return 0, fmt.Errorf("GPU enumeration failed: %s", snapshot.GetCollectionError().GetDetail())
-		}),
+		}, a.fabricExcludedPorts...),
 		collectadapters.NVLink(),
 	}
 	if !a.noDCGMHealth {
