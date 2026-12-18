@@ -32,6 +32,7 @@ var familyArchitectures = [5][]string{ampereArchitectures, hopperArchitectures, 
 type catalogRow struct {
 	mnemonic    string
 	inOperation string
+	linkage     string
 	code        int64
 	applies     [5]bool // a100, h_x00, b_x00, gb_x00, rubin
 	unused      bool
@@ -81,7 +82,7 @@ func loadXidCatalog(t *testing.T) []catalogRow {
 		if err != nil {
 			t.Fatalf("%s:%d: code: %v", xidCatalogPath, i+1, err)
 		}
-		row := catalogRow{code: code, mnemonic: fields[1], inOperation: fields[8]}
+		row := catalogRow{code: code, mnemonic: fields[1], inOperation: fields[8], linkage: fields[10]}
 		flags := []*bool{&row.unused, &row.applies[0], &row.applies[1], &row.applies[2], &row.applies[3], &row.applies[4]}
 		for j, flag := range flags {
 			switch fields[2+j] {
@@ -185,6 +186,7 @@ const (
 	fieldSeverity      = "severity"
 	fieldAction        = "action"
 	fieldArchitectures = "architectures"
+	fieldLinkage       = "linkage"
 	// fieldRules is an exception in a hand-written check's rules, which the
 	// comparison does not read.
 	fieldRules = "rules"
@@ -236,6 +238,8 @@ var knownDeviations = func() map[deviationKey]deviation {
 	add(fieldAction, deviation{accepts: &reset, reason: "XID_154_EVAL; the reset follows parsing-policy rule 47, without the rule's Xid 154 override"}, 109)
 	add(fieldAction, deviation{accepts: &reset, reason: "CHECK_UVM resets only if UVM or vGPU was in use, which the journal cannot show, so the check always resets (#138)"}, 159)
 	add(fieldRules, deviation{reason: "on A100 any Xid 74 keeps the generic drain, because WORKFLOW_NVLINK_ERR documents Hopper registers only; TestXid74_ArchitectureAndThreshold pins it"}, 74)
+	add(fieldLinkage, deviation{issue: 463, reason: "no node-level test of the code with a same-GPU Xid 154"}, 175, 179, 180)
+	add(fieldLinkage, deviation{issue: 464, reason: "no node-level test of the code with a same-GPU Xid 154"}, 177)
 	return out
 }()
 
@@ -328,6 +332,11 @@ func catalogDifferences(rows []catalogRow) differences {
 			diffs.add(code, fieldDisposition, "it is in infoXids, but the catalog does not list it")
 		}
 	}
+	for _, code := range xid154FixtureCodes {
+		if Xid154Fixtures[code] == nil {
+			diffs.add(code, fieldLinkage, "#421 names it, but no node-level test pairs it with a same-GPU Xid 154")
+		}
+	}
 	return diffs
 }
 
@@ -395,5 +404,108 @@ func TestXidCatalog_Conformance(t *testing.T) {
 		if _, ok := diffs[key]; !ok {
 			t.Errorf("knownDeviations: Xid %d %s (%s) no longer differs from the catalog; delete the entry", key.code, key.field, d.reason)
 		}
+	}
+}
+
+// linkage is what the catalog's "Xid 154 linkage" column says about a code.
+type linkage int
+
+const (
+	linkageNone linkage = iota
+	// linkageLinked is "yes", or the driver release from which the code
+	// triggers an Xid 154.
+	linkageLinked
+	linkageConditional
+)
+
+func (l linkage) String() string {
+	return [...]string{"none", "linked", "conditional"}[l]
+}
+
+var linkageSinceDriverRE = regexp.MustCompile(`^CUDA \d+(\.\d+)*; GPU driver R\d+$`)
+
+// parseLinkage reads one linkage cell. ok is false for wording it does not
+// know, so a new wording needs a decision.
+func parseLinkage(cell string) (l linkage, ok bool) {
+	switch {
+	case cell == "", strings.EqualFold(cell, "no"):
+		return linkageNone, true
+	case cell == "yes", strings.HasPrefix(cell, "yes; "), linkageSinceDriverRE.MatchString(cell):
+		return linkageLinked, true
+	case cell == "Observed; conditional":
+		return linkageConditional, true
+	}
+	return linkageNone, false
+}
+
+// xid154LinkedCodes are the codes the catalog expects to trigger an Xid 154.
+// Each keeps its own check's verdict: no check ties a logged Xid 154 to the
+// fault it answers. The parsing-policy proposal (#468) covers that.
+var xid154LinkedCodes = []int64{
+	48, 62, 63, 64, 74, 79, 94, 95, 109, 110, 119, 120, 136, 140, 143, 144, 145, 146, 147, 148,
+	149, 150, 155, 156, 158, 159, 160, 161, 175, 177, 179, 180,
+}
+
+// xid154ConditionalCodes are marked "Observed; conditional".
+var xid154ConditionalCodes = []int64{184}
+
+// xid154FixtureCodes are the linked codes #421 names. Each needs a
+// node-level test of the code with a same-GPU Xid 154, registered in
+// Xid154Fixtures.
+var xid154FixtureCodes = []int64{175, 177, 179, 180}
+
+func TestParseLinkage(t *testing.T) {
+	tests := []struct {
+		cell   string
+		want   linkage
+		wantOK bool
+	}{
+		{"", linkageNone, true},
+		{"no", linkageNone, true},
+		{"No", linkageNone, true},
+		{"yes", linkageLinked, true},
+		{"yes; support with Xid introduction", linkageLinked, true},
+		{"CUDA 12.7; GPU driver R565", linkageLinked, true},
+		{"CUDA 12.9; GPU driver R575", linkageLinked, true},
+		{"Observed; conditional", linkageConditional, true},
+		{"CUDA 12.7", linkageNone, false},
+		{"maybe", linkageNone, false},
+	}
+	for _, tt := range tests {
+		got, ok := parseLinkage(tt.cell)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("parseLinkage(%q) = (%v, %v), want (%v, %v)", tt.cell, got, ok, tt.want, tt.wantOK)
+		}
+	}
+}
+
+// TestXidCatalog_Xid154Linkage checks that xid154LinkedCodes and
+// xid154ConditionalCodes are exactly the codes the snapshot marks, and runs
+// the node-level tests registered in Xid154Fixtures.
+func TestXidCatalog_Xid154Linkage(t *testing.T) {
+	for _, r := range loadXidCatalog(t) {
+		got, ok := parseLinkage(r.linkage)
+		if !ok {
+			t.Errorf("Xid %d: Xid 154 linkage %q has unknown wording", r.code, r.linkage)
+			continue
+		}
+		want := linkageNone
+		switch {
+		case slices.Contains(xid154LinkedCodes, r.code):
+			want = linkageLinked
+		case slices.Contains(xid154ConditionalCodes, r.code):
+			want = linkageConditional
+		}
+		if got != want {
+			t.Errorf("Xid %d: the catalog's Xid 154 linkage %q reads %v, recorded %v", r.code, r.linkage, got, want)
+		}
+	}
+	for _, code := range xid154FixtureCodes {
+		if !slices.Contains(xid154LinkedCodes, code) {
+			t.Errorf("Xid %d needs a linkage fixture but is not in xid154LinkedCodes", code)
+		}
+	}
+	for _, code := range slices.Sorted(maps.Keys(Xid154Fixtures)) {
+		t.Run(fmt.Sprintf("Xid %d with Xid 154", code), Xid154Fixtures[code])
 	}
 }
