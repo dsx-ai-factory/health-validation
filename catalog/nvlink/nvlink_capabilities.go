@@ -8,7 +8,14 @@ import "github.com/dsx-ai-factory/health-validation/catalog/health"
 // NVLinkCapabilities returns the check definition that verifies every
 // NVLink on each GPU advertises the capabilities required for multi-GPU
 // communication: peer-to-peer access, system-memory access, peer-to-peer
-// and system-memory atomics, SLI, and link validity.
+// and system-memory atomics, and link validity.
+//
+// SLI is not judged. NVLink on NVSwitch systems (HGX B200, GB200 NVL72)
+// does not use an SLI bridge, and drivers from R620 report
+// NVML_NVLINK_CAP_SLI_BRIDGE as unsupported on healthy links. A rule on it
+// drained healthy nodes. all_links_support_sli is not a required signal,
+// so `run` and `serve` do not read it for this check and it does not
+// appear in the check's observed_values. Only `collect` still records it.
 //
 // Each capability is a per-GPU boolean, healthy when true. The NVML
 // collector initializes every signal to true, clears one to false the
@@ -28,7 +35,7 @@ func NVLinkCapabilities() health.CheckDefinition {
 	return health.CheckDefinition{
 		ID:          "nvlink_capabilities",
 		Name:        "NVLink Capabilities",
-		Description: "Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, SLI, and link validity).",
+		Description: "Verifies every NVLink on each GPU reports the capabilities required for multi-GPU communication (P2P, system-memory access, P2P and system-memory atomics, and link validity).",
 		Category:    health.NVLink,
 
 		Dependencies: []string{"gpu_count"},
@@ -39,7 +46,6 @@ func NVLinkCapabilities() health.CheckDefinition {
 			SignalAllLinksSupportSysmemAccess,
 			SignalAllLinksSupportP2PAtomics,
 			SignalAllLinksSupportSysmemAtomics,
-			SignalAllLinksSupportSLI,
 			SignalAllLinksSupportLink,
 		},
 
@@ -73,11 +79,6 @@ func NVLinkCapabilities() health.CheckDefinition {
 				Expression: "all_links_support_sysmem_atomics == false",
 				Severity:   health.Critical,
 				Message:    "GPU ${gpu_id}: one or more NVLinks do not support system memory atomics.",
-			},
-			{
-				Expression: "all_links_support_sli == false",
-				Severity:   health.Critical,
-				Message:    "GPU ${gpu_id}: one or more NVLinks do not support SLI.",
 			},
 			{
 				Expression: "all_links_support_link == false",

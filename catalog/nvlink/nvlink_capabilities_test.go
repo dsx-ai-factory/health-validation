@@ -130,7 +130,6 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 		{"sysmem_access", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAccess = false }, "system memory access"},
 		{"p2p_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportP2PAtomics = false }, "P2P atomics"},
 		{"sysmem_atomics", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSysmemAtomics = false }, "system memory atomics"},
-		{"sli", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportSLI = false }, "do not support SLI."},
 		{"link", func(m *nvlink.NVLinkMeasurement) { m.AllLinksSupportLink = false }, "Link capability"},
 	}
 	for _, tc := range cases {
@@ -154,6 +153,22 @@ func TestNVLinkCapabilities_CapabilityUnsupported(t *testing.T) {
 				t.Errorf("RecommendedAction = %v, want Drain/retest_hardware", v.RecommendedAction)
 			}
 		})
+	}
+}
+
+// SLI is not judged: NVSwitch systems have no SLI bridge, and R620 drivers
+// report NVML_NVLINK_CAP_SLI_BRIDGE unsupported on healthy links. With every
+// other capability present the check passes.
+func TestNVLinkCapabilities_SLIUnsupportedPasses(t *testing.T) {
+	m := healthyCapabilities()
+	m.AllLinksSupportSLI = false
+
+	v, err := fabricCatalog().Evaluate("nvlink_capabilities", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Severity != health.Pass {
+		t.Errorf("severity = %v, want PASS; messages %q", v.Severity, v.Messages)
 	}
 }
 
