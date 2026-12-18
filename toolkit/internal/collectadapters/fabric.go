@@ -120,7 +120,7 @@ func fabricDevices(obs []*observation.Observation) (map[string]*deviceIdentity, 
 }
 
 // buildFabric aggregates the physical ports reported by the sensor.
-func buildFabric(measurements []health.Measurement, obs []*observation.Observation, gpuCount GPUCounter) infiniband.FabricMeasurement {
+func buildFabric(measurements []health.Measurement, obs []*observation.Observation, gpuCount GPUCounter, excludedPorts []string) infiniband.FabricMeasurement {
 	devices, inventoryErr := fabricDevices(obs)
 	byDevice := make(map[string]map[int64]infiniband.PortMeasurement)
 	for _, m := range measurements {
@@ -265,6 +265,10 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 	for _, key := range slices.Sorted(maps.Keys(ports)) {
 		p := ports[key]
 		delete(aliases, p.device)
+		if slices.Contains(excludedPorts, p.label) {
+			fabric.ExcludedDevices[p.label] = "listed in infiniband.fabric_excluded_ports"
+			continue
+		}
 		addFabricPort(&fabric, p.port, p.label, p.boardID, layers)
 	}
 	for device, alias := range aliases {

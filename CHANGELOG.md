@@ -160,6 +160,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   layer would also drop the live ports beside it. Like `excluded_link_layers`,
   a misspelled entry excludes nothing; an excluded port whose state cannot be
   read still reports UNKNOWN. ([#376](https://github.com/dsx-ai-factory/health-validation/pull/376))
+- The config takes `infiniband.fabric_excluded_ports`, a list of east/west
+  port labels (`mlx5_3/1`, `mlx5_6/p0`) left out of the fabric measurement
+  whatever their state, so `ib_fabric_ports`, `ib_fabric_link_layer` and
+  `ib_fabric_bandwidth_per_gpu` all ignore them.
+  ([#376](https://github.com/dsx-ai-factory/health-validation/pull/376))
 
 ### Fixes
 

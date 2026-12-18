@@ -20,8 +20,9 @@ const linkFlapSinceUnknown = "boot"
 // CLI's link-flap measurement and the port measurements from the collect
 // sysfs port sensor, and from those plus each device's identity the node's
 // fabric measurement, whose per-GPU average divides by gpuCount (nil fails
-// that average alone).
-func InfiniBand(gpuCount GPUCounter) *infiniBandAdapter {
+// that average alone). A port named in fabricExcludedPorts is left out of the
+// fabric measurement whatever its state.
+func InfiniBand(gpuCount GPUCounter, fabricExcludedPorts ...string) *infiniBandAdapter {
 	a := newDomainAdapter(health.InfiniBand, erroredInfiniBand)
 	for signal, fields := range fabricFeeds {
 		a.feeds[signal] = append(a.feeds[signal], fields...)
@@ -29,19 +30,20 @@ func InfiniBand(gpuCount GPUCounter) *infiniBandAdapter {
 	a.complete = func(measurements []health.Measurement) []health.Measurement {
 		return completePorts(completeLinkFlap(measurements))
 	}
-	return &infiniBandAdapter{domainAdapter: a, gpuCount: gpuCount}
+	return &infiniBandAdapter{domainAdapter: a, gpuCount: gpuCount, fabricExcludedPorts: fabricExcludedPorts}
 }
 
 type infiniBandAdapter struct {
 	*domainAdapter
-	gpuCount GPUCounter
+	gpuCount            GPUCounter
+	fabricExcludedPorts []string
 }
 
 // Build adds the fabric measurement, which the converter cannot build: it
 // joins every port with its device's identity, which no port field carries.
 func (a *infiniBandAdapter) Build(obs []*observation.Observation) []health.Measurement {
 	measurements := a.domainAdapter.Build(obs)
-	return append(measurements, buildFabric(measurements, obs, a.gpuCount))
+	return append(measurements, buildFabric(measurements, obs, a.gpuCount, a.fabricExcludedPorts))
 }
 
 // erroredInfiniBand fails every measurement type of the category, so a
