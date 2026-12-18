@@ -156,8 +156,8 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 	hcaTypes := make(map[string]bool)
 	layers := make(map[string]bool)
 	type physicalPort struct {
-		device, label, boardID string
-		port                   infiniband.PortMeasurement
+		device, label, boardID, hcaType string
+		port                            infiniband.PortMeasurement
 	}
 	ports := make(map[string]physicalPort)
 	aliases := make(map[string]string)
@@ -205,10 +205,9 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		// so the label does not depend on which alias a GID maps. A later
 		// alias supplies only the RDMA port reading the first one lacked.
 		record := func(key, label string, port infiniband.PortMeasurement) {
-			hcaTypes[id.hcaType] = true
 			first, seen := ports[key]
 			if !seen {
-				ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, port: port}
+				ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, hcaType: id.hcaType, port: port}
 				return
 			}
 			aliases[device] = first.device
@@ -269,6 +268,7 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			fabric.ExcludedDevices[p.label] = "listed in infiniband.fabric_excluded_ports"
 			continue
 		}
+		hcaTypes[p.hcaType] = true
 		addFabricPort(&fabric, p.port, p.label, p.boardID, layers)
 	}
 	for device, alias := range aliases {

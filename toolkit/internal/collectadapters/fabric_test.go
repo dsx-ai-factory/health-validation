@@ -84,8 +84,8 @@ func TestFabricExcludesListedPorts(t *testing.T) {
 	if len(fabric.Errors()) != 0 {
 		t.Fatalf("errors = %v", fabric.Errors())
 	}
-	if !slices.Equal(fabric.Ports, []string{"mlx5_0/1"}) || len(fabric.DownPorts) != 0 || !slices.Equal(fabric.LinkLayers, []string{"InfiniBand"}) || fabric.ActiveGbps != 400 {
-		t.Errorf("ports=%v down=%v link layers=%v bandwidth=%v, want only the active mlx5_0/1 at 400 Gb/s", fabric.Ports, fabric.DownPorts, fabric.LinkLayers, fabric.ActiveGbps)
+	if !slices.Equal(fabric.Ports, []string{"mlx5_0/1"}) || len(fabric.DownPorts) != 0 || !slices.Equal(fabric.LinkLayers, []string{"InfiniBand"}) || !slices.Equal(fabric.HCATypes, []string{"MT4129"}) || fabric.ActiveGbps != 400 {
+		t.Errorf("ports=%v down=%v link layers=%v HCA types=%v bandwidth=%v, want only the active MT4129 mlx5_0/1 at 400 Gb/s", fabric.Ports, fabric.DownPorts, fabric.LinkLayers, fabric.HCATypes, fabric.ActiveGbps)
 	}
 	for _, port := range []string{"mlx5_1/1", "mlx5_2/1"} {
 		if fabric.ExcludedDevices[port] == "" {
