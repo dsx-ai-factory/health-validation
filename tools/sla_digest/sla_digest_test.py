@@ -1026,6 +1026,7 @@ class FakeClient:
         self.timeline_requests = []
         self.review_requests = []
         self.searches = []
+        self.full_searches = []
 
     def paginate(self, path, params):
         if path.endswith("/pulls"):
@@ -1045,6 +1046,10 @@ class FakeClient:
             if key in query:
                 return items[:limit], len(items)
         return [], 0
+
+    def search_all(self, query):
+        self.full_searches.append(query)
+        return self.results.get("is:closed closed:>=", [])
 
     def matches(self, query):
         self.searches.append((query, None))
@@ -1678,6 +1683,256 @@ class ConfigTest(unittest.TestCase):
             with self.subTest(message):
                 with self.assertRaisesRegex(sd.ConfigError, message):
                     config(**overrides)
+
+
+def closed_pr(
+    n: int,
+    opened: datetime,
+    closed: datetime,
+    merged: bool = True,
+    login: str = "outsider",
+    **extra,
+) -> dict:
+    return {
+        **search_item(n),
+        "user": user(login, extra.pop("bot", False)),
+        "author_association": "NONE",
+        "created_at": iso(opened),
+        "closed_at": iso(closed),
+        "pull_request": {"merged_at": iso(closed) if merged else None},
+        **extra,
+    }
+
+
+def stale(n: int, opened: datetime, quiet_since: datetime, **extra) -> sd.StaleItem:
+    fields = dict(
+        ref=f"PR #{n}",
+        url=f"https://github.com/o/r/pull/{n}",
+        title=f"change {n}",
+        author="outsider",
+        owner="none",
+        opened=opened,
+        last_activity=quiet_since,
+    )
+    fields.update(extra)
+    return sd.StaleItem(**fields)
+
+
+class ExternalPRTest(unittest.TestCase):
+    NOW = pt(2026, 12, 17, 9)
+
+    def test_config_defaults_and_overrides(self):
+        cfg = config()
+        self.assertEqual((cfg.external_window_days, cfg.stale_after_days), (14, 7))
+        cfg = config(external_prs={"window_days": 28, "stale_after_days": 10})
+        self.assertEqual((cfg.external_window_days, cfg.stale_after_days), (28, 10))
+        for bad in ({"window_days": 0}, {"stale_after_days": "7"}, {"stale": 7}):
+            with self.assertRaises(sd.ConfigError):
+                config(external_prs=bad)
+
+    def test_who_is_external(self):
+        cfg = config(
+            maintainers={**RAW_CONFIG["maintainers"], "exempt_authors": ["renovate"]}
+        )
+
+        def external(login, association="NONE", bot=False):
+            return cfg.is_external(
+                {"user": user(login, bot), "author_association": association}
+            )
+
+        self.assertTrue(external("outsider"))
+        self.assertTrue(external("outsider", "CONTRIBUTOR"))
+        self.assertFalse(external("Team-Dev"))
+        self.assertFalse(external("team-dev"))
+        self.assertFalse(external("someone", "MEMBER"))
+        self.assertFalse(external("dependabot[bot]", bot=True))
+        self.assertFalse(external("renovate"))
+        self.assertFalse(cfg.is_external({}))
+
+    def test_resolved_counts_and_average_time_to_resolve(self):
+        items = [
+            closed_pr(1, pt(2026, 12, 1, 9), pt(2026, 12, 4, 9)),
+            closed_pr(2, pt(2026, 12, 10, 9), pt(2026, 12, 11, 21), merged=False),
+            # Not external: a team member, a bot and an exempt-style member.
+            closed_pr(3, pt(2026, 12, 1, 9), pt(2026, 12, 15, 9), login="Team-Dev"),
+            closed_pr(4, pt(2026, 12, 1, 9), pt(2026, 12, 2, 9), bot=True),
+            closed_pr(
+                5, pt(2026, 12, 1, 9), pt(2026, 12, 2, 9), author_association="OWNER"
+            ),
+        ]
+        x = sd.external_stats(items, config())
+        self.assertEqual((x.merged, x.closed, x.resolved), (1, 1, 2))
+        self.assertAlmostEqual(x.average_days, (3 + 1.5) / 2)
+        self.assertEqual(x.window_days, 14)
+        empty = sd.external_stats([], config())
+        self.assertEqual((empty.resolved, empty.average_days), (0, None))
+
+    def test_resolved_query(self):
+        self.assertEqual(
+            sd.resolved_query("o/r", pt(2026, 12, 3, 9)),
+            "repo:o/r is:pr is:closed closed:>=2026-12-03T17:00:00Z",
+        )
+
+    def test_commits_are_parsed_from_the_timeline(self):
+        acts = sd.parse_timeline(
+            [{"event": "committed", "committer": {"date": iso(pt(2026, 12, 5, 9))}}]
+        )
+        self.assertEqual(
+            [(a.kind, a.at) for a in acts], [("commit", pt(2026, 12, 5, 9))]
+        )
+
+    def test_stale_external_pr(self):
+        cfg = config()
+        p = pr(7, opened=pt(2026, 12, 1, 9), assignees=[user("owner")])
+        events = [
+            comment("maint", pt(2026, 12, 3, 9)),
+            {"event": "committed", "committer": {"date": iso(pt(2026, 12, 8, 9))}},
+            # Bot comments aren't activity.
+            comment("ci[bot]", pt(2026, 12, 16, 9), bot=True),
+        ]
+        x = sd.stale_item(p, sd.parse_timeline(events), cfg, self.NOW)
+        self.assertEqual(
+            (x.ref, x.author, x.owner, x.opened, x.last_activity),
+            ("PR #7", "author", "owner", pt(2026, 12, 1, 9), pt(2026, 12, 8, 9)),
+        )
+        # With no activity, the quiet time starts when it was opened.
+        x = sd.stale_item(p, [], cfg, self.NOW)
+        self.assertEqual((x.last_activity, x.owner), (pt(2026, 12, 1, 9), "owner"))
+
+    def test_not_stale(self):
+        cfg = config()
+        exactly_seven = pr(1, opened=pt(2026, 12, 10, 9))
+        self.assertIsNone(sd.stale_item(exactly_seven, [], cfg, self.NOW))
+        draft = pr(2, opened=pt(2026, 11, 1, 9), draft=True)
+        self.assertIsNone(sd.stale_item(draft, [], cfg, self.NOW))
+        team = pr(3, opened=pt(2026, 11, 1, 9), user=user("Team-Dev"))
+        self.assertIsNone(sd.stale_item(team, [], cfg, self.NOW))
+        self.assertIsNotNone(
+            sd.stale_item(pr(4, opened=pt(2026, 12, 10, 8)), [], cfg, self.NOW)
+        )
+
+    def report(self, stale_items=(), external=None, cfg=None):
+        cfg = cfg or config()
+        start, _, window = sd.activity_window(cfg.calendar, self.NOW)
+        return sd.build_report(
+            cfg,
+            "o/r",
+            self.NOW,
+            start,
+            window,
+            [],
+            3,
+            0,
+            [],
+            [],
+            [],
+            external=external or sd.ExternalStats(14, 14, 4, 13.62),
+            stale=stale_items,
+        )
+
+    def test_window_label(self):
+        self.assertEqual(sd.window_label(14), "last 2 weeks")
+        self.assertEqual(sd.window_label(7), "last 1 week")
+        self.assertEqual(sd.window_label(10), "last 10 days")
+
+    def test_slack_shows_the_resolved_line_and_stale_table(self):
+        r = self.report(
+            [
+                stale(9, pt(2026, 12, 5, 9), pt(2026, 12, 15, 9), owner="owner"),
+                stale(8, pt(2026, 11, 20, 9), pt(2026, 11, 27, 9)),
+            ]
+        )
+        blocks = sd.to_slack(r)["blocks"]
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+        self.assertIn(
+            "*External PRs — last 2 weeks:* 18 resolved (14 merged · 4 closed)"
+            " · 13.6 days on average to resolve",
+            texts,
+        )
+        self.assertIn("*Stale external PRs (>7 days) (2)*", texts)
+        table = tables(blocks)[-1]
+        self.assertEqual([c["text"] for c in table["rows"][0]], list(sd.STALE_HEADER))
+        self.assertEqual(
+            [cell_texts(row) for row in table["rows"][1:]],
+            [
+                [
+                    "#8 <https://github.com/o/r/pull/8>",
+                    "change 8",
+                    "outsider",
+                    "27d",
+                    "—",
+                    "20d",
+                ],
+                [
+                    "#9 <https://github.com/o/r/pull/9>",
+                    "change 9",
+                    "outsider",
+                    "12d",
+                    "owner",
+                    "2d",
+                ],
+            ],
+        )
+
+    def test_none_resolved_and_none_stale(self):
+        r = self.report(external=sd.ExternalStats(14))
+        texts = [
+            b["text"]["text"]
+            for b in sd.to_slack(r)["blocks"]
+            if b["type"] == "section"
+        ]
+        self.assertIn("*External PRs — last 2 weeks:* None resolved.", texts)
+        self.assertIn("*Stale external PRs (>7 days) (0)*", texts)
+        self.assertIn("None.", texts)
+        self.assertEqual(tables(sd.to_slack(r)["blocks"]), [])
+
+    def test_markdown_and_status_line(self):
+        r = self.report([stale(8, pt(2026, 11, 20, 9), pt(2026, 11, 27, 9))])
+        md = sd.to_markdown(r)
+        self.assertIn("### External PRs — last 2 weeks\n- 18 resolved", md)
+        self.assertIn(
+            "### Stale external PRs (>7 days) (1)\n- [PR #8](https://github.com/o/r/pull/8)"
+            " change 8 · author: outsider · 27d old · quiet 20d · owner: none",
+            md,
+        )
+        self.assertIn(
+            "18 external PRs resolved, 1 stale external PRs", sd.status_line(r)
+        )
+
+    def test_reports_without_the_section_are_unchanged(self):
+        r = report()
+        self.assertIsNone(r.external)
+        self.assertNotIn("External PRs", sd.to_markdown(r))
+        self.assertNotIn("External PRs", str(sd.to_slack(r)))
+
+    def test_collect(self):
+        now = pt(2026, 11, 23, 11)
+        client = FakeClient(
+            pulls=[
+                pr(1, opened=pt(2026, 11, 21)),
+                pr(2, opened=pt(2026, 11, 1), draft=True),
+                pr(3, opened=pt(2026, 11, 2), assignees=[user("owner")]),
+                pr(4, opened=pt(2026, 11, 3), user=user("Team-Dev")),
+            ],
+            issues=[],
+            timelines={3: [comment("maint", pt(2026, 11, 10, 9))]},
+            results={
+                "is:closed closed:>=": [
+                    closed_pr(5, pt(2026, 11, 10, 9), pt(2026, 11, 12, 9)),
+                    closed_pr(
+                        6, pt(2026, 11, 10, 9), pt(2026, 11, 11, 9), merged=False
+                    ),
+                ]
+            },
+        )
+        r = sd.collect(client, "o/r", config(), now)
+        self.assertEqual(
+            client.full_searches,
+            ["repo:o/r is:pr is:closed closed:>=2026-11-09T19:00:00Z"],
+        )
+        self.assertEqual(r.external, sd.ExternalStats(14, 1, 1, 1.5))
+        self.assertEqual([(x.ref, x.owner) for x in r.stale], [("PR #3", "owner")])
+        self.assertEqual(r.stale[0].last_activity, pt(2026, 11, 10, 9))
 
 
 if __name__ == "__main__":
