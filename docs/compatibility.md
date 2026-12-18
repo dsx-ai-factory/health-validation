@@ -1,7 +1,7 @@
 # DCGM and driver compatibility
 
-Health Validation reads part of its GPU domain from a DCGM hostengine and the
-rest from NVML. This page says which DCGM releases and NVIDIA driver branches
+Health Validation reads part of its GPU domain from DCGM and the rest from
+NVML. This page says which DCGM releases and NVIDIA driver branches
 the checks depend on, and separates what the `health-validation` binary needs
 from what the `collect` library and a catalog extension can need.
 
@@ -34,17 +34,26 @@ Every other check reads NVML, sysfs, or the system journal. NVLink link, P2P
 and fabric-health state come from NVML, not DCGM.
 
 Every field in the three families above has an ID in DCGM 4.0.0 or later, so
-**the stock binary needs a DCGM 4.x hostengine and `libdcgm.so.4`**, with two
-additions:
+**the stock binary needs DCGM 4.x**: `libdcgm.so.4` on the node, and a
+hostengine to talk to or the embedded fallback below. Two additions apply:
 
 - the experimental `dcgm_health_gpu_recovery_*` checks need **4.5.0** when you
   enable them, and
-- the GPU architecture must be known to the hostengine (see
+- the GPU architecture must be known to the DCGM release that answers (see
   [GPU architecture support](#gpu-architecture-support)).
 
-With the hostengine unreachable or `libdcgm.so.4` missing, the DCGM-backed
-checks report a collection failure (UNKNOWN), never a PASS, and the binary does
-not fall back to NVML for them.
+`run` and `collect` connect to a hostengine first. When none answers, they start
+DCGM inside the process for that run, from the same `libdcgm.so.4`, unless the
+config sets `dcgm_mode: standalone`, `HV_DCGM_ADDRESS` is set, or the node shows
+signs of its own engine. So the release that matters for a one-shot run on a
+node without a hostengine is the installed `libdcgm.so.4`. `serve` never starts
+embedded DCGM and always needs a running hostengine. The conditions are in
+[DCGM modes](integration.md#dcgm-modes).
+
+With no DCGM reachable, or `libdcgm.so.4` missing, the DCGM-backed checks report
+a collection failure (UNKNOWN), never a PASS, and the binary does not fall back
+to NVML for them. Every check that reads DCGM says in its message when it ran on
+embedded DCGM or why embedded DCGM was not started.
 
 ### The `collect` library and extended catalogs
 
@@ -93,7 +102,9 @@ it does not need to match the hostengine or the client library. A binary that
 builds on this library should use the pinned version.
 
 When DCGM is installed from NVIDIA's packages on the node, both come from one
-installation and match. They can differ when:
+installation and match. In embedded mode (`run` and `collect` with no hostengine
+answering) there is no separate hostengine: the engine runs inside the process
+from the same `libdcgm.so.4`, so the two cannot differ. They can differ when:
 
 - the GPU Operator runs the hostengine in the `nvidia-dcgm` pod, at the release
   of the operator's image, while the Health Validation process loads
@@ -112,9 +123,11 @@ mismatched pairs, but it advises upgrading clients and the hostengine together.
 
 Health Validation does not yet check either version at startup, so a release
 that is too old shows up as per-signal collection errors, not as a single clear
-message. Likewise, a node with no DCGM 4 installed reports a collection
-failure (UNKNOWN) for the DCGM-backed checks, not a skip. Inspect each check's
-error details to tell a missing or too-old DCGM from a hardware fault.
+message. Likewise, a node with no usable DCGM reports a collection failure
+(UNKNOWN) for the DCGM-backed checks, not a skip. That means `libdcgm.so.4` is
+missing, or no hostengine answers and the embedded fallback is refused or
+unavailable (always the case for `serve`). Inspect each check's error details to
+tell a missing or too-old DCGM from a hardware fault.
 
 ## GPU architecture support
 
@@ -189,6 +202,6 @@ checks follow whichever driver the node runs.
 
 - [Integrating into a GPU cluster](integration.md): installing DCGM 4 and
   running the hostengine.
-- [DCGM modes](integration.md#dcgm-modes): standalone and embedded sources for
-  library callers.
+- [DCGM modes](integration.md#dcgm-modes): standalone and embedded DCGM, and
+  when the CLI starts embedded DCGM itself.
 - [FAQ](faq.md): reading `skipped_checks` and collection failures.
