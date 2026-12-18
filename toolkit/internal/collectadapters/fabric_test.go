@@ -94,6 +94,21 @@ func TestFabricExcludesListedPorts(t *testing.T) {
 	}
 }
 
+// A physical port is excluded by the label of any RDMA name that exposes it,
+// not only the one the fabric reports it under.
+func TestFabricExcludesPortByAlias(t *testing.T) {
+	const bdf = "0001:af:00.1"
+	obs := slices.Concat(
+		deviceIdentityObservations("rdma0", "MT_123", "MT4129", bdf), portObservations("rdma0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_0", "MT_123", "MT4129", bdf), portObservations("mlx5_0", 1, "InfiniBand", 400),
+		deviceIdentityObservations("mlx5_1", "MT_123", "MT4129", "0002:af:00.1"), portObservations("mlx5_1", 1, "InfiniBand", 100),
+	)
+	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs, "rdma0/1").Build(obs))
+	if len(fabric.Errors()) != 0 || !slices.Equal(fabric.Ports, []string{"mlx5_1/1"}) || fabric.ActiveGbps != 100 || fabric.ExcludedDevices["mlx5_0/1"] == "" {
+		t.Errorf("ports=%v bandwidth=%v excluded=%v errors=%v, want mlx5_0/1 excluded through its alias rdma0/1", fabric.Ports, fabric.ActiveGbps, fabric.ExcludedDevices, fabric.Errors())
+	}
+}
+
 // OEM and unidentified ConnectX-9 boards contribute alongside the recognized ConnectX-7 rails.
 func TestFabricClassifiesByIdentity(t *testing.T) {
 	var obs []*observation.Observation

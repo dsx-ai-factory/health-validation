@@ -194,36 +194,6 @@ func TestFabricBandwidthByArchitecture(t *testing.T) {
 	}
 }
 
-// A rail that is deliberately down on every node is named in excluded_ports;
-// another down rail still fails, and a misspelling excludes nothing.
-func TestFabricPorts_ExcludedPorts(t *testing.T) {
-	one := down(healthyFabric(), "mlx5_3/1")
-	two := down(one, "mlx5_4/1")
-	for _, tc := range []struct {
-		name     string
-		excluded []string
-		m        infiniband.FabricMeasurement
-		want     health.Severity
-	}{
-		{name: "excluded", excluded: []string{"mlx5_3/1"}, m: one, want: health.Pass},
-		{name: "another rail down", excluded: []string{"mlx5_3/1"}, m: two, want: health.Critical},
-		{name: "misspelled", excluded: []string{"mlx5_3:1", "mlx5_3"}, m: one, want: health.Critical},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cat := ibCatalog(catalog.WithOverrides(catalog.NewOverrideSet(
-				catalog.Override{CheckID: "ib_fabric_ports", ThresholdName: "excluded_ports", Value: tc.excluded},
-			)))
-			v, err := cat.Evaluate("ib_fabric_ports", tc.m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if v.Severity != tc.want {
-				t.Errorf("severity = %v, want %v (%v)", v.Severity, tc.want, v.Messages)
-			}
-		})
-	}
-}
-
 // No east/west port is CRITICAL, with nil lists evaluating like empty ones.
 func TestFabric_EmptySet(t *testing.T) {
 	wantAction := health.Drain(health.RemediationActionServiceRequired)

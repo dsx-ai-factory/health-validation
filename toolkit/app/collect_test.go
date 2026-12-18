@@ -475,11 +475,6 @@ func TestEthernetFabricUsesPhysicalNetdevs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	excluding, _, err := buildCatalog(&Config{Checks: map[string]map[string]any{"ib_fabric_ports": {"excluded_ports": []any{"parent/p1"}}}},
-		nil, "B300", health.DriverVersion{}, health.OperatorInfra)
-	if err != nil {
-		t.Fatal(err)
-	}
 	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -546,14 +541,12 @@ func TestEthernetFabricUsesPhysicalNetdevs(t *testing.T) {
 			}
 			check(m, "ib_fabric_ports", health.Critical)
 			check(m, "ib_fabric_bandwidth_per_gpu", health.Pass)
-			// One excluded_ports entry covers the rail with and without its GID.
-			excluded := func(m infiniband.FabricMeasurement) {
+			// One fabric_excluded_ports entry covers the rail with and without its GID.
+			excluded := func() {
 				t.Helper()
-				if v, err := excluding.Evaluate("ib_fabric_ports", m); err != nil || v.Severity != health.Pass {
-					t.Fatalf("ib_fabric_ports excluding parent/p1 = %v, error %v, want PASS with %v down", v, err, m.DownPorts)
-				}
+				check(collectInfiniBandFabric(t, runnable, fsys, func() (int64, error) { return 1, nil }, "parent/p1"), "ib_fabric_ports", health.Pass)
 			}
-			excluded(m)
+			excluded()
 			delete(fsys, "parent/ports/8/rate") // a down uplink contributes zero without a negotiated rate
 			down := measure()
 			check(down, "ib_fabric_ports", health.Critical)
@@ -567,7 +560,7 @@ func TestEthernetFabricUsesPhysicalNetdevs(t *testing.T) {
 			}
 			check(down, "ib_fabric_ports", health.Critical)
 			check(down, "ib_fabric_bandwidth_per_gpu", health.Pass)
-			excluded(down)
+			excluded()
 
 			delete(fsys, gid("parent", layout.physical, 3))
 			delete(fsys, gid("parent", layout.physical, 5))
@@ -691,10 +684,10 @@ func TestEthernetFabricMultiFunctionRail(t *testing.T) {
 
 // collectInfiniBandFabric runs the stock InfiniBand wiring over fsys and
 // returns the one fabric measurement it builds.
-func collectInfiniBandFabric(t *testing.T, runnable []*health.CheckDefinition, fsys fs.FS, gpuCount collectadapters.GPUCounter) infiniband.FabricMeasurement {
+func collectInfiniBandFabric(t *testing.T, runnable []*health.CheckDefinition, fsys fs.FS, gpuCount collectadapters.GPUCounter, excludedPorts ...string) infiniband.FabricMeasurement {
 	t.Helper()
 	source := ibsensor.New(ibsource.New(fsys, ibsource.WithVendors(ibsource.VendorNVIDIA)), ibsensor.WithLinkLayers("InfiniBand", "Ethernet"))
-	sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand(gpuCount)}, requiredFor(runnable))
+	sensors, err := New().collectSensors(time.Second, []collect.Sensor{source}, []CollectAdapter{collectadapters.InfiniBand(gpuCount, excludedPorts...)}, requiredFor(runnable))
 	if err != nil {
 		t.Fatal(err)
 	}

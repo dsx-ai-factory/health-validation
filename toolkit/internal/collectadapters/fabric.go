@@ -156,6 +156,8 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 	hcaTypes := make(map[string]bool)
 	layers := make(map[string]bool)
 	type physicalPort struct {
+		// labels holds label and the label each later RDMA alias gives the port.
+		labels                          []string
 		device, label, boardID, hcaType string
 		port                            infiniband.PortMeasurement
 	}
@@ -207,14 +209,15 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		record := func(key, label string, port infiniband.PortMeasurement) {
 			first, seen := ports[key]
 			if !seen {
-				ports[key] = physicalPort{device: device, label: label, boardID: id.boardID, hcaType: id.hcaType, port: port}
+				ports[key] = physicalPort{device: device, label: label, labels: []string{label}, boardID: id.boardID, hcaType: id.hcaType, port: port}
 				return
 			}
 			aliases[device] = first.device
+			first.labels = append(first.labels, label)
 			if first.port.Port == 0 && port.Port != 0 {
 				first.port = port
-				ports[key] = first
 			}
+			ports[key] = first
 		}
 		for _, number := range slices.Sorted(maps.Keys(id.physicalPorts)) {
 			member := id.physicalPorts[number]
@@ -257,14 +260,14 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 				port = measured
 			}
 			// A GID mapping can come and go, so the RDMA port number is not
-			// part of the label an operator names in excluded_ports.
+			// part of the label an operator names in fabric_excluded_ports.
 			record("ethernet/"+address+"/"+uplink.GetPhysPortName(), device+"/"+uplink.GetPhysPortName(), port)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(ports)) {
 		p := ports[key]
 		delete(aliases, p.device)
-		if slices.Contains(excludedPorts, p.label) {
+		if slices.ContainsFunc(p.labels, func(l string) bool { return slices.Contains(excludedPorts, l) }) {
 			fabric.ExcludedDevices[p.label] = "listed in infiniband.fabric_excluded_ports"
 			continue
 		}
