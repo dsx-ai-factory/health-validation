@@ -103,6 +103,39 @@ type hostBackend interface {
 	close() error
 }
 
+// embeddedDCGMHost is a host that can run DCGM inside this process when no
+// hostengine answers. Only the linux backend can.
+type embeddedDCGMHost interface {
+	setDCGMEmbedded(allowed bool)
+	releaseEmbeddedDCGM() error
+	// dcgmSessionInfo reports the open DCGM session's mode and why embedded
+	// DCGM was not started, if it was considered.
+	dcgmSessionInfo() (mode, refusal string)
+}
+
+func (a *App) dcgmSessionInfo() (mode, refusal string) {
+	if host, ok := a.host.(embeddedDCGMHost); ok {
+		return host.dcgmSessionInfo()
+	}
+	return "", ""
+}
+
+// allowEmbeddedDCGM sets whether this command may start embedded DCGM and
+// returns the release a one-shot command defers, so the engine stops when the
+// command ends.
+func (a *App) allowEmbeddedDCGM(allowed bool, stderr io.Writer) func() {
+	host, ok := a.host.(embeddedDCGMHost)
+	if !ok {
+		return func() {}
+	}
+	host.setDCGMEmbedded(allowed)
+	return func() {
+		if err := host.releaseEmbeddedDCGM(); err != nil {
+			fmt.Fprintf(stderr, "%s: stop embedded DCGM: %v\n", a.prog, err)
+		}
+	}
+}
+
 // App is the health-validation CLI, assembled with the builder methods and
 // run with [App.Run].
 type App struct {
@@ -353,6 +386,7 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
+	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	request.audit = true
 	request.xidJournal = xidJournal
 	verdict, err := a.evaluateOnce(context.Background(), cfg, request)
@@ -361,7 +395,8 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	code := writeVerdict(verdict, a.prog, request.NodeID, stdout, stderr)
-	publishMetrics(cfg.Metrics, verdict, request.NodeID)
+	dcgmMode, _ := a.dcgmSessionInfo()
+	publishMetrics(cfg.Metrics, verdict, request.NodeID, dcgmMode)
 	return code
 }
 
@@ -388,7 +423,7 @@ func (a *App) sensorsContext(ctx context.Context, cycle *collect.Cycle, required
 // a node's health must not read differently because a collector was down. It
 // runs after the verdict has already been written to stdout, so a slow
 // collector cannot delay the operator's primary output.
-func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID string) {
+func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID, dcgmMode string) {
 	if !cfg.Enabled {
 		return
 	}
@@ -404,6 +439,7 @@ func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID string
 		NodeID:             nodeID,
 		ServiceVersion:     info.Version,
 		CatalogVersion:     info.CatalogVersion,
+		DCGMMode:           dcgmMode,
 		Timeout:            timeout,
 	})
 	if err != nil {
@@ -624,6 +660,7 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	cat, timeout, err := buildCatalog(cfg, a.customChecks, "", health.DriverVersion{}, health.TenantGuest)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)

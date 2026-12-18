@@ -6,6 +6,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -20,14 +21,14 @@ func TestHostBackendDCGMSensorDeclaresHealthReport(t *testing.T) {
 		t.Fatal("host DCGM sensor does not declare the health report signal")
 	}
 	host.setDCGMHealthWatch(&dcgmsource.HealthWatchOptions{UpdateInterval: 5 * time.Second})
-	sensor, cleanup, _, err := host.dcgm.open()
+	session, err := host.dcgm.open(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("open with a valid health interval: %v", err)
 	}
-	if !slices.Contains(sensor.Signals().IDs(), dcgmhealth.Report.ID()) {
+	if !slices.Contains(session.sensor.Signals().IDs(), dcgmhealth.Report.ID()) {
 		t.Error("opened sensor does not declare the health report signal")
 	}
-	if err := cleanup(); err != nil {
+	if err := session.close(); err != nil {
 		t.Errorf("cleanup: %v", err)
 	}
 }
@@ -35,7 +36,7 @@ func TestHostBackendDCGMSensorDeclaresHealthReport(t *testing.T) {
 func TestHostBackendRejectsInvalidHealthSampling(t *testing.T) {
 	host := newHostBackend().(*nvmlHost)
 	host.setDCGMHealthWatch(&dcgmsource.HealthWatchOptions{UpdateInterval: 1500 * time.Nanosecond})
-	if _, _, _, err := host.dcgm.open(); err == nil {
+	if _, err := host.dcgm.open(context.Background(), nil); err == nil {
 		t.Error("open accepted a health interval that is not whole microseconds")
 	}
 }
