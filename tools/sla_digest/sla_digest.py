@@ -109,6 +109,10 @@ class Config:
     priority_due_within: int = 0
     # Title of the Slack thread the digest replies in; "" posts to the channel.
     thread_title: str = ""
+    # Calendar days of resolved external PRs counted, and the age past which an
+    # open one is stale.
+    external_window_days: int = 14
+    stale_after_days: int = 7
 
     def is_team(self, login: str) -> bool:
         login = login.lower()
@@ -116,6 +120,17 @@ class Config:
 
     def is_exempt(self, login: str) -> bool:
         return login.lower() in self.exempt_authors
+
+    def is_external(self, item: dict) -> bool:
+        """Whether a PR's author is outside the team: not listed, not a bot,
+        not exempt, and without a counted association."""
+        author = item.get("user") or {}
+        login = author.get("login", "")
+        if not login or is_bot(author) or self.is_exempt(login):
+            return False
+        if self.is_team(login):
+            return False
+        return (item.get("author_association") or "") not in self.associations
 
 
 @dataclass(frozen=True)
@@ -203,6 +218,34 @@ class PRCounts:
 
 
 @dataclass(frozen=True)
+class ExternalStats:
+    """External PRs resolved (merged or closed) in the trailing window."""
+
+    window_days: int
+    merged: int = 0
+    closed: int = 0
+    # Average calendar days from opened to merged or closed; None if none.
+    average_days: float | None = None
+
+    @property
+    def resolved(self) -> int:
+        return self.merged + self.closed
+
+
+@dataclass(frozen=True)
+class StaleItem:
+    """An open, non-draft external PR older than the stale threshold."""
+
+    ref: str
+    url: str
+    title: str
+    author: str
+    owner: str
+    opened: datetime
+    last_activity: datetime
+
+
+@dataclass(frozen=True)
 class OnCall:
     """Who is on call in the PagerDuty schedule when the digest runs."""
 
@@ -241,6 +284,9 @@ class Report:
     # Search qualifier for exactly the issues with a fix deadline.
     priority_query: str = ""
     on_call: OnCall | None = None
+    external: ExternalStats | None = None
+    stale: tuple[StaleItem, ...] = ()
+    stale_after_days: int = 7
 
     @property
     def needs_attention(self) -> bool:
@@ -330,6 +376,7 @@ def parse_config(raw: dict) -> Config:
         "issue_priority",
         "issue_fix",
         "digest",
+        "external_prs",
     }
     unknown = set(raw) - top
     if unknown:
@@ -424,6 +471,8 @@ def parse_config(raw: dict) -> Config:
     thread_title = d.get("thread_title", "")
     if not isinstance(thread_title, str):
         raise ConfigError("digest.thread_title: expected a string")
+    ext = _table(raw, "external_prs", {"window_days", "stale_after_days"})
+
     # "Calendar days left" in the Fix deadlines table counts calendar days, so the window
     # must too.
     if d.get("priority_due_within_unit", "calendar_days") != "calendar_days":
@@ -460,6 +509,12 @@ def parse_config(raw: dict) -> Config:
             0,
         ),
         thread_title=thread_title.strip(),
+        external_window_days=_int(
+            ext.get("window_days", 14), "external_prs.window_days", 1
+        ),
+        stale_after_days=_int(
+            ext.get("stale_after_days", 7), "external_prs.stale_after_days", 1
+        ),
     )
 
 
@@ -523,6 +578,8 @@ def parse_timeline(events: Iterable[dict], repo: str = "") -> list[Activity]:
                     body=e.get("body") or "",
                 )
             )
+        elif event == "committed" and (e.get("committer") or {}).get("date"):
+            out.append(Activity(kind="commit", at=parse_time(e["committer"]["date"])))
         elif event == "cross-referenced" and e.get("created_at"):
             linked = linked_pr(e.get("source") or {}, repo)
             if linked:
@@ -710,6 +767,58 @@ def evaluate_issue(
     )
 
 
+def last_activity(pr: dict, acts: list[Activity]) -> datetime:
+    """The latest comment, review, ready-for-review or commit by a person."""
+    times = [
+        a.at
+        for a in acts
+        if a.kind in ("comment", "review", "ready", "commit") and not a.bot
+    ]
+    return max([parse_time(pr["created_at"]), *times])
+
+
+def stale_item(
+    pr: dict, acts: list[Activity], cfg: Config, now: datetime
+) -> StaleItem | None:
+    """The PR as a stale external PR, or None if it isn't one."""
+    if pr.get("draft") or not cfg.is_external(pr):
+        return None
+    opened = parse_time(pr["created_at"])
+    if now - opened <= timedelta(days=cfg.stale_after_days):
+        return None
+    return StaleItem(
+        ref=f"PR #{pr['number']}",
+        url=pr["html_url"],
+        title=pr.get("title", ""),
+        author=login_of(pr),
+        owner=", ".join(assignees(pr)) or "none",
+        opened=opened,
+        last_activity=last_activity(pr, acts),
+    )
+
+
+def external_stats(items: Iterable[dict], cfg: Config) -> ExternalStats:
+    """Merged and closed counts and the average time to resolve, for the
+    external PRs among `items` (closed PRs from search)."""
+    merged = closed = 0
+    days: list[float] = []
+    for item in items:
+        if not cfg.is_external(item) or not item.get("closed_at"):
+            continue
+        if (item.get("pull_request") or {}).get("merged_at"):
+            merged += 1
+        else:
+            closed += 1
+        span = parse_time(item["closed_at"]) - parse_time(item["created_at"])
+        days.append(span.total_seconds() / 86400)
+    average = sum(days) / len(days) if days else None
+    return ExternalStats(cfg.external_window_days, merged, closed, average)
+
+
+def resolved_query(repo: str, since: datetime) -> str:
+    return f"repo:{repo} is:pr is:closed closed:>={since.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+
 def activity_window(
     cal: BusinessCalendar, now: datetime
 ) -> tuple[datetime, datetime, str]:
@@ -796,6 +905,8 @@ def build_report(
     activity: list[Tally],
     server_url: str = "https://github.com",
     pr_counts: PRCounts = PRCounts(),
+    external: ExternalStats | None = None,
+    stale: Iterable[StaleItem] = (),
 ) -> Report:
     local = now.astimezone(cfg.calendar.tz)
     title = cfg.title or repo
@@ -835,6 +946,9 @@ def build_report(
         max_items=cfg.max_items,
         priority_within=cfg.priority_due_within,
         priority_query=field_query(cfg, with_deadline) if with_deadline else "",
+        external=external,
+        stale=tuple(sorted(stale, key=lambda x: x.opened)),
+        stale_after_days=cfg.stale_after_days,
     )
 
 
@@ -1104,6 +1218,47 @@ def capped(lines: list[str], limit: int) -> list[str]:
     return lines[:limit] + [f"…and {len(lines) - limit} more"]
 
 
+def window_label(days: int) -> str:
+    """For example "last 2 weeks" or "last 10 days"."""
+    if days % 7 == 0:
+        return f"last {plural(days // 7, 'week')}"
+    return f"last {plural(days, 'day')}"
+
+
+def external_title(r: Report) -> str:
+    assert r.external is not None
+    return f"External PRs — {window_label(r.external.window_days)}"
+
+
+def external_line(r: Report) -> str:
+    """For example "18 resolved (14 merged · 4 closed) · 13.6 days on average to resolve"."""
+    x = r.external
+    assert x is not None
+    if not x.resolved:
+        return "None resolved."
+    average = f"{x.average_days:.1f}" if x.average_days is not None else BLANK
+    return (
+        f"{x.resolved} resolved ({x.merged} merged · {x.closed} closed)"
+        f" · {average} days on average to resolve"
+    )
+
+
+def stale_title(r: Report) -> str:
+    return f"Stale external PRs (>{r.stale_after_days} days) ({len(r.stale)})"
+
+
+def age_days(start: datetime, r: Report) -> int:
+    return (r.now - start).days
+
+
+def stale_line(x: StaleItem, r: Report, s: Style) -> str:
+    return (
+        f"{s.link(x.ref, x.url)} {s.text(shorten(x.title))} · author: {s.text(x.author)}"
+        f" · {age_days(x.opened, r)}d old · quiet {age_days(x.last_activity, r)}d"
+        f" · owner: {s.text(x.owner)}"
+    )
+
+
 def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
     queue = [queue_line(q, r, s) for q in r.queue] or ["Nothing needs action."]
     sections = [
@@ -1116,6 +1271,10 @@ def report_sections(r: Report, s: Style) -> list[tuple[str, list[str]]]:
         sections.append(
             (PRIORITY_TITLE, [priority_summary(r, s), *capped(lines, r.max_items)])
         )
+    if r.external is not None:
+        sections.append((external_title(r), [external_line(r)]))
+        stale = [stale_line(x, r, s) for x in r.stale] or ["None."]
+        sections.append((stale_title(r), capped(stale, r.max_items)))
     return sections
 
 
@@ -1253,6 +1412,20 @@ def priority_row(p: PriorityItem, r: Report) -> list[dict]:
     ]
 
 
+def stale_row(x: StaleItem, r: Report) -> list[dict]:
+    return [
+        rich_cell(number_link(x.ref, x.url)),
+        raw_cell(shorten(x.title, 60)),
+        raw_cell(x.author),
+        raw_cell(f"{age_days(x.opened, r)}d"),
+        raw_cell("" if x.owner == "none" else x.owner),
+        raw_cell(f"{age_days(x.last_activity, r)}d"),
+    ]
+
+
+STALE_HEADER = ("PR", "Title", "Author", "Age", "Owner", "Quiet")
+
+
 QUEUE_HEADER = (
     "Type",
     "Item",
@@ -1276,7 +1449,30 @@ PRIORITY_HEADER = (
 
 
 def table_blocks(r: Report, limit: int) -> list[dict]:
-    """The Needs action and Fix deadlines tables, at most `limit` rows per group."""
+    """The Needs action, Fix deadlines and stale external PR tables, at most
+    `limit` rows per group."""
+    return queue_and_priority_blocks(r, limit) + stale_blocks(r, limit)
+
+
+def stale_blocks(r: Report, limit: int) -> list[dict]:
+    if r.external is None:
+        return []
+    blocks = [
+        {"type": "divider"},
+        mrkdwn(f"*{external_title(r)}:* {external_line(r)}"),
+        mrkdwn(f"*{stale_title(r)}*"),
+    ]
+    limit = min(limit, SLACK_TABLE_ROWS)
+    if not r.stale:
+        return blocks + [mrkdwn("None.")]
+    rows = [stale_row(x, r) for x in r.stale[:limit]]
+    blocks.append(table(STALE_HEADER, rows, wrap=1))
+    if len(r.stale) > limit:
+        blocks.append(mrkdwn(f"…and {len(r.stale) - limit} more not shown."))
+    return blocks
+
+
+def queue_and_priority_blocks(r: Report, limit: int) -> list[dict]:
     s = SLACK
     blocks = [mrkdwn(f"*Needs action ({len(r.queue)})*")]
     shown = list(r.queue[: min(limit, SLACK_TABLE_ROWS)])
@@ -1412,6 +1608,20 @@ class GitHubClient:
         data, _ = self._get(f"{self.api_url}/search/issues?{params}")
         return data["items"][:limit], int(data["total_count"])  # type: ignore[index]
 
+    def search_all(self, query: str) -> list[dict]:
+        """Every match, up to the 1,000 that search returns."""
+        items: list[dict] = []
+        for page in range(1, 11):
+            params = urllib.parse.urlencode(
+                {"q": query, "per_page": "100", "page": str(page)}
+            )
+            data, _ = self._get(f"{self.api_url}/search/issues?{params}")
+            batch = data["items"]  # type: ignore[index]
+            items += batch
+            if len(batch) < 100:
+                break
+        return items
+
     def matches(self, query: str) -> set[int] | None:
         """Numbers matched by `query` as the web search runs it, or None."""
         params = urllib.parse.urlencode(
@@ -1522,6 +1732,7 @@ def collect(
 
     queue: list[QueueItem] = []
     priority: list[PriorityItem] = []
+    stale: list[StaleItem] = []
     open_prs = drafts = 0
     standing = {"awaiting": 0, "feedback": 0, "exempt": 0}
     for pr in client.paginate(f"/repos/{repo}/pulls", page):
@@ -1533,6 +1744,8 @@ def collect(
             standing["exempt"] += 1
             continue
         acts = timeline(pr["number"], pull=True)
+        if old := stale_item(pr, acts, cfg, now):
+            stale.append(old)
         item = evaluate_pr(pr, acts, cfg, now)
         if item:
             queue.append(item)
@@ -1556,6 +1769,10 @@ def collect(
     for name, query in activity_queries(repo, start, end):
         items, total = client.search(query, cfg.max_items)
         activity.append(Tally(name, tuple(search_ref(i) for i in items), total))
+    resolved_since = now - timedelta(days=cfg.external_window_days)
+    external = external_stats(
+        client.search_all(resolved_query(repo, resolved_since)), cfg
+    )
     report = build_report(
         cfg,
         repo,
@@ -1570,6 +1787,8 @@ def collect(
         activity,
         server_url,
         PRCounts(**standing),
+        external,
+        stale,
     )
     return replace(
         report,
@@ -1727,6 +1946,9 @@ def status_line(r: Report) -> str:
     parts = [f"{len(r.queue)} need action"]
     if r.has_fix_targets:
         parts.append(f"{len(r.priority)} with a fix deadline")
+    if r.external is not None:
+        parts.append(f"{r.external.resolved} external PRs resolved")
+        parts.append(f"{len(r.stale)} stale external PRs")
     return f"{r.heading}: {', '.join(parts)}"
 
 
