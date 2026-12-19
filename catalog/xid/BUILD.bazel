@@ -24,6 +24,7 @@ go_library(
 go_test(
     name = "xid_test",
     srcs = [
+        "catalog_conformance_test.go",
         "catch_all_test.go",
         "derived_test.go",
         "export_test.go",
@@ -36,6 +37,7 @@ go_test(
         "xid74_test.go",
         "xid_errors_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":xid"],
     deps = [
         "//catalog",

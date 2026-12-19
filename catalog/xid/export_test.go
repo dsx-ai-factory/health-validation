@@ -3,7 +3,11 @@
 
 package xid
 
-import "github.com/dsx-ai-factory/health-validation/catalog/health"
+import (
+	"testing"
+
+	"github.com/dsx-ai-factory/health-validation/catalog/health"
+)
 
 // The resolution machinery is unexported; these give the black-box tests
 // in package xid_test access to it.
@@ -37,3 +41,10 @@ const (
 	ResolutionXid154Eval          = resolutionXid154Eval
 	ResolutionXid154Missing       = resolutionXid154Missing
 )
+
+// Xid154Fixtures holds, by Xid code, the node-level tests that pair a code
+// the catalog links to Xid 154 with a same-GPU Xid 154. Tests in package
+// xid_test register them from init, because they evaluate through package
+// catalog, which package xid cannot import; TestXidCatalog_Xid154Linkage
+// runs them. Register plain functions, not TestXxx ones, or they run twice.
+var Xid154Fixtures = map[int64]func(*testing.T){}
