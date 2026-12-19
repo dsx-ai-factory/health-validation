@@ -140,8 +140,8 @@ release may not report that hardware at all.
 | A100, H100, H200 | 4.0.0 | DCGM 4 supports all datacenter GPUs from Kepler on |
 | B200 | 4.1.1 | Individual SKUs were added through 4.5.3 |
 | B300 | 4.4.0 | |
-| GB300 | 4.4.0 | Some SKUs in 4.4.2 |
 | GB200 | 4.2.0 | Listed as "B200 (devId 2941)"; NVIDIA's driver names device ID `0x2941` GB200. NVLink 5 monitoring starts in 4.0.0, and 4.7.0 removed NVLink bit-error-rate diagnostic thresholds that failed healthy GB200 systems |
+| GB300 | 4.4.0 | Some SKUs in 4.4.2 |
 | Vera Rubin (VR) | 4.8.0 | PCI IDs listed in 4.8.0. 4.6.0 expanded NVLink coverage for Rubin-class link counts |
 
 Sources: [DCGM release notes](https://docs.nvidia.com/datacenter/dcgm/latest/release-notes/changelog.html)
