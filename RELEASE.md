@@ -68,8 +68,16 @@ breaking, however large its effect on a verdict.
 - **Verdict JSON.** Its shape and the meaning of its fields and enum values,
   versioned by `schema_version`
   ([`node-verdict.schema.json`](catalog/health/node-verdict.schema.json)).
-  Every change to the schema bumps `schema_version`. Removing or renaming a
-  field or enum value, or changing a field's type or meaning, is breaking.
+  The first schema change after a final release must raise `schema_version`
+  above the released version.
+  Further changes can reuse that version until the next final release.
+  CI checks only PRs that change the schema. For `main`, it compares against
+  the highest final `vX.Y.Z` tag with a schema. For `release/vX.Y`, it uses
+  the latest final on that line, falling back to the highest earlier release
+  until the line ships. With no released schema, no bump is required.
+  Avoid changing the verdict schema in patch releases.
+  Removing or renaming a field or enum value, or changing a field's type or
+  meaning, is breaking.
   Adding an optional field or an enum value is not.
 - **CLI.** Subcommand and flag names and values, and the exit codes. `run`
   exits `0` for PASS, INFO, and WARNING, `1` for CRITICAL and UNKNOWN, and `2`
