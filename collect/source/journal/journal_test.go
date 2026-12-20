@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -425,4 +426,31 @@ func TestReadKernelBootErrStopEndsReadSuccessfully(t *testing.T) {
 		return ErrStop
 	})
 	require.ErrorIs(t, err, fs.ErrPermission, "a failed journalctl still fails a stopped read")
+}
+
+func TestReadKernelBootErrStopOnUnterminatedEntry(t *testing.T) {
+	stdout := entryJSON("c1", "1", "a") + "\n" + entryJSON("c2", "2", "b")
+	var got []string
+	err := New(fakeRunner(stdout, "", nil, nil)).ReadKernelBoot(context.Background(), func(e Entry) error {
+		got = append(got, e.Cursor)
+		if e.Cursor == "c2" {
+			return ErrStop
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1", "c2"}, got)
+}
+
+func TestReadKernelBootCursorSkipsReorderedCursor(t *testing.T) {
+	fields := strings.Split(testCursor, ";")
+	slices.Reverse(fields)
+	stdout := entryJSON(testCursor, "1", "seen") + "\n" + entryJSON("c2", "2", "new") + "\n"
+	var got []string
+	err := New(fakeRunner(stdout, "", nil, nil)).ReadKernelBootCursor(context.Background(), strings.Join(fields, ";"), nil, func(e Entry) error {
+		got = append(got, e.Cursor)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"c2"}, got)
 }

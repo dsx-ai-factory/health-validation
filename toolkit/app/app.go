@@ -371,7 +371,11 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	xidJournal, xidCursor, err := xidCursorFromFlags(fs, xidJournal)
+	xidSource, xidClaim := a.claimedXidSource()
+	if xidClaim < 0 {
+		xidSource = xidJournal
+	}
+	xidSource, xidCursor, err := xidCursorFromFlags(fs, xidSource)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
@@ -396,8 +400,12 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 
 	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	request.audit = true
-	request.xidJournal = xidJournal
-	request.xidCursor = xidCursor
+	request.xidJournal, request.xidCursor = xidJournal, xidCursor
+	if xidClaim < 0 {
+		request.xidJournal = xidSource
+	} else if xidCursor != "" {
+		request.xidClaim = &boundedXidClaim{index: xidClaim, sensor: xidSource}
+	}
 	verdict, err := a.evaluateOnce(context.Background(), cfg, request)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
@@ -653,12 +661,15 @@ func xidCursorFromFlags(fs *flag.FlagSet, sensor collect.Sensor) (collect.Sensor
 		return nil, "", fmt.Errorf("invalid --xid-cursor: %w", err)
 	}
 	withCursor, ok := sensor.(cursorXidSource)
-	if !ok {
-		return nil, "", fmt.Errorf("the Xid source does not support --xid-cursor")
+	if !ok || isNilCollectInput(sensor) {
+		return nil, "", fmt.Errorf("the configured Xid source does not support --xid-cursor")
 	}
-	scoped, err := withCursor.WithCursor(cursor, nil)
+	scoped, err := withCursor.WithCursor(cursor, fs.Lookup("xid-to").Value.(*xidToFlag).to)
 	if err != nil {
 		return nil, "", fmt.Errorf("invalid --xid-cursor/--xid-to: %w", err)
+	}
+	if isNilCollectInput(scoped) {
+		return nil, "", fmt.Errorf("the configured Xid source returned no sensor for --xid-cursor")
 	}
 	return scoped, cursor, nil
 }

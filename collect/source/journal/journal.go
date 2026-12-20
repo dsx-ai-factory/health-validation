@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -123,13 +124,20 @@ var cursorFields = map[byte]int{'s': 32, 'i': 16, 'b': 32, 'm': 16, 't': 16, 'x'
 // its six fields once in lowercase hexadecimal. journalctl reads a cursor it
 // cannot place from the nearest entry, so a typo would otherwise pass.
 func ValidateCursor(cursor string) error {
-	invalid := func() error {
-		return fmt.Errorf("%w: %q", ErrInvalidCursor, boundedUTF8(cursor, maxErrorMsg))
+	_, err := parseCursor(cursor)
+	return err
+}
+
+// parseCursor returns the cursor's fields, so equal cursors compare equal
+// whatever order their fields are in.
+func parseCursor(cursor string) (map[byte]string, error) {
+	invalid := func() (map[byte]string, error) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidCursor, boundedUTF8(cursor, maxErrorMsg))
 	}
-	seen := make(map[byte]bool, len(cursorFields))
+	fields := make(map[byte]string, len(cursorFields))
 	for field := range strings.SplitSeq(cursor, ";") {
 		key, value, ok := strings.Cut(field, "=")
-		if !ok || len(key) != 1 || seen[key[0]] {
+		if !ok || len(key) != 1 || fields[key[0]] != "" {
 			return invalid()
 		}
 		width, known := cursorFields[key[0]]
@@ -137,12 +145,12 @@ func ValidateCursor(cursor string) error {
 			strings.Trim(value, "0123456789abcdef") != "" {
 			return invalid()
 		}
-		seen[key[0]] = true
+		fields[key[0]] = value
 	}
-	if len(seen) != len(cursorFields) {
+	if len(fields) != len(cursorFields) {
 		return invalid()
 	}
-	return nil
+	return fields, nil
 }
 
 // ReadKernelBootCursor calls each for every kernel entry of the current boot
@@ -154,7 +162,8 @@ func ValidateCursor(cursor string) error {
 // inclusive Unix-second upper bound. An empty read succeeds only when an
 // unbounded kernel-journal probe confirms the journal is readable.
 func (r *Reader) ReadKernelBootCursor(ctx context.Context, cursor string, to *int64, each func(Entry) error) error {
-	if err := ValidateCursor(cursor); err != nil {
+	start, err := parseCursor(cursor)
+	if err != nil {
 		return err
 	}
 	if to != nil && *to <= 0 {
@@ -168,7 +177,7 @@ func (r *Reader) ReadKernelBootCursor(ctx context.Context, cursor string, to *in
 	entries, err := r.readKernelBoot(ctx, args, func(e Entry) error {
 		if first {
 			first = false
-			if e.Cursor == cursor {
+			if fields, err := parseCursor(e.Cursor); err == nil && maps.Equal(fields, start) {
 				return nil
 			}
 		}
@@ -198,8 +207,7 @@ func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(En
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("journalctl: %w", err)
 	}
-	stopped := errors.Is(lines.err, ErrStop)
-	if lines.err != nil && !stopped {
+	if lines.err != nil && !errors.Is(lines.err, ErrStop) {
 		return 0, lines.err
 	}
 	// Some journalctl versions return exit 1 for an empty time window.
@@ -215,10 +223,8 @@ func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(En
 		}
 		return 0, fmt.Errorf("journalctl: %w", runErr)
 	}
-	if stopped {
-		return lines.entries, nil
-	}
-	if err := lines.flush(); err != nil {
+	// The last entry can arrive unterminated, so its callback runs here.
+	if err := lines.flush(); err != nil && !errors.Is(err, ErrStop) {
 		return 0, err
 	}
 	return lines.entries, nil

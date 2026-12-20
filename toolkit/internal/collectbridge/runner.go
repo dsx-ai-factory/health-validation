@@ -299,6 +299,13 @@ type Sensor struct {
 
 func (s *Sensor) Name() string { return s.binding.Name }
 
+// Accepted reports whether the bridge kept a value for signalID and no failure,
+// so a source whose batch was discarded or failed is not taken as read.
+func (s *Sensor) Accepted(signalID string) bool {
+	observed := s.runner.Observe(signalID)
+	return len(observed) > 0 && !slices.ContainsFunc(observed, func(o *observation.Observation) bool { return o.GetValue() == nil })
+}
+
 // Category is the catalog category of the bound adapter's measurements.
 func (s *Sensor) Category() health.Category { return s.binding.Category }
 

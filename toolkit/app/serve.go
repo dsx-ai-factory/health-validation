@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +27,6 @@ import (
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
-	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
 	"github.com/dsx-ai-factory/health-validation/collect/source/journal"
 	healthv1 "github.com/dsx-ai-factory/health-validation/proto/go/health/v1"
 	"github.com/dsx-ai-factory/health-validation/toolkit/verdictproto"
@@ -234,17 +232,7 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		}
 		request.xidCursor = req.GetXidCursor()
 	}
-	if req.XidFrom == nil && req.XidTo == nil && req.XidCursor == nil {
-		// A fresh copy per request, so a verdict never reports the cursor of
-		// an earlier request's read.
-		if inherited, ok := agent.journal.(timeBoundedXidSource); ok && !isNilCollectInput(agent.journal) {
-			fresh, err := inherited.WithTimeBounds(nil, nil)
-			if err != nil {
-				return request, status.Errorf(codes.Internal, "copy Xid source: %v", err)
-			}
-			request.xidJournal = fresh
-		}
-	} else {
+	if req.XidFrom != nil || req.XidTo != nil || req.XidCursor != nil {
 		from, err := xidBound("xid_from", req.XidFrom)
 		if err != nil {
 			return request, err
@@ -264,17 +252,12 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		if from != nil && to != nil && !from.Before(*to) {
 			return request, status.Error(codes.InvalidArgument, "xid_from must be before xid_to")
 		}
-		source := agent.journal
-		claimIndex := -1
-		for i, registered := range agent.app.collectSources {
-			// A valid Xid claim includes the whole family, including the scan marker.
-			if slices.Contains(registered.claims, xidsignals.ScanWindow.ID()) {
-				source, claimIndex = registered.sensor, i
-				break
+		source, claimIndex := agent.app.claimedXidSource()
+		if claimIndex < 0 {
+			source = agent.journal
+			if source == nil {
+				source = xidsensor.New(nil)
 			}
-		}
-		if claimIndex < 0 && source == nil {
-			source = xidsensor.New(nil)
 		}
 		var scoped collect.Sensor
 		if req.XidCursor != nil {
@@ -287,7 +270,9 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 				return request, status.Errorf(codes.InvalidArgument, "invalid xid_cursor/xid_to: %v", err)
 			}
 		} else {
-			bounded, ok := source.(timeBoundedXidSource)
+			bounded, ok := source.(interface {
+				WithTimeBounds(from, to *time.Time) (collect.Sensor, error)
+			})
 			if !ok || isNilCollectInput(source) {
 				return request, status.Error(codes.InvalidArgument, "configured Xid source does not support time bounds")
 			}
@@ -306,11 +291,6 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 		}
 	}
 	return request, nil
-}
-
-// timeBoundedXidSource is an Xid source that accepts per-request time bounds.
-type timeBoundedXidSource interface {
-	WithTimeBounds(from, to *time.Time) (collect.Sensor, error)
 }
 
 // xidBound checks precision here as well as in the built-in sensor, so a custom

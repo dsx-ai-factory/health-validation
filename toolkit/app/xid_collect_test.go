@@ -269,20 +269,32 @@ func TestRunCommandXidCursorFlag(t *testing.T) {
 		})
 	}
 
-	// The claimed source reads no cursor of its own, so the verdict returns
-	// the one passed in.
+	run := func(source collect.Sensor, args ...string) (int, string, string) {
+		a := testApp().WithCollect(source, xidsignals.All().IDs()...)
+		var stdout, stderr bytes.Buffer
+		code := a.Run(append([]string{"run", "--node-id", testNodeID}, args...), &stdout, &stderr)
+		var verdict health.NodeVerdict
+		if stdout.Len() > 0 {
+			if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return code, verdict.XidCursor, stderr.String()
+	}
+
 	calls := 0
-	a := testApp()
-	a.WithCollect(xidAppSensor{calls: &calls, obs: []*observation.Observation{xidAppMarker()}}, xidsignals.All().IDs()...)
-	var stdout, stderr bytes.Buffer
-	if code := a.Run([]string{"run", "--node-id", testNodeID, "--xid-cursor", cursor}, &stdout, &stderr); code != exitOK {
-		t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+	code, _, stderr := run(xidAppSensor{calls: &calls}, "--xid-cursor", cursor)
+	if code != exitError || calls != 0 || !strings.Contains(stderr, "does not support --xid-cursor") {
+		t.Fatalf("claimed source without cursor support: exit=%d calls=%d stderr=%q", code, calls, stderr)
 	}
-	var verdict health.NodeVerdict
-	if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
-		t.Fatal(err)
+
+	source := newCursorXidSensor(journalCursorAt(2))
+	code, got, stderr := run(source, "--xid-cursor", cursor)
+	if code != exitOK || *source.started != cursor || got != source.next {
+		t.Fatalf("exit=%d started after %q, xid_cursor=%q, want %q; stderr=%q", code, *source.started, got, source.next, stderr)
 	}
-	if verdict.XidCursor != cursor {
-		t.Fatalf("xid_cursor=%q, want %q", verdict.XidCursor, cursor)
+	code, got, stderr = run(source)
+	if code != exitOK || *source.started != "" || got != source.next {
+		t.Fatalf("without a cursor: exit=%d started after %q, xid_cursor=%q; stderr=%q", code, *source.started, got, stderr)
 	}
 }

@@ -1217,3 +1217,68 @@ func TestAgentRejectsXidCursorUnsupportedByClaimedSource(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// cursorXidSensor is a caller's Xid source that supports journal cursors.
+type cursorXidSensor struct {
+	started  *string // Cursor the latest read started after.
+	next     string  // Cursor a completed read ends at.
+	from     string
+	overruns bool // Finish the scan, then outlast the source deadline.
+	xidAppSensor
+}
+
+func (s *cursorXidSensor) WithCursor(cursor string, _ *time.Time) (collect.Sensor, error) {
+	scoped := *s
+	scoped.from = cursor
+	return &scoped, nil
+}
+
+func (s *cursorXidSensor) JournalCursor() string { return s.next }
+
+func (s *cursorXidSensor) Measure(ctx context.Context, opts ...collect.OpOption) (*observation.ObservationBatch, error) {
+	*s.started = s.from
+	if s.overruns {
+		<-ctx.Done()
+	}
+	return s.xidAppSensor.Measure(ctx, opts...)
+}
+
+func newCursorXidSensor(next string) *cursorXidSensor {
+	return &cursorXidSensor{
+		started: new(string), next: next,
+		xidAppSensor: xidAppSensor{calls: new(int), obs: []*observation.Observation{xidAppMarker()}},
+	}
+}
+
+// A scan can finish just as its source deadline expires. Its batch is
+// discarded, so the verdict must not move the consumer past those entries.
+func TestAgentXidCursorStaysWhenBatchIsDiscarded(t *testing.T) {
+	source := newCursorXidSensor(journalCursorAt(2))
+	source.overruns = true
+	a := testApp().WithCollect(source, xidsignals.All().IDs()...)
+	agent := a.newVerdictAgent(&Config{CollectionTimeoutSeconds: 1}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+	for _, request := range []*healthv1.EvaluateRequest{{XidCursor: proto.String(journalCursorAt(1))}, {}} {
+		verdict, err := agent.evaluate(context.Background(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := verdict.GetXidCursor(); got != request.GetXidCursor() {
+			t.Fatalf("request %v: xid_cursor=%q, want the cursor passed in", request, got)
+		}
+	}
+}
+
+func TestAgentXidCursorComesFromClaimedSource(t *testing.T) {
+	source := newCursorXidSensor(journalCursorAt(2))
+	a := testApp().WithCollect(source, xidsignals.All().IDs()...)
+	agent := a.newVerdictAgent(&Config{}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+	for _, request := range []*healthv1.EvaluateRequest{{XidCursor: proto.String(journalCursorAt(1))}, {}} {
+		verdict, err := agent.evaluate(context.Background(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := verdict.GetXidCursor(); got != source.next || *source.started != request.GetXidCursor() {
+			t.Fatalf("request %v: started after %q, xid_cursor=%q, want %q", request, *source.started, got, source.next)
+		}
+	}
+}
