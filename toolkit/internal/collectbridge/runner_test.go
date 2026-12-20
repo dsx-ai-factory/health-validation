@@ -657,3 +657,33 @@ func (s cpuSensor) Measure(context.Context) ([]health.Measurement, error) {
 	return []health.Measurement{s.m}, nil
 }
 func (cpuSensor) Errored(error) []health.Measurement { return nil }
+
+// A sensor whose Measure outlasts the watchdog is degraded, so its values were
+// never evaluated and do not count as accepted.
+func TestCollectRunnerSensorNotAcceptedAfterWatchdogTimeout(t *testing.T) {
+	r := newCollectRunner(t, time.Second)
+	registerRunner(t, r, runnerSource{id: "count", signals: collect.Signals{runnerCount}, measure: runnerBatch(runnerObservation(runnerCount, observation.NodeTarget(""), 2))})
+	r.Collect()
+	release := make(chan struct{})
+	defer close(release)
+	binding := countAdapter(runnerCount.ID())
+	build := binding.Build
+	binding.Build = func(obs []*observation.Observation) []health.Measurement {
+		<-release
+		return build(obs)
+	}
+	sensor := r.Sensor(binding)
+	if !sensor.Accepted(runnerCount.ID()) {
+		t.Fatal("collected value not accepted")
+	}
+	cat := catalog.NewEmpty(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra))
+	if err := cat.Register(node.GPUCount()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := toolkit.CollectWithOptions(cat, toolkit.CollectionOptions{Timeout: 10 * time.Millisecond}, sensor); err != nil {
+		t.Fatal(err)
+	}
+	if sensor.Accepted(runnerCount.ID()) {
+		t.Fatal("a sensor degraded by the watchdog is still accepted")
+	}
+}

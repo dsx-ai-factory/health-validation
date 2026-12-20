@@ -1220,11 +1220,11 @@ func TestAgentRejectsXidCursorUnsupportedByClaimedSource(t *testing.T) {
 
 // cursorXidSensor is a caller's Xid source that supports journal cursors.
 type cursorXidSensor struct {
-	started  *string // Cursor the latest read started after.
-	next     string  // Cursor a completed read ends at.
-	from     string
-	overruns bool // Finish the scan, then outlast the source deadline.
+	started *string // Cursor the latest read started after.
+	next    string  // Cursor a completed read ends at.
+	from    string
 	xidAppSensor
+	overruns bool // Finish the scan, then outlast the source deadline.
 }
 
 func (s *cursorXidSensor) WithCursor(cursor string, _ *time.Time) (collect.Sensor, error) {
@@ -1279,6 +1279,39 @@ func TestAgentXidCursorComesFromClaimedSource(t *testing.T) {
 		}
 		if got := verdict.GetXidCursor(); got != source.next || *source.started != request.GetXidCursor() {
 			t.Fatalf("request %v: started after %q, xid_cursor=%q, want %q", request, *source.started, got, source.next)
+		}
+	}
+}
+
+// A busy verdict runs no Xid scan, so the consumer keeps the cursor it sent.
+func TestAgentBusyVerdictKeepsXidCursor(t *testing.T) {
+	backend := &blockingAgentSource{started: make(chan struct{}, 2), release: make(chan struct{})}
+	defer close(backend.release)
+	a := withAgentSource(testApp().WithCollect(newCursorXidSensor(journalCursorAt(2)), xidsignals.All().IDs()...), backend)
+	agent := a.newVerdictAgent(&Config{CollectionTimeoutSeconds: 1}, evaluationRequest{NodeID: testNodeID, ExecutionContext: health.TenantGuest}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		_, _ = agent.evaluate(ctx, &healthv1.EvaluateRequest{})
+	}()
+	select {
+	case <-backend.started:
+	case <-ctx.Done():
+		t.Fatal("source did not start")
+	}
+	<-firstDone
+	for _, request := range []*healthv1.EvaluateRequest{{XidCursor: proto.String(journalCursorAt(1))}, {}} {
+		verdict, err := agent.evaluate(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict.GetCheckResults()[0].GetCheckId() != "collection_source_busy" {
+			t.Fatalf("request %v: verdict = %v, want collection_source_busy", request, verdict)
+		}
+		if got := verdict.GetXidCursor(); got != request.GetXidCursor() || (verdict.XidCursor != nil) != (request.XidCursor != nil) {
+			t.Fatalf("request %v: xid_cursor=%v, want the cursor passed in", request, verdict.XidCursor)
 		}
 	}
 }

@@ -111,8 +111,9 @@ times. A verdict's `xid_cursor` is the cursor of the last kernel entry
 the Xid read reached; send it back as the request's `xid_cursor` and the next
 read covers only the entries after it, up to `xid_to` when one is set. A read
 that stops at `xid_to` returns the cursor of the last entry at or before it, so
-the next read resumes there. When nothing new was read, or the Xid read failed,
-the verdict returns the cursor passed in, so a consumer never moves past entries
+the next read resumes there. When nothing new was read, the Xid read failed or
+timed out, or the verdict is `collection_source_busy`, the verdict returns the
+cursor passed in, so a consumer never moves past entries
 that were not read. Requests with `xid_from`, or with no Xid fields, return a
 cursor too, so a consumer can switch to cursors, for example after a reboot.
 `xid_cursor` is omitted when no cursor was passed in and the Xid read failed or

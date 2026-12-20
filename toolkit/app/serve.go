@@ -323,6 +323,11 @@ func (agent *verdictAgent) evaluate(ctx context.Context, req *healthv1.EvaluateR
 		if contextErr := ctx.Err(); contextErr != nil {
 			return nil, status.FromContextError(contextErr).Err()
 		}
+		if stuck != nil && request.xidCursor != "" {
+			// No Xid read ran, so the next one resumes from the same cursor.
+			cursor := request.xidCursor
+			stuck.XidCursor = &cursor
+		}
 		return stuck, err
 	}
 

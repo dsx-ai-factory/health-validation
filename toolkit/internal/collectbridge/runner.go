@@ -295,13 +295,18 @@ type Sensor struct {
 	runner   *Runner
 	prepared *observation.ObservationBatch
 	binding  Binding
+	degraded atomic.Bool
 }
 
 func (s *Sensor) Name() string { return s.binding.Name }
 
 // Accepted reports whether the bridge kept a value for signalID and no failure,
-// so a source whose batch was discarded or failed is not taken as read.
+// and the toolkit used the sensor's measurements, so a source whose batch was
+// discarded, failed, or timed out in conversion is not taken as read.
 func (s *Sensor) Accepted(signalID string) bool {
+	if s.degraded.Load() {
+		return false
+	}
 	observed := s.runner.Observe(signalID)
 	return len(observed) > 0 && !slices.ContainsFunc(observed, func(o *observation.Observation) bool { return o.GetValue() == nil })
 }
@@ -316,4 +321,8 @@ func (s *Sensor) Measure(context.Context) ([]health.Measurement, error) {
 	return s.binding.Build(s.runner.Observe(s.binding.Signals...)), nil
 }
 
-func (s *Sensor) Errored(err error) []health.Measurement { return s.binding.Errored(err) }
+// Errored is called in place of Measure's result after a timeout or failure.
+func (s *Sensor) Errored(err error) []health.Measurement {
+	s.degraded.Store(true)
+	return s.binding.Errored(err)
+}
