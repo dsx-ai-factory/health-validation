@@ -1723,7 +1723,7 @@ class ExternalPRTest(unittest.TestCase):
 
     def test_config_defaults_and_overrides(self):
         cfg = config()
-        self.assertEqual((cfg.external_window_days, cfg.stale_after_days), (14, 7))
+        self.assertEqual((cfg.external_window_days, cfg.stale_after_days), (14, 14))
         cfg = config(external_prs={"window_days": 28, "stale_after_days": 10})
         self.assertEqual((cfg.external_window_days, cfg.stale_after_days), (28, 10))
         for bad in ({"window_days": 0}, {"stale_after_days": "7"}, {"stale": 7}):
@@ -1801,15 +1801,15 @@ class ExternalPRTest(unittest.TestCase):
 
     def test_not_stale(self):
         cfg = config()
-        exactly_seven = pr(1, opened=pt(2026, 12, 10, 9))
-        self.assertIsNone(sd.stale_item(exactly_seven, [], cfg, self.NOW))
+        # Ages count whole days, so a PR is listed once it is 15 days old.
+        almost_fifteen = pr(1, opened=pt(2026, 12, 2, 10))
+        self.assertIsNone(sd.stale_item(almost_fifteen, [], cfg, self.NOW))
         draft = pr(2, opened=pt(2026, 11, 1, 9), draft=True)
         self.assertIsNone(sd.stale_item(draft, [], cfg, self.NOW))
         team = pr(3, opened=pt(2026, 11, 1, 9), user=user("Team-Dev"))
         self.assertIsNone(sd.stale_item(team, [], cfg, self.NOW))
-        self.assertIsNotNone(
-            sd.stale_item(pr(4, opened=pt(2026, 12, 10, 8)), [], cfg, self.NOW)
-        )
+        fifteen = pr(4, opened=pt(2026, 12, 2, 9))
+        self.assertIsNotNone(sd.stale_item(fifteen, [], cfg, self.NOW))
 
     def report(self, stale_items=(), external=None, cfg=None):
         cfg = cfg or config()
@@ -1826,7 +1826,8 @@ class ExternalPRTest(unittest.TestCase):
             [],
             [],
             [],
-            external=external or sd.ExternalStats(14, 14, 4, 13.62),
+            external=external
+            or sd.ExternalStats(14, 14, 4, 13.62, open_awaiting=1, open_feedback=3),
             stale=stale_items,
         )
 
@@ -1838,18 +1839,23 @@ class ExternalPRTest(unittest.TestCase):
     def test_slack_shows_the_resolved_line_and_stale_table(self):
         r = self.report(
             [
-                stale(9, pt(2026, 12, 5, 9), pt(2026, 12, 15, 9), owner="owner"),
+                stale(9, pt(2026, 12, 1, 9), pt(2026, 12, 15, 9), owner="owner"),
                 stale(8, pt(2026, 11, 20, 9), pt(2026, 11, 27, 9)),
             ]
         )
         blocks = sd.to_slack(r)["blocks"]
         texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
         self.assertIn(
-            "*External PRs — last 2 weeks:* 18 resolved (14 merged · 4 closed)"
-            " · 13.6 days on average to resolve",
+            "*External PRs — last 2 weeks:* 18 of 22 resolved (14 merged · 4 closed)"
+            " · 13.6 days on average to resolve\n"
+            "*Still open:* 4 (1 awaiting first reply · 3 with reviewer feedback)",
             texts,
         )
-        self.assertIn("*Stale external PRs (>7 days) (2)*", texts)
+        self.assertIn(
+            "*Stale external PRs (>14 days) (2)*\n_PRs from outside the team open"
+            " more than 14 days, drafts excluded, oldest first._",
+            texts,
+        )
         table = tables(blocks)[-1]
         self.assertEqual([c["text"] for c in table["rows"][0]], list(sd.STALE_HEADER))
         self.assertEqual(
@@ -1867,7 +1873,7 @@ class ExternalPRTest(unittest.TestCase):
                     "#9 <https://github.com/o/r/pull/9>",
                     "change 9",
                     "outsider",
-                    "12d",
+                    "16d",
                     "owner",
                     "2d",
                 ],
@@ -1876,27 +1882,46 @@ class ExternalPRTest(unittest.TestCase):
 
     def test_none_resolved_and_none_stale(self):
         r = self.report(external=sd.ExternalStats(14))
-        texts = [
-            b["text"]["text"]
-            for b in sd.to_slack(r)["blocks"]
-            if b["type"] == "section"
-        ]
-        self.assertIn("*External PRs — last 2 weeks:* None resolved.", texts)
-        self.assertIn("*Stale external PRs (>7 days) (0)*", texts)
+        blocks = sd.to_slack(r)["blocks"]
+        texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+        self.assertIn(
+            "*External PRs — last 2 weeks:* None resolved.\n*Still open:* None", texts
+        )
+        self.assertIn(
+            "*Stale external PRs (>14 days) (0)*\n_PRs from outside the team open"
+            " more than 14 days, drafts excluded, oldest first._",
+            texts,
+        )
         self.assertIn("None.", texts)
-        self.assertEqual(tables(sd.to_slack(r)["blocks"]), [])
+        self.assertEqual(tables(blocks), [])
+
+    def test_none_resolved_but_some_still_open(self):
+        r = self.report(external=sd.ExternalStats(14, open_awaiting=2))
+        self.assertEqual(sd.external_line(r), "0 of 2 resolved")
+        self.assertEqual(
+            sd.still_open_line(r),
+            "2 (2 awaiting first reply · 0 with reviewer feedback)",
+        )
 
     def test_markdown_and_status_line(self):
         r = self.report([stale(8, pt(2026, 11, 20, 9), pt(2026, 11, 27, 9))])
         md = sd.to_markdown(r)
-        self.assertIn("### External PRs — last 2 weeks\n- 18 resolved", md)
         self.assertIn(
-            "### Stale external PRs (>7 days) (1)\n- [PR #8](https://github.com/o/r/pull/8)"
-            " change 8 · author: outsider · 27d old · quiet 20d · owner: none",
+            "### External PRs — last 2 weeks\n- 18 of 22 resolved (14 merged · 4 closed)"
+            " · 13.6 days on average to resolve\n- Still open: 4 (1 awaiting first"
+            " reply · 3 with reviewer feedback)",
             md,
         )
         self.assertIn(
-            "18 external PRs resolved, 1 stale external PRs", sd.status_line(r)
+            "### Stale external PRs (>14 days) (1)\n- PRs from outside the team open"
+            " more than 14 days, drafts excluded, oldest first.\n"
+            "- [PR #8](https://github.com/o/r/pull/8) change 8 · author: outsider"
+            " · 27d old · quiet 20d · owner: none",
+            md,
+        )
+        self.assertIn(
+            "18 of 22 external PRs resolved, 4 still open, 1 stale external PR",
+            sd.status_line(r),
         )
 
     def test_reports_without_the_section_are_unchanged(self):
@@ -1930,7 +1955,10 @@ class ExternalPRTest(unittest.TestCase):
             client.full_searches,
             ["repo:o/r is:pr is:closed closed:>=2026-11-09T19:00:00Z"],
         )
-        self.assertEqual(r.external, sd.ExternalStats(14, 1, 1, 1.5))
+        self.assertEqual(
+            r.external,
+            sd.ExternalStats(14, 1, 1, 1.5, open_awaiting=1, open_feedback=1),
+        )
         self.assertEqual([(x.ref, x.owner) for x in r.stale], [("PR #3", "owner")])
         self.assertEqual(r.stale[0].last_activity, pt(2026, 11, 10, 9))
 

@@ -12,13 +12,17 @@ measured against the targets in [`.github/sla.toml`](../../.github/sla.toml). Th
   is not in `maintainers.exempt_authors`, and has none of the
   `maintainers.associations`.
 - **Resolved.** An external PR merged or closed without merging in the last
-  `external_prs.window_days` calendar days (14 by default).
+  `external_prs.window_days` calendar days (14 by default). The digest shows
+  "N of M resolved", where M also counts the external PRs still open.
 - **Time to resolve.** Calendar days from when the PR was opened to when it was
   merged or closed. The digest shows the average across the resolved PRs.
-- **Stale external PR.** An open, non-draft external PR opened more than
-  `external_prs.stale_after_days` calendar days ago (7 by default). The table
-  lists them oldest first, with their age, owner (assignees), and how long they
-  have been quiet.
+- **Still open.** An open, non-draft external PR. The digest splits them into
+  those awaiting a first reply from the team and those with reviewer feedback,
+  meaning the team has replied.
+- **Stale external PR.** An open, non-draft external PR more than
+  `external_prs.stale_after_days` whole days old (14 by default), so the
+  youngest one listed is 15 days old. The table lists them oldest first, with
+  their age, owner (assignees), and how long they have been quiet.
 - **Quiet.** Calendar days since the PR's last comment, review, ready-for-review
   event or commit by a person. Bot comments don't count.
 
