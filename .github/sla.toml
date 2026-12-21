@@ -68,6 +68,19 @@ unit = "months"
 due_soon = 30
 due_soon_unit = "calendar_days"
 
+# External pull requests are those whose author is not on the team (listed in
+# `maintainers.users` or the team secret), is not a bot, is not in
+# `exempt_authors`, and has none of the `associations`. The digest shows how many
+# were resolved in the last `window_days` calendar days (merged or closed without
+# merging) out of all that were open in that time, the average calendar days from
+# opened to resolved, and how many are still open, split by whether the team has
+# replied. It also lists every open, non-draft one more than `stale_after_days`
+# whole days old, oldest first. "Quiet" is the days since its last comment,
+# review, ready-for-review or commit by a person.
+[external_prs]
+window_days = 14
+stale_after_days = 14
+
 [digest]
 title = "Health Validation"
 post_when_empty = true
