@@ -6,7 +6,7 @@ Xid covers NVRM Xid fault events logged by the NVIDIA driver to the kernel ring 
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 39 checks share the properties below and each has one rule.
+These 42 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -66,6 +66,9 @@ These 39 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_140`</nobr> | GPU Xid 140 (ECC unrecovered error) | <nobr>`140 in xid_counts && xid_counts[140] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_158`</nobr> | GPU Xid 158 (GPU fatal timeout) | <nobr>`158 in xid_counts && xid_counts[158] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_168`</nobr> | GPU Xid 168 (reduced GPU memory capacity) | <nobr>`168 in xid_counts && xid_counts[168] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_171`</nobr> | GPU Xid 171 (uncorrectable DRAM error) | <nobr>`171 in xid_counts && xid_counts[171] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_175`</nobr> | GPU Xid 175 (memory subsystem error) | <nobr>`175 in xid_counts && xid_counts[175] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_184`</nobr> | GPU Xid 184 (bad TSG runlist error) | <nobr>`184 in xid_counts && xid_counts[184] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
@@ -109,7 +112,7 @@ These 16 checks share the properties below and each has one rule.
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 15 checks share the properties below and each has one rule.
+These 17 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -143,6 +146,8 @@ These 15 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_139`</nobr> | GPU Xid 139 Warning | <nobr>`139 in xid_counts && xid_counts[139] >= occurrences`</nobr> | WARNING | <nobr>`monitor`</nobr>: <nobr>`restart_app`</nobr> |
 | <nobr>`gpu_xid_155`</nobr> | GPU Xid 155 (NVLink SW-defined error) | <nobr>`155 in xid_counts && xid_counts[155] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_159`</nobr> | GPU Xid 159 (CHI non-data error) | <nobr>`159 in xid_counts && xid_counts[159] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_160`</nobr> | GPU Xid 160 (channel retirement event) | <nobr>`160 in xid_counts && xid_counts[160] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_161`</nobr> | GPU Xid 161 (channel retirement failure) | <nobr>`161 in xid_counts && xid_counts[161] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_166`</nobr> | GPU Xid 166 (NVLink secure crypto error) | <nobr>`166 in xid_counts && xid_counts[166] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_170`</nobr> | GPU Xid 170 Warning | <nobr>`170 in xid_counts && xid_counts[170] >= occurrences`</nobr> | WARNING | <nobr>`monitor`</nobr>: <nobr>`restart_app`</nobr> |
 
@@ -745,6 +750,36 @@ Detects NVRM Xid 154 in the system journal within the collection window and repo
 - **INFO** when `"0x0" in recovery_action_counts && recovery_action_counts["0x0"] >= occurrences`
   - Message: GPU Xid 154: the driver requested no recovery action (None) for at least one GPU. Correlate with the accompanying Xid.
 
+## GPU Xid 173 (C2C fatal link failure)
+
+`gpu_xid_173`
+
+Detects NVRM Xid 173 in the system journal within the collection window.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`pci_address`</nobr>, <nobr>`xid_counts`</nobr>, <nobr>`events`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+
+**Rules**
+
+- **CRITICAL** when `173 in xid_counts && xid_counts[173] >= occurrences`
+  - Message: GPU Xid 173 detected: C2C fatal link failure.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
 ## GPU Xid 177 (memory bank marked for remapping)
 
 `gpu_xid_177`
@@ -775,6 +810,36 @@ Detects NVRM Xid 177 in the system journal within the collection window.
 
 **Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
 
+## GPU Xid 179 (GPU containment error)
+
+`gpu_xid_179`
+
+Detects NVRM Xid 179 in the system journal within the collection window.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`pci_address`</nobr>, <nobr>`xid_counts`</nobr>, <nobr>`events`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+
+**Rules**
+
+- **CRITICAL** when `179 in xid_counts && xid_counts[179] >= occurrences`
+  - Message: GPU Xid 179 detected: GPU containment error.
+
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
+
 ## GPU Xid 180 (RIST error)
 
 `gpu_xid_180`
@@ -802,6 +867,36 @@ Detects NVRM Xid 180 in the system journal within the collection window.
 
 - **CRITICAL** when `180 in xid_counts && xid_counts[180] >= occurrences`
   - Message: GPU Xid 180 detected: RIST error.
+
+**Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
+
+## GPU Xid 181 (C2C training failure)
+
+`gpu_xid_181`
+
+Detects NVRM Xid 181 in the system journal within the collection window.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`NODE`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`gpu_id`</nobr>, <nobr>`pci_address`</nobr>, <nobr>`xid_counts`</nobr>, <nobr>`events`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`occurrences`</nobr> | 1 | count | <nobr>`DEFAULT`</nobr> | Number of matching Xid occurrences on one GPU within the collection window that causes the check to fire. |
+
+**Rules**
+
+- **CRITICAL** when `181 in xid_counts && xid_counts[181] >= occurrences`
+  - Message: GPU Xid 181 detected: C2C training failure.
 
 **Recommended action:** operational state `drain`; remediation `reset_gpu` → `service_required`
 

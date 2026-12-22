@@ -163,15 +163,41 @@ var criticalXids = []criticalXid{
 		description:   "CHI non-data error",
 		message:       "GPU Xid 159 detected: CHI non-data error. NVIDIA's CHECK_UVM guidance is to reset the GPU if UVM or vGPU is in use; otherwise ignore the error. Health Validation cannot determine whether either was in use when this error occurred, so it recommends a GPU reset as a conservative default.",
 	},
+	{code: 160, action: resetAndService(), architectures: blackwellRubinArchitectures, description: "channel retirement event"},
+	{
+		code:          161,
+		action:        health.Drain(health.RemediationActionServiceRequired),
+		architectures: blackwellRubinArchitectures,
+		description:   "channel retirement failure",
+		message:       "GPU Xid 161 detected: channel retirement failure. Return the system to the provider for troubleshooting.",
+	},
 	{code: 166, action: resetAndService(), architectures: blackwellRubinArchitectures, description: "NVLink secure crypto error"},
 	{code: 167, action: resetAndService(), architectures: hopperBlackwellRubinArchitectures, description: "PCIe fatal timeout"},
 	{code: 168, action: health.Drain(health.RemediationActionServiceRequired), architectures: allArchitectures, description: "reduced GPU memory capacity"},
 	{code: 169, action: resetAndService(), architectures: hopperBlackwellRubinArchitectures, description: "SEC2 micro-controller halt"},
+	{
+		code:          171,
+		action:        resetAndService(),
+		architectures: allArchitectures,
+		description:   "uncorrectable DRAM error",
+		message:       "GPU Xid 171 detected: uncorrectable DRAM error. Reset the GPU; if Xid 63 or 64 was also logged, move the affected workloads off the GPU before the reset.",
+	},
+	{code: 173, action: health.Drain(health.RemediationActionServiceRequired), architectures: graceBlackwellRubinArchitectures, description: "C2C fatal link failure"},
+	{code: 175, action: resetAndService(), architectures: allArchitectures, description: "memory subsystem error"},
 	// 177, 180 and 182 are reported only by Rubin. 177 resets right away:
 	// NVIDIA's updated guidance is RESET_GPU, as the remap applies on reset.
 	{code: 177, action: resetAndService(), architectures: rubinArchitectures, description: "memory bank marked for remapping"},
+	{code: 179, action: resetAndService(), architectures: graceBlackwellRubinArchitectures, description: "GPU containment error"},
 	{code: 180, action: resetAndService(), architectures: rubinArchitectures, description: "RIST error"},
+	{code: 181, action: resetAndService(), architectures: graceBlackwellRubinArchitectures, description: "C2C training failure"},
 	{code: 182, action: health.Drain(health.RemediationActionServiceRequired), architectures: rubinArchitectures, description: "PCIe function-level reset failure"},
+	{
+		code:          184,
+		action:        resetAndService(),
+		architectures: allArchitectures,
+		description:   "bad TSG runlist error",
+		message:       "GPU Xid 184 detected: bad TSG runlist error. New GPU contexts cannot be created until the GPU is reset.",
+	},
 }
 
 // nvlink5Xid is one Xid code in the NVLink5/NVSwitch fault family
@@ -383,8 +409,8 @@ var infoXids = []int64{
 	26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 42, 43, 44, 47, 49, 50, 51, 52,
 	53, 55, 56, 57, 58, 59, 61, 63, 65, 66, 67, 73, 81, 87, 90, 91, 92, 93,
 	106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124,
-	125, 137, 138, 141, 152, 153, 157, 160, 161,
-	162, 163, 164, 165, 171, 172,
+	125, 137, 138, 141, 152, 153, 157,
+	162, 163, 164, 165, 172,
 }
 
 // Checks returns every Xid check shipped with the catalog: one CRITICAL
