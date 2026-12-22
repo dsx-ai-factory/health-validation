@@ -191,7 +191,7 @@ func TestXidErrors_WarningArchitectureMatrix(t *testing.T) {
 	}{
 		{
 			architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"},
-			codes:         []int64{8, 11, 13, 25, 31, 32, 39, 40, 41, 45, 60, 68, 69, 70, 71, 72, 75, 76, 77, 78, 82, 83, 84, 85, 86, 88, 89, 94},
+			codes:         []int64{8, 11, 13, 25, 31, 32, 39, 40, 41, 45, 60, 68, 69, 70, 71, 72, 75, 76, 77, 78, 82, 83, 84, 85, 86, 88, 89, 94, 183},
 		},
 		{architectures: []string{"A100", "H100", "H200"}, codes: []int64{80}},
 		{architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}, codes: []int64{96, 97, 98, 99, 100, 101, 102, 103, 104, 105}},
@@ -258,6 +258,7 @@ func TestXidErrors_NewArchitectureSpecificChecks(t *testing.T) {
 		{name: "Xid 180 on VR", architecture: "VR", checkID: "gpu_xid_180", code: 180, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 181 on GB300", architecture: "GB300", checkID: "gpu_xid_181", code: 181, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 182 on VR", architecture: "VR", checkID: "gpu_xid_182", code: 182, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
+		{name: "Xid 183 on A100", architecture: "A100", checkID: "gpu_xid_183", code: 183, wantSeverity: health.Warning, wantAction: health.MonitorWith(health.RemediationActionRestartApp)},
 		{name: "Xid 184 on H200", architecture: "H200", checkID: "gpu_xid_184", code: 184, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 	}
 	for _, tt := range tests {
@@ -1013,6 +1014,7 @@ func TestXidErrors_MessagesCarryGuidance(t *testing.T) {
 	}{
 		{code: 161, message: "GPU Xid 161 detected: channel retirement failure. Return the system to the provider for troubleshooting."},
 		{code: 171, message: "GPU Xid 171 detected: uncorrectable DRAM error. Reset the GPU; if Xid 63 or 64 was also logged, move the affected workloads off the GPU before the reset."},
+		{code: 183, message: "GPU Xid 183 detected: GSP firmware could not allocate internal memory. This is firmware memory pressure, not an application exhausting GPU memory, and does not by itself need a GPU reset. Restart the application whose operation failed."},
 		{code: 184, message: "GPU Xid 184 detected: bad TSG runlist error. New GPU contexts cannot be created until the GPU is reset."},
 	}
 	for _, tt := range tests {
@@ -1265,6 +1267,7 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 		{architecture: "VR", code: 175},
 		{architecture: "B300", code: 179, wantSkipped: true},
 		{architecture: "H200", code: 181, wantSkipped: true},
+		{architecture: "VR", code: 183, warning: true},
 		{architecture: "GB300", code: 184},
 	}
 	for _, tt := range tests {

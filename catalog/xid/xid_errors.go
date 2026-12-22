@@ -355,7 +355,7 @@ func nvlink5SubXidCodeDigit(row nvlink5DecodeRow) (string, bool) {
 }
 
 // warningClass groups warning-severity Xid codes that share an architecture
-// set and resolution bucket. Each code becomes its own stable check.
+// set, resolution bucket and message. Each code becomes its own stable check.
 type warningClass struct {
 	message       string
 	architectures []string
@@ -396,6 +396,12 @@ var warningClasses = []warningClass{
 		architectures: blackwellRubinArchitectures,
 		message:       "GPU Xid %d detected: application-level error. Restart the faulting application.",
 		codes:         []int64{126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139, 170},
+	},
+	{
+		action:        health.MonitorWith(health.RemediationActionRestartApp),
+		architectures: allArchitectures,
+		message:       "GPU Xid %d detected: GSP firmware could not allocate internal memory. This is firmware memory pressure, not an application exhausting GPU memory, and does not by itself need a GPU reset. Restart the application whose operation failed.",
+		codes:         []int64{183},
 	},
 }
 

@@ -6,7 +6,7 @@ Xid covers NVRM Xid fault events logged by the NVIDIA driver to the kernel ring 
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
 
-These 42 checks share the properties below and each has one rule.
+These 43 checks share the properties below and each has one rule.
 
 | Property | Value |
 |---|---|
@@ -68,6 +68,7 @@ These 42 checks share the properties below and each has one rule.
 | <nobr>`gpu_xid_168`</nobr> | GPU Xid 168 (reduced GPU memory capacity) | <nobr>`168 in xid_counts && xid_counts[168] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_171`</nobr> | GPU Xid 171 (uncorrectable DRAM error) | <nobr>`171 in xid_counts && xid_counts[171] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 | <nobr>`gpu_xid_175`</nobr> | GPU Xid 175 (memory subsystem error) | <nobr>`175 in xid_counts && xid_counts[175] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
+| <nobr>`gpu_xid_183`</nobr> | GPU Xid 183 Warning | <nobr>`183 in xid_counts && xid_counts[183] >= occurrences`</nobr> | WARNING | <nobr>`monitor`</nobr>: <nobr>`restart_app`</nobr> |
 | <nobr>`gpu_xid_184`</nobr> | GPU Xid 184 (bad TSG runlist error) | <nobr>`184 in xid_counts && xid_counts[184] >= occurrences`</nobr> | CRITICAL | <nobr>`drain`</nobr>: <nobr>`reset_gpu`</nobr> → <nobr>`service_required`</nobr> |
 
 ## Single-rule checks reading `gpu_id`, `pci_address`, `xid_counts`, `events`
