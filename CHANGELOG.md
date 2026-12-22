@@ -47,6 +47,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- Xids 160, 161 and 171 are CRITICAL, so `run` exits 1 when one is logged;
+  `gpu_xid_informational` reported them as INFO. Xids 173, 175, 179, 181 and
+  184 are CRITICAL under their own checks, and 183 is WARNING under
+  `gpu_xid_183`, where `gpu_xid_unknown` reported them as WARNING. Xids 174
+  and 176, which NVIDIA's Xid catalog says to ignore, move from
+  `gpu_xid_unknown` (WARNING) to `gpu_xid_informational` (INFO).
+  ([#480](https://github.com/dsx-ai-factory/health-validation/pull/480))
+
 - `gpu_xid_144` through `gpu_xid_150` report what each occurrence resolves to in
   NVIDIA's Xid 144-150 decode table instead of following the Fatal or Nonfatal
   flag NVRM prints. A row that resolves to a GPU reset is CRITICAL with
@@ -64,6 +72,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
 
 ### Features
+
+- Checks for the Xids NVIDIA's Xid catalog 620 adds or now acts on. Xids 171
+  (uncorrectable DRAM error), 175 (memory subsystem error) and 184 (bad TSG
+  runlist error) on every architecture, 160 (channel retirement event) on
+  B200, B300, GB200, GB300 and VR, and 179 (GPU containment error) and 181
+  (C2C training failure) on GB200, GB300 and VR reset the GPU, then need
+  service. 173 (C2C fatal link failure, GB200, GB300 and VR) and 161 (channel
+  retirement failure, B200, B300, GB200, GB300 and VR) need service; 161's
+  message says to return the system to the provider. 183 (GSP firmware out of
+  memory) is a WARNING that recommends restarting the application.
+  ([#480](https://github.com/dsx-ai-factory/health-validation/pull/480))
 
 - The `ib_fabric_ports`, `ib_fabric_link_layer`, and
   `ib_fabric_bandwidth_per_gpu` checks run by default on supported platforms

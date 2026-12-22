@@ -44,8 +44,9 @@ func TestXidUnknown_FiresOnCodeNoCheckCovers(t *testing.T) {
 }
 
 func TestXidUnknown_QuietForKnownAndIgnoredCodes(t *testing.T) {
-	// 13 has a check, 63 is IGNORE in NVIDIA's catalog, 1 is Unused.
-	for _, code := range []int64{13, 79, 63, 1, 172} {
+	// 13 and 79 have checks, 1 is Unused, and 63, 172, 174 and 176 are
+	// informational.
+	for _, code := range []int64{13, 79, 63, 1, 172, 174, 176} {
 		if v := unknownVerdict(t, evalXid(t, code)); v.Severity != health.Pass {
 			t.Errorf("Xid %d: %s severity = %v, want PASS", code, unknownID, v.Severity)
 		}
@@ -105,7 +106,7 @@ func informationalVerdict(t *testing.T, nv health.NodeVerdict) health.CheckVerdi
 }
 
 func TestXidInformational_FiresOnInfoCodeWithoutAction(t *testing.T) {
-	for _, code := range []int64{63, 172, 1} {
+	for _, code := range []int64{63, 172, 1, 174, 176} {
 		v := informationalVerdict(t, evalXid(t, code))
 		if v.Severity != health.Info {
 			t.Errorf("Xid %d: severity = %v, want INFO", code, v.Severity)

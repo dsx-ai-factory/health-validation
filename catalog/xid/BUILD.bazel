@@ -32,6 +32,7 @@ go_test(
         "recovery_action_test.go",
         "scope_test.go",
         "sub_xid_code_test.go",
+        "xid154_linkage_test.go",
         "xid154_test.go",
         "xid74_test.go",
         "xid_errors_test.go",

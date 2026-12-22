@@ -160,8 +160,9 @@ domain in one pass once it does.
 The per-code `gpu_xid_<code>` checks recommend the generic actions above where
 they fit.
 For example, Xid 79 and Xid 151 recommend `["restart_os", "service_required"]`,
-and Xid 142 recommends `service_required` alone. `service_required` is this repo's name for the bucket
-NVIDIA's Xid catalog calls `CONTACT_SUPPORT`.
+and Xid 142 recommends `service_required` alone. `service_required` is this repo's name for the buckets
+NVIDIA's Xid catalog calls `CONTACT_SUPPORT` and `RETURN_TO_PROVIDER`. For Xid 161, whose bucket is
+`RETURN_TO_PROVIDER`, the message says to return the system to the provider.
 
 The actions below are specific to individual Xid codes. They map to the
 "immediate action" resolution buckets in NVIDIA's

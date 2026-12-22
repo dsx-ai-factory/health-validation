@@ -92,6 +92,14 @@ func TestXidErrors_ArchitectureCoverage(t *testing.T) {
 		{name: "Ampere and Hopper warning", checkID: "gpu_xid_80", architectures: []string{"A100", "H100", "H200"}},
 		{name: "Hopper, Blackwell and Rubin warning", checkID: "gpu_xid_96", architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
 		{name: "Blackwell and Rubin warning", checkID: "gpu_xid_126", architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "Blackwell and Rubin, channel retirement", checkID: "gpu_xid_160", architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "Blackwell and Rubin, channel retirement failure", checkID: "gpu_xid_161", architectures: []string{"B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "all generations, DRAM error", checkID: "gpu_xid_171", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "GB-x00 and Rubin, C2C link failure", checkID: "gpu_xid_173", architectures: []string{"GB200", "GB300", "VR"}},
+		{name: "all generations, memory subsystem error", checkID: "gpu_xid_175", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
+		{name: "GB-x00 and Rubin, containment", checkID: "gpu_xid_179", architectures: []string{"GB200", "GB300", "VR"}},
+		{name: "GB-x00 and Rubin, C2C training", checkID: "gpu_xid_181", architectures: []string{"GB200", "GB300", "VR"}},
+		{name: "all generations, bad TSG", checkID: "gpu_xid_184", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
 		{name: "informational all generations", checkID: "gpu_xid_154", architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}},
 	}
 
@@ -183,7 +191,7 @@ func TestXidErrors_WarningArchitectureMatrix(t *testing.T) {
 	}{
 		{
 			architectures: []string{"A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "VR"},
-			codes:         []int64{8, 11, 13, 25, 31, 32, 39, 40, 41, 45, 60, 68, 69, 70, 71, 72, 75, 76, 77, 78, 82, 83, 84, 85, 86, 88, 89, 94},
+			codes:         []int64{8, 11, 13, 25, 31, 32, 39, 40, 41, 45, 60, 68, 69, 70, 71, 72, 75, 76, 77, 78, 82, 83, 84, 85, 86, 88, 89, 94, 183},
 		},
 		{architectures: []string{"A100", "H100", "H200"}, codes: []int64{80}},
 		{architectures: []string{"H100", "H200", "B200", "B300", "GB200", "GB300", "VR"}, codes: []int64{96, 97, 98, 99, 100, 101, 102, 103, 104, 105}},
@@ -235,14 +243,23 @@ func TestXidErrors_NewArchitectureSpecificChecks(t *testing.T) {
 		{name: "Xid 54 on A100", architecture: "A100", checkID: "gpu_xid_54", code: 54, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
 		{name: "Xid 80 on H200", architecture: "H200", checkID: "gpu_xid_80", code: 80, wantSeverity: health.Warning, wantAction: health.MonitorWith(health.RemediationActionRestartApp)},
 		{name: "Xid 136 on H100", architecture: "H100", checkID: "gpu_xid_136", code: 136, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 160 on B200", architecture: "B200", checkID: "gpu_xid_160", code: 160, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 161 on GB300", architecture: "GB300", checkID: "gpu_xid_161", code: 161, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
 		{name: "Xid 166 on GB200", architecture: "GB200", checkID: "gpu_xid_166", code: 166, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 167 on H100", architecture: "H100", checkID: "gpu_xid_167", code: 167, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 168 on A100", architecture: "A100", checkID: "gpu_xid_168", code: 168, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
 		{name: "Xid 169 on H200", architecture: "H200", checkID: "gpu_xid_169", code: 169, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 170 on GB300", architecture: "GB300", checkID: "gpu_xid_170", code: 170, wantSeverity: health.Warning, wantAction: health.MonitorWith(health.RemediationActionRestartApp)},
+		{name: "Xid 171 on A100", architecture: "A100", checkID: "gpu_xid_171", code: 171, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 173 on GB200", architecture: "GB200", checkID: "gpu_xid_173", code: 173, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
+		{name: "Xid 175 on H100", architecture: "H100", checkID: "gpu_xid_175", code: 175, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 177 on VR", architecture: "VR", checkID: "gpu_xid_177", code: 177, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 179 on VR", architecture: "VR", checkID: "gpu_xid_179", code: 179, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 180 on VR", architecture: "VR", checkID: "gpu_xid_180", code: 180, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
+		{name: "Xid 181 on GB300", architecture: "GB300", checkID: "gpu_xid_181", code: 181, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 		{name: "Xid 182 on VR", architecture: "VR", checkID: "gpu_xid_182", code: 182, wantSeverity: health.Critical, wantAction: health.Drain(health.RemediationActionServiceRequired)},
+		{name: "Xid 183 on A100", architecture: "A100", checkID: "gpu_xid_183", code: 183, wantSeverity: health.Warning, wantAction: health.MonitorWith(health.RemediationActionRestartApp)},
+		{name: "Xid 184 on H200", architecture: "H200", checkID: "gpu_xid_184", code: 184, wantSeverity: health.Critical, wantAction: resetAndServiceForTest()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -988,6 +1005,32 @@ func TestXidErrors_CHINonDataError_ResetsGPU(t *testing.T) {
 	}
 }
 
+// TestXidErrors_MessagesCarryGuidance pins the messages that carry NVIDIA
+// guidance the recommended action cannot express.
+func TestXidErrors_MessagesCarryGuidance(t *testing.T) {
+	tests := []struct {
+		message string
+		code    int64
+	}{
+		{code: 161, message: "GPU Xid 161 detected: channel retirement failure. Return the system to the provider for troubleshooting."},
+		{code: 171, message: "GPU Xid 171 detected: uncorrectable DRAM error. Reset the GPU; if Xid 63 or 64 was also logged, move the affected workloads off the GPU before the reset."},
+		{code: 183, message: "GPU Xid 183 detected: GSP firmware could not allocate internal memory. This is firmware memory pressure, not an application exhausting GPU memory, and does not by itself need a GPU reset. Restart the application whose operation failed."},
+		{code: 184, message: "GPU Xid 184 detected: bad TSG runlist error. New GPU contexts cannot be created until the GPU is reset."},
+	}
+	for _, tt := range tests {
+		checkID := fmt.Sprintf("gpu_xid_%d", tt.code)
+		t.Run(checkID, func(t *testing.T) {
+			v, ok := checkResult(evalXid(t, tt.code), checkID)
+			if !ok {
+				t.Fatalf("%s verdict not found", checkID)
+			}
+			if len(v.Messages) != 1 || v.Messages[0] != tt.message {
+				t.Errorf("Messages = %q, want [%q]", v.Messages, tt.message)
+			}
+		})
+	}
+}
+
 func TestXidErrors_AllChecksRequireGPUIdentity(t *testing.T) {
 	for _, def := range xid.Checks() {
 		if len(def.RequiredSignals) < 2 || !slices.Equal(def.RequiredSignals[:2], []string{xid.SignalGPUID, xid.SignalPCIAddress}) {
@@ -1199,7 +1242,7 @@ func TestXidErrors_VROnlyCodesSkipOnGB300(t *testing.T) {
 	}
 }
 
-// Xids 166-170 have their own checks. On a GPU the catalog does not list
+// These Xids have their own checks. On a GPU the catalog does not list
 // for the code, the check skips and neither the informational nor the
 // unknown check reports it.
 func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
@@ -1209,6 +1252,8 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 		wantSkipped  bool
 		warning      bool
 	}{
+		{architecture: "H100", code: 160, wantSkipped: true},
+		{architecture: "A100", code: 161, wantSkipped: true},
 		{architecture: "GB300", code: 166},
 		{architecture: "H100", code: 166, wantSkipped: true},
 		{architecture: "VR", code: 167},
@@ -1217,6 +1262,13 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 		{architecture: "A100", code: 169, wantSkipped: true},
 		{architecture: "VR", code: 170, warning: true},
 		{architecture: "H100", code: 170, wantSkipped: true},
+		{architecture: "A100", code: 171},
+		{architecture: "B200", code: 173, wantSkipped: true},
+		{architecture: "VR", code: 175},
+		{architecture: "B300", code: 179, wantSkipped: true},
+		{architecture: "H200", code: 181, wantSkipped: true},
+		{architecture: "VR", code: 183, warning: true},
+		{architecture: "GB300", code: 184},
 	}
 	for _, tt := range tests {
 		checkID := fmt.Sprintf("gpu_xid_%d", tt.code)
