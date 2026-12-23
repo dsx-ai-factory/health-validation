@@ -300,11 +300,13 @@ type Sensor struct {
 
 func (s *Sensor) Name() string { return s.binding.Name }
 
-// Accepted reports whether the bridge kept a value for signalID and no failure,
-// and the toolkit used the sensor's measurements, so a source whose batch was
-// discarded, failed, or timed out in conversion is not taken as read.
+// Accepted reports whether this sensor's binding includes signalID, the bridge
+// kept a value for it and no failure, and the toolkit used the sensor's
+// measurements, so a source whose batch was discarded, failed, or timed out in
+// conversion is not taken as read. All sensors of a run share one runner, so
+// only the sensor that consumes signalID can accept it.
 func (s *Sensor) Accepted(signalID string) bool {
-	if s.degraded.Load() {
+	if s.degraded.Load() || !slices.Contains(s.binding.Signals, signalID) {
 		return false
 	}
 	observed := s.runner.Observe(signalID)

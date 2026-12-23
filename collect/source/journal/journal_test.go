@@ -335,6 +335,22 @@ func TestReadKernelBootCursor(t *testing.T) {
 			calls:  1,
 		},
 		{
+			name:   "end bound is inclusive and ends the read",
+			to:     new(int64(200)),
+			stdout: entryJSON("c1", "200000000", "at end") + "\n" + entryJSON("c2", "200000001", "after end") + "\n" + entryJSON("c3", "150000000", "stepped back") + "\n",
+			want:   []string{"c1"},
+			calls:  1,
+		},
+		{
+			// The clock stepped back after the cursor's entry, so that entry is
+			// stamped after the end; newer entries inside the window still count.
+			name:   "end bound applies after the cursor's own entry",
+			to:     new(int64(200)),
+			stdout: entryJSON(testCursor, "300000000", "seen") + "\n" + entryJSON("c2", "150000000", "new") + "\n",
+			want:   []string{"c2"},
+			calls:  1,
+		},
+		{
 			name:   "nothing after the cursor",
 			stdout: entryJSON(testCursor, "1", "seen") + "\n",
 			calls:  1,
@@ -363,11 +379,8 @@ func TestReadKernelBootCursor(t *testing.T) {
 			r := New(func(_ context.Context, args []string, out, _ io.Writer) error {
 				calls++
 				if calls == 1 {
-					want := cursorArgs
-					if tt.to != nil {
-						want = append(append([]string(nil), cursorArgs...), fmt.Sprintf("--until=@%d", *tt.to))
-					}
-					require.Equal(t, want, args)
+					// The end bound is applied to entries, never as --until.
+					require.Equal(t, cursorArgs, args)
 					_, _ = io.WriteString(out, tt.stdout)
 					return nil
 				}

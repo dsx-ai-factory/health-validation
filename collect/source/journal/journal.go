@@ -159,8 +159,10 @@ func parseCursor(cursor string) (map[byte]string, error) {
 // from an earlier boot, or one whose entry was rotated out, would drop a real
 // entry. Here the first entry is skipped only when it carries cursor;
 // otherwise the read starts at the nearest entry. to, when non-nil, is an
-// inclusive Unix-second upper bound. An empty read succeeds only when an
-// unbounded kernel-journal probe confirms the journal is readable.
+// inclusive Unix-second upper bound, checked after the cursor's own entry is
+// skipped; the read ends at the first entry stamped after it. An empty read
+// succeeds only when an unbounded kernel-journal probe confirms the journal is
+// readable.
 func (r *Reader) ReadKernelBootCursor(ctx context.Context, cursor string, to *int64, each func(Entry) error) error {
 	start, err := parseCursor(cursor)
 	if err != nil {
@@ -169,17 +171,25 @@ func (r *Reader) ReadKernelBootCursor(ctx context.Context, cursor string, to *in
 	if to != nil && *to <= 0 {
 		return fmt.Errorf("end time must be positive")
 	}
+	// to is applied here, after the cursor's own entry is skipped, and not
+	// with --until: journalctl ends the read at the first entry stamped after
+	// --until, so a clock that stepped back after the cursor's entry would end
+	// it on that entry and miss newer entries inside the window.
 	args := append(append([]string(nil), kernelBootArgs...), "--cursor="+cursor)
+	var end time.Time
 	if to != nil {
-		args = append(args, fmt.Sprintf("--until=@%d", *to))
+		end = time.Unix(*to, 0)
 	}
 	first := true
 	entries, err := r.readKernelBoot(ctx, args, func(e Entry) error {
 		if first {
 			first = false
-			if fields, err := parseCursor(e.Cursor); err == nil && maps.Equal(fields, start) {
+			if fields, parseErr := parseCursor(e.Cursor); parseErr == nil && maps.Equal(fields, start) {
 				return nil
 			}
+		}
+		if to != nil && e.Realtime.After(end) {
+			return ErrStop
 		}
 		return each(e)
 	}, true)

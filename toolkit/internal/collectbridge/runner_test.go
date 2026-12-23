@@ -687,3 +687,33 @@ func TestCollectRunnerSensorNotAcceptedAfterWatchdogTimeout(t *testing.T) {
 		t.Fatal("a sensor degraded by the watchdog is still accepted")
 	}
 }
+
+// TestCollectRunnerSensorAcceptsOnlyItsOwnSignals guards the Xid cursor. The
+// sensors of a run share one runner, so a healthy sensor must not accept the
+// scan marker of an Xid sensor that timed out. Errored is what the watchdog
+// calls on a timeout.
+func TestCollectRunnerSensorAcceptsOnlyItsOwnSignals(t *testing.T) {
+	r := newCollectRunner(t, time.Second)
+	registerRunner(t, r, runnerSource{id: "xid", signals: xidsignals.All(), measure: runnerBatch(xidCode("c1", 79), xidPCI("c1"), xidMarker())})
+	registerRunner(t, r, runnerSource{id: "count", signals: collect.Signals{runnerCount}, measure: runnerBatch(runnerObservation(runnerCount, observation.NodeTarget(""), 2))})
+	r.Collect()
+	xid := r.Sensor(collectbridge.Binding{
+		Name: "xid", Signals: xidsignals.All().IDs(), Category: health.Xid,
+		Errored: func(error) []health.Measurement { return nil },
+	})
+	other := r.Sensor(countAdapter(runnerCount.ID()))
+	marker := xidsignals.ScanWindow.ID()
+	if !xid.Accepted(marker) {
+		t.Fatal("the Xid sensor does not accept its collected scan")
+	}
+	if other.Accepted(marker) {
+		t.Fatal("an unrelated sensor accepts the Xid scan marker")
+	}
+	xid.Errored(context.DeadlineExceeded)
+	if xid.Accepted(marker) || other.Accepted(marker) {
+		t.Fatal("a timed-out Xid scan is accepted")
+	}
+	if !other.Accepted(runnerCount.ID()) {
+		t.Fatal("the unrelated sensor no longer accepts its own signal")
+	}
+}
