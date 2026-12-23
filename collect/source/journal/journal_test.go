@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,4 +272,198 @@ func TestReadKernelBootRangeEmptyWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+const testCursor = "s=0123456789abcdef0123456789abcdef;i=1a2b;b=fedcba9876543210fedcba9876543210;m=5f5e100;t=63a1b2c3d4e5f;x=9a8b7c6d5e4f3a2b"
+
+func TestValidateCursor(t *testing.T) {
+	require.NoError(t, ValidateCursor(testCursor))
+	require.NoError(t, ValidateCursor("x=1;t=2;m=3;b=fedcba9876543210fedcba9876543210;i=4;s=0123456789abcdef0123456789abcdef"), "field order is free")
+	for name, cursor := range map[string]string{
+		"empty":            "",
+		"not a cursor":     "--help",
+		"missing field":    strings.TrimSuffix(testCursor, ";x=9a8b7c6d5e4f3a2b"),
+		"repeated field":   testCursor + ";x=1",
+		"unknown field":    testCursor + ";z=1",
+		"uppercase hex":    strings.Replace(testCursor, "i=1a2b", "i=1A2B", 1),
+		"short ID":         strings.Replace(testCursor, "s=0123456789abcdef0123456789abcdef", "s=0123", 1),
+		"64-bit overflow":  strings.Replace(testCursor, "i=1a2b", "i=10000000000000000", 1),
+		"empty value":      strings.Replace(testCursor, "i=1a2b", "i=", 1),
+		"no separator":     strings.Replace(testCursor, "i=1a2b", "i1a2b", 1),
+		"trailing ;":       testCursor + ";",
+		"multi-letter key": strings.Replace(testCursor, "i=1a2b", "ii=1a2b", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateCursor(cursor)
+			require.ErrorIs(t, err, ErrInvalidCursor)
+			require.True(t, utf8.ValidString(err.Error()))
+		})
+	}
+}
+
+func TestReadKernelBootCursor(t *testing.T) {
+	cursorArgs := append(append([]string(nil), kernelBootArgs...), "--cursor="+testCursor)
+	probeArgs := append(append([]string(nil), kernelBootArgs...), "-n", "1")
+	for _, tt := range []struct {
+		to      *int64
+		wantErr error
+		name    string
+		stdout  string
+		probe   string
+		want    []string
+		calls   int
+	}{
+		{
+			name:   "skips the cursor's own entry",
+			stdout: entryJSON(testCursor, "1", "seen") + "\n" + entryJSON("c2", "2", "new") + "\n" + entryJSON("c3", "3", "newer") + "\n",
+			want:   []string{"c2", "c3"},
+			calls:  1,
+		},
+		{
+			// A rotated-out or earlier-boot cursor reads from the nearest
+			// entry, which is new and must not be dropped.
+			name:   "keeps a first entry that is not the cursor's",
+			stdout: entryJSON("c1", "1", "nearest") + "\n" + entryJSON("c2", "2", "new") + "\n",
+			want:   []string{"c1", "c2"},
+			calls:  1,
+		},
+		{
+			name:   "end bound",
+			to:     new(int64(200)),
+			stdout: entryJSON("c1", "1", "new") + "\n",
+			want:   []string{"c1"},
+			calls:  1,
+		},
+		{
+			name:   "end bound is inclusive and ends the read",
+			to:     new(int64(200)),
+			stdout: entryJSON("c1", "200000000", "at end") + "\n" + entryJSON("c2", "200000001", "after end") + "\n" + entryJSON("c3", "150000000", "stepped back") + "\n",
+			want:   []string{"c1"},
+			calls:  1,
+		},
+		{
+			// The clock stepped back after the cursor's entry, so that entry is
+			// stamped after the end; newer entries inside the window still count.
+			name:   "end bound applies after the cursor's own entry",
+			to:     new(int64(200)),
+			stdout: entryJSON(testCursor, "300000000", "seen") + "\n" + entryJSON("c2", "150000000", "new") + "\n",
+			want:   []string{"c2"},
+			calls:  1,
+		},
+		{
+			name:   "nothing after the cursor",
+			stdout: entryJSON(testCursor, "1", "seen") + "\n",
+			calls:  1,
+		},
+		{
+			name:  "empty read with a readable journal",
+			probe: entryJSON("probe", "1", "boot event") + "\n",
+			calls: 2,
+		},
+		{
+			name:    "empty read with an empty journal",
+			wantErr: ErrNoEntries,
+			calls:   2,
+		},
+		{
+			name:    "malformed cursor",
+			wantErr: ErrInvalidCursor,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cursor := testCursor
+			if tt.wantErr == ErrInvalidCursor {
+				cursor = "s=1"
+			}
+			calls := 0
+			r := New(func(_ context.Context, args []string, out, _ io.Writer) error {
+				calls++
+				if calls == 1 {
+					// The end bound is applied to entries, never as --until.
+					require.Equal(t, cursorArgs, args)
+					_, _ = io.WriteString(out, tt.stdout)
+					return nil
+				}
+				require.Equal(t, probeArgs, args)
+				_, _ = io.WriteString(out, tt.probe)
+				return nil
+			})
+			var got []string
+			err := r.ReadKernelBootCursor(context.Background(), cursor, tt.to, func(e Entry) error {
+				got = append(got, e.Cursor)
+				return nil
+			})
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.want, got)
+			require.Equal(t, tt.calls, calls)
+		})
+	}
+}
+
+func TestReadKernelBootCursorEmptyExit1(t *testing.T) {
+	exitErr := exitError(t)
+	calls := 0
+	r := New(func(_ context.Context, _ []string, out, _ io.Writer) error {
+		calls++
+		if calls == 1 {
+			return exitErr
+		}
+		_, _ = io.WriteString(out, entryJSON("probe", "1", "boot event")+"\n")
+		return nil
+	})
+	require.NoError(t, r.ReadKernelBootCursor(context.Background(), testCursor, nil, func(Entry) error {
+		t.Fatal("probe entry must not reach caller")
+		return nil
+	}))
+	require.Equal(t, 2, calls)
+}
+
+func TestReadKernelBootErrStopEndsReadSuccessfully(t *testing.T) {
+	stdout := entryJSON("c1", "1", "a") + "\n" + entryJSON("c2", "2", "b") + "\n" + "{broken json\n"
+	var got []string
+	err := New(fakeRunner(stdout, "", nil, nil)).ReadKernelBoot(context.Background(), func(e Entry) error {
+		got = append(got, e.Cursor)
+		if e.Cursor == "c2" {
+			return ErrStop
+		}
+		return nil
+	})
+	require.NoError(t, err, "lines after the stop are not read")
+	require.Equal(t, []string{"c1", "c2"}, got)
+
+	err = New(fakeRunner(stdout, "", fs.ErrPermission, nil)).ReadKernelBoot(context.Background(), func(Entry) error {
+		return ErrStop
+	})
+	require.ErrorIs(t, err, fs.ErrPermission, "a failed journalctl still fails a stopped read")
+}
+
+func TestReadKernelBootErrStopOnUnterminatedEntry(t *testing.T) {
+	stdout := entryJSON("c1", "1", "a") + "\n" + entryJSON("c2", "2", "b")
+	var got []string
+	err := New(fakeRunner(stdout, "", nil, nil)).ReadKernelBoot(context.Background(), func(e Entry) error {
+		got = append(got, e.Cursor)
+		if e.Cursor == "c2" {
+			return ErrStop
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1", "c2"}, got)
+}
+
+func TestReadKernelBootCursorSkipsReorderedCursor(t *testing.T) {
+	fields := strings.Split(testCursor, ";")
+	slices.Reverse(fields)
+	stdout := entryJSON(testCursor, "1", "seen") + "\n" + entryJSON("c2", "2", "new") + "\n"
+	var got []string
+	err := New(fakeRunner(stdout, "", nil, nil)).ReadKernelBootCursor(context.Background(), strings.Join(fields, ";"), nil, func(e Entry) error {
+		got = append(got, e.Cursor)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"c2"}, got)
 }

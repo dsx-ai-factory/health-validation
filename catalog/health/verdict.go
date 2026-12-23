@@ -54,16 +54,20 @@ type CheckVerdict struct {
 // contract changes, including breaking changes. From 1.0, increment MAJOR for
 // breaking changes and MINOR for additive changes. When this changes, update
 // catalog/health/node-verdict.schema.json to match.
-const NodeVerdictSchemaVersion = "0.8"
+const NodeVerdictSchemaVersion = "0.9"
 
 // NodeVerdict aggregates per-check verdicts into a node-level
 // health assessment.
 type NodeVerdict struct {
-	SchemaVersion      string                `json:"schema_version"`
-	CatalogVersion     string                `json:"catalog_version"` // Catalog module version compiled into the producer.
-	Timestamp          time.Time             `json:"timestamp"`
-	NodeID             string                `json:"node_id,omitempty"` // Opaque identifier for the node under test.
-	TraceID            string                `json:"trace_id"`          // Shared by all checks in this run; echoed on each CheckVerdict.
+	SchemaVersion  string    `json:"schema_version"`
+	CatalogVersion string    `json:"catalog_version"` // Catalog module version compiled into the producer.
+	Timestamp      time.Time `json:"timestamp"`
+	NodeID         string    `json:"node_id,omitempty"` // Opaque identifier for the node under test.
+	TraceID        string    `json:"trace_id"`          // Shared by all checks in this run; echoed on each CheckVerdict.
+	// XidCursor is the journal cursor the next Xid read resumes from. Omitted
+	// when this run cannot name one, such as after a failed Xid read with no
+	// cursor passed in.
+	XidCursor          string                `json:"xid_cursor,omitempty"`
 	SeverityByDomain   map[Category]Severity `json:"severity_by_domain"`
 	AffectedComponents []AffectedComponent   `json:"affected_components,omitempty"`
 	CheckResults       []CheckVerdict        `json:"check_results"`

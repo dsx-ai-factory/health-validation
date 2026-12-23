@@ -27,6 +27,10 @@ message EvaluateRequest {
   optional google.protobuf.Timestamp xid_to = 7;
   // Allow active hardware diagnostics for this request.
   optional bool include_active = 8;
+  // Journal cursor from an earlier verdict's xid_cursor. The Xid read starts
+  // after its entry and ends at xid_to when set. It replaces xid_from, so a
+  // request may not carry both.
+  optional string xid_cursor = 9;
 }
 
 // Valid enum spellings match the catalog JSON contract, including lowercase names.
@@ -99,7 +103,7 @@ enum ExecutionContext {
   OUT_OF_BAND = 2;
 }
 
-// The schema version follows catalog/health/node-verdict.schema.json, currently 0.8.
+// The schema version follows catalog/health/node-verdict.schema.json, currently 0.9.
 // Required catalog scalars use presence so protojson retains zero-valued fields.
 // Timestamps are RFC3339 strings to preserve the catalog's offset and precision.
 message NodeVerdict {
@@ -114,6 +118,7 @@ message NodeVerdict {
   repeated AffectedComponent affected_components = 9;
   repeated CheckVerdict check_results = 10;
   repeated CheckVerdict skipped_checks = 11;
+  optional string xid_cursor = 12;
 }
 
 message CheckVerdict {

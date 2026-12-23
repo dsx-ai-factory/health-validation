@@ -26,7 +26,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.8",
+  "schema_version": "0.9",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-05T14:32:01Z",
   "trace_id": "6f1f6f2c-2a70-4d3e-9d1a-0b8f1a3c5d21",
@@ -55,7 +55,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.8",
+  "schema_version": "0.9",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-10T14:31:12.337336529-05:00",
   "trace_id": "0c9a4b83-7e5d-4a11-93f6-2c8b5e1470af",
@@ -398,9 +398,30 @@ Start times must be non-negative, and the end time must be positive and later
 than every supplied start time. Either bound may be omitted.
 Duplicate GPU bounds or multiple node-wide start times will result in an error.
 
+Instead of a start time, `run` can resume from a journal cursor. A verdict's
+`xid_cursor` is the cursor of the last kernel entry its Xid read reached.
+Pass it back with `--xid-cursor`, and the next run reads only the entries after
+it, up to `--xid-to` when one is set:
+
+```shell
+./health-validation run --xid-cursor "$cursor"
+```
+
+The cursor replaces `--xid-from`, so the two cannot be combined. A read that
+stops at `--xid-to` returns the cursor of the last entry at or before it. When
+nothing new was read, or the Xid read failed, the verdict returns the cursor
+passed in. A cursor from an earlier boot, or one whose entry the journal has
+rotated out, reads the current boot from the nearest entry. A malformed cursor
+exits `2`. Runs with `--xid-from` or no bounds return a cursor too, so a caller
+can switch to cursors at any time. `xid_cursor` is omitted when no cursor was
+passed in and the read failed or found no entry; repeat the same time bounds
+then.
+
 These flags filter the default Xid journal sensor within the current boot.
 Other journal sensors, including RDMA link-flap detection, and sensors that
 claim the Xid signals through `WithCollect` keep their own collection behavior.
+The exception is `--xid-cursor`, which `run` passes to a sensor that claims the
+Xid signals, or exits `2` if that sensor does not support cursors.
 
 On exit `0` or `1` a JSON verdict is written to stdout; on exit `2` no verdict was produced — the error goes to stderr and stdout is empty. The exit code is a coarse health signal (`0` = PASS/INFO/WARNING, `1` = CRITICAL/UNKNOWN, `2` = the tool could not produce a verdict); check `overall_severity` in the output for the precise level.
 

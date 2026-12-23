@@ -26,6 +26,7 @@ HTTP: `GET /verdict` accepts optional request fields as query parameters; `POST 
 | 6 | `xid_from` | `google.protobuf.Timestamp` | explicit |
 | 7 | `xid_to` | `google.protobuf.Timestamp` | explicit |
 | 8 | `include_active` | `bool` | explicit |
+| 9 | `xid_cursor` | `string` | explicit |
 
 ### NodeVerdict
 
@@ -42,6 +43,7 @@ HTTP: `GET /verdict` accepts optional request fields as query parameters; `POST 
 | 9 | `affected_components` | `repeated health.verdict.v1.AffectedComponent` | collection |
 | 10 | `check_results` | `repeated health.verdict.v1.CheckVerdict` | collection |
 | 11 | `skipped_checks` | `repeated health.verdict.v1.CheckVerdict` | collection |
+| 12 | `xid_cursor` | `string` | explicit |
 
 ### CheckVerdict
 
