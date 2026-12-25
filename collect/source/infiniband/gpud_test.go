@@ -65,6 +65,13 @@ func TestGPUdFixtureParity(t *testing.T) {
 		file := paths[reading.Signal.ID()]
 		var want any
 		switch reading.Signal {
+		case ibsignals.PhysicalFunctionPCIAddress:
+			require.Equal(t, observation.NoValueReasonNotSupported, reading.NoValue.GetReason(), key)
+			continue
+		case ibsignals.PhysicalPort:
+			// GPUd's fixture does not include the PCI uevent.
+			require.Equal(t, observation.CollectionErrorCategoryUnavailable, reading.Failure.GetCategory(), key)
+			continue
 		case ibsignals.State:
 			want = fields["state_id"]
 		case ibsignals.PhysicalState:

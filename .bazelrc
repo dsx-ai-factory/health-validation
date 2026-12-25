@@ -4,6 +4,7 @@ build --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
 import %workspace%/.bazel/ci.bazelrc
 import %workspace%/.bazel/convenience.bazelrc
+import %workspace%/.bazel/coverage.bazelrc
 import %workspace%/.bazel/correctness.bazelrc
 import %workspace%/.bazel/golang.bazelrc
 import %workspace%/.bazel/performance.bazelrc

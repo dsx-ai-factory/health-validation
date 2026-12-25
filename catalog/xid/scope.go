@@ -3,7 +3,12 @@
 
 package xid
 
-import "github.com/dsx-ai-factory/health-validation/catalog/internal/scope"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/dsx-ai-factory/health-validation/catalog/internal/scope"
+)
 
 // ScopeObservedValues implements [scope.Scoper]: a check from [Checks]
 // reports only its own events, grouped, and count entries. The catch-all
@@ -88,8 +93,11 @@ func (s checkScope) apply(observed map[string]any) map[string]any {
 				value = onlyKey(v, s.code)
 			}
 		case map[string]int64:
-			if s.rest == nil && s.sub != "" && name == SignalSubXidCodeCounts {
+			switch {
+			case s.rest == nil && s.sub != "" && name == SignalSubXidCodeCounts:
 				value = onlyKey(v, s.sub)
+			case s.sub == "" && name == SignalNVLink5ResolutionCounts:
+				value = onlyResolutionsWhere(v, s.ownsCode)
 			}
 		}
 		out[name] = value
@@ -147,6 +155,32 @@ func onlyKey[K comparable](counts map[K]int64, key K) map[K]int64 {
 		return nil
 	}
 	return map[K]int64{key: n}
+}
+
+// ownsCode reports whether code is one the check judges.
+func (s checkScope) ownsCode(code int64) bool {
+	if s.rest != nil {
+		return s.rest(code)
+	}
+	return code == s.code
+}
+
+// onlyResolutionsWhere keeps the "<code>.<bucket>" keys of
+// nvlink5_resolution_counts whose code keep accepts, or nil for none.
+func onlyResolutionsWhere(counts map[string]int64, keep func(int64) bool) map[string]int64 {
+	var out map[string]int64
+	for key, n := range counts {
+		prefix, _, ok := strings.Cut(key, ".")
+		code, err := strconv.ParseInt(prefix, 10, 64)
+		if !ok || err != nil || !keep(code) {
+			continue
+		}
+		if out == nil {
+			out = map[string]int64{}
+		}
+		out[key] = n
+	}
+	return out
 }
 
 // onlyWhere is [onlyKey] for every key keep accepts.

@@ -7,6 +7,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Breaking Changes
 
+- `gpu_xid_144` through `gpu_xid_150` drop the `fatal_occurrences` and
+  `nonfatal_occurrences` thresholds, which no longer match how these checks
+  decide (see Changes). A cluster config that sets either one now fails to
+  load. Remove them from each `checks.gpu_xid_144` to `checks.gpu_xid_150`
+  entry, and set `occurrences` instead if you need a threshold other than one;
+  it counts occurrences that resolve to the same decode-table outcome, with
+  confirmed and unconfirmed resets counted together. ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
 - **Experimental verdict API:** `xid_from` and `xid_to` in `EvaluateRequest` are
   now `google.protobuf.Timestamp` fields 6 and 7, at microsecond precision,
   instead of `int64` Unix seconds in fields 4 and 5, which are reserved. Over
@@ -21,8 +28,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `--xid-to` accepts only decimal Unix seconds, like `--xid-from`. It no longer
   accepts hexadecimal, octal, binary, or underscore-separated values, and reads
   a leading zero as decimal. ([#380](https://github.com/dsx-ai-factory/health-validation/pull/380))
+- Active checks run only on opt-in: `run --include-active`, `include_active` on
+  a verdict API request, or `IncludeActive` in the options. Otherwise they skip
+  as `ACTIVE_NOT_REQUESTED`. Verdict schema 0.8. ([#429](https://github.com/dsx-ai-factory/health-validation/pull/429))
 
 ### Added
+
+- When no DCGM hostengine answers, `run` and `collect` start DCGM inside the process for that run, so the DCGM-backed checks, `nvlink_fabric` among them, work on a node without `nv-hostengine`. They refuse when `HV_DCGM_ADDRESS` is set, a DCGM hostengine unit is enabled, another DCGM engine may be running, or another run holds embedded DCGM. Checks that read DCGM say which way it ran in their messages, and metrics carry `health_validation.dcgm_mode`. `dcgm_mode: standalone` in the config turns it off; `serve` never does it. ([#420](https://github.com/dsx-ai-factory/health-validation/pull/420), [#398](https://github.com/dsx-ai-factory/health-validation/issues/398))
 
 - Continuous consumers can open a blocking kernel cursor with `kmsg.OpenFollower`.
   The Xid parser distinguishes link-fatal reports and recognizes multiword MSE
@@ -33,8 +45,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - `HV_DCGM_ADDRESS` sets the DCGM hostengine address for the CLI: an ordered, comma-separated list of `host:port` or `unix:<path>` entries. Each new connection uses the first that answers. `dcgm.StandaloneOptions` gains `Endpoints`, with `dcgm.ParseEndpoints`, and `scan-one-off-evaluate --dcgm-address` accepts the same list. ([#381](https://github.com/dsx-ai-factory/health-validation/pull/381), [#344](https://github.com/dsx-ai-factory/health-validation/issues/344), [#351](https://github.com/dsx-ai-factory/health-validation/issues/351))
 
+### Changes
+
+- `gpu_xid_144` through `gpu_xid_150` report what each occurrence resolves to in
+  NVIDIA's Xid 144-150 decode table instead of following the Fatal or Nonfatal
+  flag NVRM prints. A row that resolves to a GPU reset is CRITICAL with
+  `reset_gpu` then `service_required`, as is a Fatal occurrence the table can't
+  confirm, including when the driver version is unknown. A line that can't be
+  decoded is WARNING with `monitor`, as is a non-Fatal occurrence (Nonfatal or
+  Link-Fatal) the table has no confirmed row for. A row that resolves to no
+  action is INFO, so most Nonfatal occurrences no longer warn. Xid 145 rows that defer to Xid
+  154 are INFO pointing to `gpu_xid_154` when the GPU's latest readable Xid 154
+  requests a recovery action, and otherwise WARNING recommending `monitor` with
+  `restart_app`. A 144-150 count with no event behind it falls back to the
+  flag: CRITICAL for a Fatal count, WARNING with `monitor` for any other. A
+  `gpu_xid_149_<hex>` subtype the table resolves to no action reports INFO
+  instead of WARNING.
+  ([#271](https://github.com/dsx-ai-factory/health-validation/pull/271))
+
 ### Features
 
+- The `ib_fabric_ports`, `ib_fabric_link_layer`, and
+  `ib_fabric_bandwidth_per_gpu` checks run by default on supported platforms
+  and recommend draining the node for down east/west ports, mixed link layers,
+  or insufficient bandwidth per GPU. They follow VFs to their parents and
+  count each physical port once. An unresolved VF makes the checks report
+  UNKNOWN. The configurable minimum defaults to 400 Gb/s per GPU on
+  B200 and GB200, 800 on B300 and GB300, and 1600 on VR200.
+  ([#403](https://github.com/dsx-ai-factory/health-validation/pull/403))
 - Add the `rdma_topo` check for GB200, GB300, B200, B300, and VR in the
   `OPERATOR_INFRA` execution context, and the
   `pcie.rdma_topo` collect sensor for `pcie.rdma_topo.acs_failures`,

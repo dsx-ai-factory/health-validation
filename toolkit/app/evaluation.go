@@ -24,6 +24,7 @@ type evaluationRequest struct {
 	NodeID           string
 	ExecutionContext health.ExecutionContext
 	audit            bool
+	includeActive    bool
 }
 
 type boundedXidClaim struct {
@@ -68,7 +69,10 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 			return health.NodeVerdict{}, fmt.Errorf("audit threshold overrides: %w", auditErr)
 		}
 	}
-	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{Cadence: request.Cadence})
+	runnable, err := cat.RunnableChecks(catalog.EvaluationOptions{
+		Cadence:       request.Cadence,
+		IncludeActive: request.includeActive,
+	})
 	if err != nil {
 		return health.NodeVerdict{}, fmt.Errorf("select runnable checks: %w", err)
 	}
@@ -87,12 +91,15 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		return health.NodeVerdict{}, contextErr
 	}
 	verdict, err := toolkit.CollectWithContext(ctx, cat, toolkit.CollectionOptions{
-		Cadence: request.Cadence,
-		Timeout: timeout,
+		Cadence:       request.Cadence,
+		Timeout:       timeout,
+		IncludeActive: request.includeActive,
 	}, sensors...)
 	if err != nil {
 		return health.NodeVerdict{}, err
 	}
+	mode, refusal := a.dcgmSessionInfo()
+	annotateDCGMMode(&verdict, cat, mode, refusal, a.collectSources)
 	verdict.NodeID = request.NodeID
 	return verdict, nil
 }

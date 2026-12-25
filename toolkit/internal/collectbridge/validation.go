@@ -282,12 +282,13 @@ func collectSourceLocal(target *observation.ObservationTarget) bool {
 	return slices.ContainsFunc(gpuRefs(target), func(ref *observation.GPURef) bool { return ref.GetSourceLocalId() != "" })
 }
 
-// A parent scopes failed entity enumeration without inventing an endpoint,
-// pair, process, or port: a GPU for its NVLink endpoints, pairs, and
-// processes, an InfiniBand device for its ports.
+// The parent scopes an enumeration failure or a physical Ethernet inventory.
 func parentOutcome(o *observation.Observation, s collect.Signal) bool {
+	if v := o.GetValue(); v != nil {
+		return s.ID() == ibsignals.PhysicalPort.ID() && v.GetEthernetUplinks() != nil && o.GetTarget().GetInfiniBandDevice() != nil
+	}
 	rule, ok := canonical[s.ID()]
-	if !ok || o.GetValue() != nil {
+	if !ok {
 		return false
 	}
 	var parent string

@@ -1,6 +1,7 @@
 # NVIDIA Health Validation
 
 [![CI](https://github.com/dsx-ai-factory/health-validation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/health-validation/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/dsx-ai-factory/health-validation/graph/badge.svg)](https://codecov.io/gh/dsx-ai-factory/health-validation)
 
 NVIDIA Health Validation runs on a GPU node, evaluates hardware and driver state against calibrated thresholds, and returns a structured verdict. The verdict answers one question: is this node ready to accept the next workload?
 
@@ -25,7 +26,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.7",
+  "schema_version": "0.8",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-05T14:32:01Z",
   "trace_id": "6f1f6f2c-2a70-4d3e-9d1a-0b8f1a3c5d21",
@@ -54,7 +55,7 @@ The check engine collects typed measurements from sensors, evaluates them agains
 
 ```json
 {
-  "schema_version": "0.7",
+  "schema_version": "0.8",
   "catalog_version": "v0.1.0",
   "timestamp": "2026-06-10T14:31:12.337336529-05:00",
   "trace_id": "0c9a4b83-7e5d-4a11-93f6-2c8b5e1470af",
@@ -232,8 +233,12 @@ The catalog includes these check families:
 | `gpu_pcie_max_link` | pcie | Whether each GPU's maximum PCIe width matches exactly and its maximum generation meets the minimum | `expected_pcie_max_link_width`, `expected_pcie_max_link_generation` |
 | `rdma_linkflap_fatal` | infiniband | mlx5 RDMA link outages that stayed down past a window | `min_outage_seconds`, `fatal_flap_threshold` |
 | `ib_port_state` | infiniband | Whether every InfiniBand or RoCE port is ACTIVE with its link up. Experimental: off unless enabled | `excluded_link_layers`, `expected_ib_state`, `expected_ib_physical_state` |
+| `ib_fabric_link_layer` | infiniband | CRITICAL if east/west ports mix InfiniBand and Ethernet or no east/west port is identified. | None |
+| `ib_fabric_ports` | infiniband | Whether every east/west port is ACTIVE with its link up, and at least one exists. The check identifies physical adapters by `hca_type` and uses the board ID only for ConnectX-7 and ConnectX-8. | `excluded_ports` |
+| `ib_fabric_bandwidth_per_gpu` | infiniband | Active east/west bandwidth averaged over the node's GPUs. The minimum defaults to 400 Gb/s per GPU on B200 and GB200, 800 on B300 and GB300, and 1600 on VR200. | `min_fabric_gbps_per_gpu` |
 | `dcgm_health_<code>` | gpu, nvlink, pcie | One check per DCGM error code (`DCGM_FR_*`) its passive-health watch raises, such as `dcgm_health_row_remap_failure`, plus `dcgm_health_unknown_<category>` for codes the catalog does not list (WARNING for WARN, CRITICAL for FAIL; every result names the GPU by UUID and PCI address). Experimental: off unless enabled | None |
-| `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences`; Xids 144–150 use `fatal_occurrences`, `nonfatal_occurrences` |
+| `gpu_xid_<code>` | xid | One check per Xid code seen in the journal, with catalog-defined severity and action | `occurrences` |
+| `gpu_xid_144`..`gpu_xid_150` | xid | What each NVLink5 occurrence resolves to through NVIDIA's decode table; Xid 145 rows that defer to Xid 154 leave the action to `gpu_xid_154` | `occurrences` |
 | `gpu_xid_149_<hex>` | xid | One check per Xid 149 NETIR_LINK_EVT/NETIR_LINK_DOWN subtype NVIDIA's decode table distinguishes | `occurrences` |
 | `gpu_xid_154` | xid | The recovery action Xid 154 last reported per GPU (CRITICAL for a reset, reboot, or P2P drain; WARNING for an action the catalog does not map or an unreadable transition; INFO for none; `occurrences` counts reports per action) | `occurrences` |
 | `gpu_xid_informational` | xid | A logged Xid code that NVIDIA's Xid catalog marks Unused, IGNORE or gives no resolution, and no registered check covers (INFO, no action) | `occurrences` |
@@ -244,6 +249,8 @@ maximum capabilities. PCI sysfs supplies the link values, and NVML supplies
 GPU identity. Missing readings or GPU bus IDs report UNKNOWN. The `collect`
 output uses `pcie.max_link_width` and `pcie.max_link_generation`, with unsupported
 values represented as `NoValue` / `NOT_SUPPORTED`.
+
+The three fabric checks run by default on B200, GB200, B300, GB300, and VR. The fabric sensor follows each VF’s `device/physfn` link under `/sys/class/infiniband`. For Ethernet it reads the parent’s netdevs and discovers sibling physical functions in the same PCI slot through `device/subsystem/devices`. It includes sibling netdevs that share a nonempty `phys_switch_id` with the parent and uses `phys_port_name` to identify each physical uplink, including down links. The report labels each uplink `<HCA>/<phys_port_name>`, using the first RDMA name in sorted order when several expose it; `excluded_ports` takes the same label. When `ports/*/gid_attrs/ndevs` maps an uplink to an RDMA port, its state and rate come from that port. Otherwise the sensor reads the netdev’s `carrier` and `speed`. The bandwidth check counts each active physical port once per owning PCI function and physical port name. An unreadable uplink inventory or unavailable active link speed makes the bandwidth verdict UNKNOWN.
 
 Each check definition carries:
 
@@ -269,10 +276,10 @@ Warning-class Xids are individual `gpu_xid_<code>` checks.
 
 ## Prerequisites
 
-- go 1.27.3
+- go 1.27.5
 - Linux sysfs exposing `/sys/devices/system/cpu/{possible,online}` and `/sys/devices/system/node/online` (required for CPU collection)
 - NVIDIA driver with NVML (libnvidia-ml), for GPU inventory, compute processes, NVLink, and PCIe device matching (not required if you supply measurements directly)
-- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: a running DCGM hostengine (`nv-hostengine`) on the node and the DCGM 4 client library (`libdcgm.so.4`). Without them those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`.
+- For the CLI's GPU power, power-limit, pstate, and throttle checks, and `nvlink_fabric`: the DCGM 4 client library (`libdcgm.so.4`) and a DCGM hostengine (`nv-hostengine`) on the node. When no hostengine answers, `run` and `collect` start DCGM inside the process for that run, as root with `CAP_SYS_PTRACE`, unless `HV_DCGM_ADDRESS` or `dcgm_mode: standalone` is set or the node may run its own engine (see [DCGM modes](docs/integration.md#dcgm-modes)); `serve` always needs the hostengine. Without DCGM those checks fail with a collection error. Both come from the DCGM 4 packages; NVIDIA's [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html) covers supported platforms, installation, and starting the `nvidia-dcgm` service that runs `nv-hostengine`. [docs/compatibility.md](docs/compatibility.md) lists which DCGM releases and driver branches the checks need.
 - For the `rdma_topo` check: `rdma_topo` on `PATH` (see [requirements](docs/integration.md))
 
 OS: Linux (x86_64, aarch64). CPU collection reads sysfs directly without sudo or an external executable. The toolkit GPU sensor is Linux-only; the catalog package compiles and runs on any platform.
@@ -296,10 +303,10 @@ The binary is written to `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when
 `health-validation run`.
 
 The CLI links NVML and DCGM through cgo, so this needs a C compiler. It also
-needs Go 1.27.3 or later. Go 1.21 or later switches to a newer toolchain on its
+needs Go 1.27.5 or later. Go 1.21 or later switches to a newer toolchain on its
 own when `GOTOOLCHAIN` is `auto` (the default), and may pick a release newer
-than 1.27.3. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
-`golang-go` (1.18), install Go 1.27.3 or later yourself.
+than 1.27.5. With `GOTOOLCHAIN=local`, or an older Go such as Ubuntu 22.04's
+`golang-go` (1.18), install Go 1.27.5 or later yourself.
 
 `@main` is not supported for `go install`: it still resolves to a pre-merge
 `toolkit` pseudo-version. To install the tip of `main`, pin the root module's
@@ -346,7 +353,10 @@ The verdict's `node_id` defaults to the configured system hostname. Use
 `--node-id <id>` to supply a scheduler or inventory identifier instead.
 Optional `--cadence CONTINUOUS|PROLOG|MAINTENANCE`
 runs checks scheduled for that window and reports the others as
-`CADENCE_MISMATCH` skips; omit it to run the full stock catalog.
+`CADENCE_MISMATCH` skips. Omitting it applies no cadence filter.
+Active diagnostics require `run --include-active` or `include_active: true`
+on a verdict API request. An otherwise eligible active check appears as
+`ACTIVE_NOT_REQUESTED` when the caller omits the opt-in.
 The execution context defaults to `TENANT_GUEST`. Use
 `--execution-context OPERATOR_INFRA|TENANT_GUEST|OUT_OF_BAND` to select checks
 for a different execution context.
@@ -406,7 +416,7 @@ Collect sensor measurements without evaluating checks:
 ./health-validation collect > observations.json
 ```
 
-For `collect`, an optional config's check IDs select the sensor domains to run. Without one, every built-in sensor domain runs. The output is one `ObservationBatch` (`collect/proto/health/v1/observation.proto`) in protojson form, with observations for the measurement fields. Signal IDs normally use the domain plus the field name (e.g. `nvlink.inactive_count`); `rdma_topo` uses canonical `pcie.rdma_topo.*` IDs. GPU measurements target the GPU and host-wide ones target the node (`--node-id`, defaulting to the hostname). Xid measurements target their GPU by UUID when known, by PCI address (a `pci` target) when only the address is known, and the node otherwise; two GPUs whose printed addresses do not parse both land on the node target. Each observation carries a `value`, a `collectionError`, or a `noValue`; map and list fields are JSON-encoded strings. A signal the source reports as unsupported is a `noValue` with reason `NO_VALUE_REASON_NOT_SUPPORTED`, never a zero value. Sensor failures remain structured data and do not change the successful exit code. Threshold values in that config are validated but not applied, and `collect` records no override audit entries.
+For `collect`, an optional config's check IDs select the sensor domains to run. Without one, every built-in sensor domain runs. Fields only active checks read are omitted, and a config that selects only active checks exits `2`; run those with `run --include-active`. The output is one `ObservationBatch` (`collect/proto/health/v1/observation.proto`) in protojson form, with observations for the measurement fields. Signal IDs normally use the domain plus the field name (e.g. `nvlink.inactive_count`); `rdma_topo` uses canonical `pcie.rdma_topo.*` IDs. GPU measurements target the GPU and host-wide ones target the node (`--node-id`, defaulting to the hostname). Xid measurements target their GPU by UUID when known, by PCI address (a `pci` target) when only the address is known, and the node otherwise; two GPUs whose printed addresses do not parse both land on the node target. Each observation carries a `value`, a `collectionError`, or a `noValue`; map and list fields are JSON-encoded strings. A signal the source reports as unsupported is a `noValue` with reason `NO_VALUE_REASON_NOT_SUPPORTED`, never a zero value. Sensor failures remain structured data and do not change the successful exit code. Threshold values in that config are validated but not applied, and `collect` records no override audit entries.
 
 Slurm prolog integration:
 
@@ -514,8 +524,7 @@ checks:
   gpu_xid_79:
     occurrences: 2
   gpu_xid_149:
-    fatal_occurrences: 1
-    nonfatal_occurrences: 5
+    occurrences: 3
 disabled_checks:
   - gpu_performance_state
 ```
@@ -553,7 +562,7 @@ experimental:
     - ib_port_state
 ```
 
-The two settings add up: `enabled: true` runs every experimental check, so a list
+Setting `enabled: true` makes every experimental check eligible, so a list
 beside it adds nothing, and `checks` never narrows `enabled`. Leave `enabled` off
 and name the checks if you want an upgrade never to start running a new
 experimental check, since `enabled: true` also covers ones a later release adds.
@@ -561,7 +570,8 @@ The list is validated either way. An ID that matches no
 registered check is an error, like `disabled_checks`. Naming a check that has
 since become stable is not, so a config keeps working when a check graduates. A
 check listed under `disabled_checks` stays off however it is enabled. Read
-`skipped_checks` to see which experimental checks did not run.
+`skipped_checks` to see which experimental checks did not run. An active experimental
+check also requires `run --include-active` or `include_active: true` on its verdict API request.
 
 ### DCGM health sampling
 
@@ -688,7 +698,11 @@ skipped for that reason, `0` if it was not.
 Node identity and versions ride on the OTLP **resource**
 (`service.name`, `service.version`, `service.instance.id` = the node ID, plus
 `health_validation.catalog_version` and `health_validation.schema_version`), not
-on each data point. The per-run `trace_id` and `span_id` are deliberately not
+on each data point. When the run opened a DCGM session,
+`health_validation.dcgm_mode` records it: `embedded` when no hostengine answered
+and the CLI started DCGM inside the process, otherwise `standalone`. A run that
+opened no DCGM session, such as one whose GPU discovery failed, omits it.
+`serve` never reports `embedded`. The per-run `trace_id` and `span_id` are deliberately not
 published — they are unique every run and would mint a new time series per
 execution; read them from the JSON verdict instead.
 
@@ -715,15 +729,16 @@ this config has no field for it.
 ## Where to go for more
 
 1. [docs/integration.md](docs/integration.md): deploy to a GPU cluster, wire into the workload lifecycle, act on verdicts, collect results across the fleet
-2. [docs/remediation.md](docs/remediation.md): the remediation action catalog and how to work through a check's remediation sequence
-3. [docs/architecture.md](docs/architecture.md): package roles, data flow, adding checks and sensors
-4. [docs/extending.md](docs/extending.md): extend the catalog with your own private checks
-5. [docs/developer.md](docs/developer.md): build, CI, container images, publishing
-6. [docs/faq.md](docs/faq.md)
-7. [catalog/health/node-verdict.schema.json](catalog/health/node-verdict.schema.json): JSON Schema for the node verdict output
-8. [CONTRIBUTING.md](CONTRIBUTING.md)
-9. [ROADMAP.md](ROADMAP.md): development focus areas and related work
-10. [Design proposals](docs/design/index.md): propose and review substantial changes before implementation
+2. [docs/compatibility.md](docs/compatibility.md): DCGM and driver versions the binary and the collect library require
+3. [docs/remediation.md](docs/remediation.md): the remediation action catalog and how to work through a check's remediation sequence
+4. [docs/architecture.md](docs/architecture.md): package roles, data flow, adding checks and sensors
+5. [docs/extending.md](docs/extending.md): extend the catalog with your own private checks
+6. [docs/developer.md](docs/developer.md): build, CI, container images, publishing
+7. [docs/faq.md](docs/faq.md)
+8. [catalog/health/node-verdict.schema.json](catalog/health/node-verdict.schema.json): JSON Schema for the node verdict output
+9. [CONTRIBUTING.md](CONTRIBUTING.md)
+10. [ROADMAP.md](ROADMAP.md): development focus areas and related work
+11. [Design proposals](docs/design/index.md): propose and review substantial changes before implementation
 
 ## Maintainers
 

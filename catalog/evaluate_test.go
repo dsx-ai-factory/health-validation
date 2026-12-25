@@ -76,6 +76,40 @@ func TestEvaluate_SkipDisabled(t *testing.T) {
 	}
 }
 
+// Naming an active check in Evaluate is the opt-in; EvaluateAll still needs IncludeActive.
+func TestEvaluate_RunsActiveCheckWithoutOptIn(t *testing.T) {
+	cat := catalog.NewEmpty(
+		catalog.WithArchitecture(catalogtest.DummyArchitecture),
+		catalog.WithExecutionContext(health.OperatorInfra),
+	)
+	cat.MustRegister(health.CheckDefinition{
+		ID:                "node_active_probe",
+		Category:          health.Node,
+		ExecutionClass:    health.Active,
+		RequiredSignals:   []string{"first"},
+		ExecutionContexts: []health.ExecutionContext{health.OperatorInfra},
+		Thresholds:        map[string]health.ThresholdSpec{},
+		Rules:             []health.Rule{{Expression: "first < 1", Severity: health.Critical, Message: "first too low"}},
+	})
+	m := twoSignalMeasurement{First: 0}
+
+	v, err := cat.Evaluate("node_active_probe", m)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if v.Skipped || v.Severity != health.Critical {
+		t.Errorf("Evaluate: skipped=%v reason=%v severity=%v, want CRITICAL result", v.Skipped, v.SkipReason, v.Severity)
+	}
+
+	nv, err := cat.EvaluateAll(m)
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	if len(nv.SkippedChecks) != 1 || nv.SkippedChecks[0].SkipReason != health.ActiveNotRequested {
+		t.Errorf("EvaluateAll skipped = %+v, want one ACTIVE_NOT_REQUESTED", nv.SkippedChecks)
+	}
+}
+
 // inventoryMeasurement and deviceMeasurement are two synthetic
 // Node-category measurements with disjoint signal schemas — a node-wide
 // list and a per-device metric. They stand in for the real situation
@@ -1082,6 +1116,31 @@ func TestEvaluate_SkipsUnconfiguredRequiredThreshold(t *testing.T) {
 	}
 	if !strings.Contains(v.SkipDetail, "expected_first") {
 		t.Errorf("skip detail = %q, want the unconfigured threshold named", v.SkipDetail)
+	}
+}
+
+// An unrequested active check skips before its thresholds are resolved, so it
+// never reports missing configuration.
+func TestEvaluate_ActiveSkipPrecedesUnconfiguredThreshold(t *testing.T) {
+	check := requiredThresholdCheck()
+	check.ExecutionClass = health.Active
+	cat := catalog.NewEmpty(catalog.WithArchitecture(catalogtest.DummyArchitecture))
+	cat.MustRegister(check)
+
+	for _, tc := range []struct {
+		want          health.SkipReason
+		includeActive bool
+	}{
+		{want: health.ActiveNotRequested},
+		{want: health.ThresholdUnconfigured, includeActive: true},
+	} {
+		nv, err := cat.EvaluateAllWithOptions(catalog.EvaluationOptions{IncludeActive: tc.includeActive}, twoSignalMeasurement{First: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(nv.SkippedChecks) != 1 || nv.SkippedChecks[0].SkipReason != tc.want {
+			t.Errorf("IncludeActive=%v: skipped = %+v, want one %v", tc.includeActive, nv.SkippedChecks, tc.want)
+		}
 	}
 }
 

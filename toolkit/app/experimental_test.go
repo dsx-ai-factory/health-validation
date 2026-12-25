@@ -218,16 +218,17 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
-			wanted, _, err := collectionCategories(cat, tc.cfg)
+			selection, err := selectForCollection(cat, tc.cfg)
+			wanted := selection.categories
 			if tc.wantErr {
 				// The error says why the selection came to nothing, not only that it did.
 				if err == nil || !strings.Contains(err.Error(), "selects no checks") || !strings.Contains(err.Error(), portCheck) {
-					t.Fatalf("collectionCategories = %v, %v; want the no-checks error naming %s", wanted, err, portCheck)
+					t.Fatalf("selectForCollection = %v, %v; want the no-checks error naming %s", wanted, err, portCheck)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("collectionCategories: %v", err)
+				t.Fatalf("selectForCollection: %v", err)
 			}
 			if !wanted[health.InfiniBand] {
 				t.Errorf("wanted = %v, want InfiniBand", wanted)
@@ -242,8 +243,8 @@ func TestCollectionCategoriesLeaveOutExperimentalChecksThatAreOff(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := collectionCategories(cat, cfg); err != nil {
-		t.Errorf("collectionCategories with the default selection: %v", err)
+	if _, err := selectForCollection(cat, cfg); err != nil {
+		t.Errorf("selectForCollection with the default selection: %v", err)
 	}
 }
 
@@ -313,17 +314,21 @@ func (s countingIBSensor) Measure(ctx context.Context, opts ...collect.OpOption)
 	return healthyIBSensor{}.Measure(ctx, opts...)
 }
 
-// A check that does not run must not cost a collection: the port sensor is
-// read only when the config enables the check that needs it.
-func TestExperimentalCheckOffReadsNothing(t *testing.T) {
+// The fabric checks share the sysfs sensor with the experimental port check.
+func TestInfiniBandSensorReadsOnceForRunnableChecks(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
 		wantReads    int
 	}{
-		{name: "default", wantReads: 0},
+		{name: "fabric checks run by default", wantReads: 1},
+		{name: "fabric checks disabled", config: "disabled_checks:\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\n", wantReads: 0},
 		{name: "enabled by ID", config: "experimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
+		// Without the fabric checks, the read is the port check's own.
+		{name: "port check alone", config: "disabled_checks:\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\nexperimental:\n  checks:\n    - " + portCheck + "\n", wantReads: 1},
 		{name: "enabled for all", config: "experimental:\n  enabled: true\n", wantReads: 1},
-		{name: "enabled but disabled", config: "disabled_checks:\n  - " + portCheck + "\nexperimental:\n  enabled: true\n", wantReads: 0},
+		// Every sysfs-fed InfiniBand check is disabled, or the fabric checks
+		// would read the ports the disabled port check does not.
+		{name: "enabled but disabled", config: "disabled_checks:\n  - " + portCheck + "\n  - ib_fabric_link_layer\n  - ib_fabric_ports\n  - ib_fabric_bandwidth_per_gpu\nexperimental:\n  enabled: true\n", wantReads: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
@@ -427,15 +432,16 @@ func TestCollectionCategoriesLeaveOutDCGMHealthChecks(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildCatalog: %v", err)
 			}
-			wanted, skipped, err := collectionCategories(cat, tc.cfg)
+			selection, err := selectForCollection(cat, tc.cfg)
+			wanted, skipped := selection.categories, selection.dcgmHealth
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("collectionCategories = %v, %v; want an error containing %q", wanted, err, tc.wantErr)
+					t.Fatalf("selectForCollection = %v, %v; want an error containing %q", wanted, err, tc.wantErr)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("collectionCategories: %v", err)
+				t.Fatalf("selectForCollection: %v", err)
 			}
 			if !slices.Equal(skipped, tc.wantSkipped) {
 				t.Errorf("skipped = %v, want %v", skipped, tc.wantSkipped)

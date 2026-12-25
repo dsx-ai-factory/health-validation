@@ -32,6 +32,8 @@ type (
 	GPUDevice               = healthv1.GpuDevice
 	InfiniBandDeviceRef     = healthv1.InfiniBandDeviceRef
 	InfiniBandPortRef       = healthv1.InfiniBandPortRef
+	EthernetUplinks         = healthv1.EthernetUplinks
+	EthernetUplink          = healthv1.EthernetUplink
 	KernelRecordRef         = healthv1.KernelRecordRef
 	ProcessRef              = healthv1.ProcessRef
 	GPUProcessRef           = healthv1.GpuProcessRef
@@ -83,6 +85,7 @@ type (
 	ObservationTarget_PstoreRecord       = healthv1.ObservationTarget_PstoreRecord
 	Value_UintValue                      = healthv1.Value_UintValue
 	Value_DCGMHealthReport               = healthv1.Value_DcgmHealthReport
+	Value_EthernetUplinks                = healthv1.Value_EthernetUplinks
 	ObservationTarget_JournalEntry       = healthv1.ObservationTarget_JournalEntry
 )
 

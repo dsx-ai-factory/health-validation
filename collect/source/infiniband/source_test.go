@@ -120,6 +120,36 @@ func TestParseBoundaries(t *testing.T) {
 	}
 }
 
+func TestPCISlotName(t *testing.T) {
+	value, err := parse(ibsignals.PhysicalPort, "DRIVER=mlx5_core\nPCI_SLOT_NAME=0000000A:AF:1F.7\nPCI_ID=15B3:1021\n")
+	require.NoError(t, err)
+	require.Equal(t, "000a:af:1f.7", value.GetStringValue())
+	for _, uevent := range []string{"PCI_ID=15B3:1021", "PCI_SLOT_NAME=", "PCI_SLOT_NAME=17:00.0", "PCI_SLOT_NAME=0000:17:20.0", "PCI_SLOT_NAME=0000:17:00.8"} {
+		_, err := parse(ibsignals.PhysicalPort, uevent)
+		require.Error(t, err, uevent)
+	}
+}
+
+func TestPhysicalFunctionAddressFromMountedDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "mlx5_0", "device", "physfn")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	files := os.DirFS(root)
+	for _, fsys := range []fs.FS{files, struct{ fs.FS }{files}} {
+		source := New(fsys)
+		read := func(uevent string) Reading {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "uevent"), []byte(uevent), 0o600))
+			readings, err := source.Read(context.Background(), collect.Signals{ibsignals.PhysicalFunctionPCIAddress})
+			require.NoError(t, err)
+			require.Len(t, readings, 1)
+			return readings[0]
+		}
+		require.Equal(t, "0001:17:00.3", read("PCI_SLOT_NAME=0001:17:00.3\n").Value.GetStringValue())
+		require.Equal(t, observation.CollectionErrorCategoryParseError, read("DRIVER=mlx5_core\n").Failure.GetCategory())
+	}
+}
+
 // A missing InfiniBand class is a read failure, not an empty inventory: the
 // source cannot tell a host without RDMA devices from one whose driver is
 // not loaded, so that judgment is left to consumers.
@@ -199,6 +229,42 @@ func TestDeviceInventoryWithoutPorts(t *testing.T) {
 	for _, reading := range readings {
 		require.Equal(t, "mlx5_0", reading.Target.GetInfiniBandDevice().GetName())
 		require.Equal(t, observation.CollectionErrorCategoryUnavailable, reading.Failure.GetCategory())
+	}
+}
+
+// An uplink no GID maps reads its netdev for whichever state and rate
+// signals the caller selected, numeric or named.
+func TestEthernetUplinkFallbackFollowsSelection(t *testing.T) {
+	files := fstest.MapFS{
+		"mlx5_0/device/uevent":                  {Data: []byte("PCI_SLOT_NAME=0000:01:00.0\n")},
+		"mlx5_0/ports/1/link_layer":             {Data: []byte("Ethernet\n")},
+		"mlx5_0/device/net/eth0/phys_port_name": {Data: []byte("p0\n")},
+		"mlx5_0/device/net/eth0/carrier":        {Data: []byte("1\n")},
+		"mlx5_0/device/net/eth0/speed":          {Data: []byte("400000\n")},
+	}
+	for _, tc := range []struct {
+		name                   string
+		selected               collect.Signals
+		wantCarrier, wantSpeed bool
+	}{
+		{name: "identity only", selected: collect.Signals{ibsignals.PhysicalPort}},
+		{name: "numeric", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.State, ibsignals.Rate}, wantCarrier: true, wantSpeed: true},
+		{name: "named", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.PhysicalStateName, ibsignals.RateGbps}, wantCarrier: true, wantSpeed: true},
+		{name: "state without rate", selected: collect.Signals{ibsignals.PhysicalPort, ibsignals.PhysicalState}, wantCarrier: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readings, err := New(files).Read(context.Background(), tc.selected)
+			require.NoError(t, err)
+			var uplinks []*observation.EthernetUplink
+			for _, reading := range readings {
+				if reading.Signal == ibsignals.PhysicalPort {
+					uplinks = reading.Value.GetEthernetUplinks().GetPorts()
+				}
+			}
+			require.Len(t, uplinks, 1)
+			require.Equal(t, tc.wantCarrier, uplinks[0].Carrier != nil && uplinks[0].GetCarrier())
+			require.Equal(t, tc.wantSpeed, uplinks[0].GetSpeedMbps() == 400000)
+		})
 	}
 }
 

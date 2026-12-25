@@ -112,23 +112,8 @@ func TestXidErrors_ArchitectureCoverage(t *testing.T) {
 	}
 }
 
-// nvlink5Checks lists the Xid 144-150 checks, which split occurrences
-// into fatal_occurrences and nonfatal_occurrences.
-var nvlink5Checks = map[string]bool{
-	"gpu_xid_144": true,
-	"gpu_xid_145": true,
-	"gpu_xid_146": true,
-	"gpu_xid_147": true,
-	"gpu_xid_148": true,
-	"gpu_xid_149": true,
-	"gpu_xid_150": true,
-}
-
 func TestXidErrors_AllChecksHaveOccurrencesThreshold(t *testing.T) {
 	for _, def := range xid.Checks() {
-		if nvlink5Checks[def.ID] {
-			continue
-		}
 		spec, ok := def.Thresholds["occurrences"]
 		if !ok {
 			t.Errorf("%s: missing occurrences threshold", def.ID)
@@ -145,36 +130,6 @@ func TestXidErrors_AllChecksHaveOccurrencesThreshold(t *testing.T) {
 		}
 		if spec.Unit != "count" {
 			t.Errorf("%s: occurrences unit = %q, want count", def.ID, spec.Unit)
-		}
-	}
-}
-
-func TestXidErrors_NVLink5ChecksHaveSeparateOccurrencesThresholds(t *testing.T) {
-	for _, def := range xid.Checks() {
-		if !nvlink5Checks[def.ID] {
-			continue
-		}
-		if len(def.Thresholds) != 2 {
-			t.Errorf("%s: thresholds = %v, want fatal_occurrences and nonfatal_occurrences", def.ID, def.Thresholds)
-		}
-		for _, name := range []string{"fatal_occurrences", "nonfatal_occurrences"} {
-			spec, ok := def.Thresholds[name]
-			if !ok {
-				t.Errorf("%s: missing %s threshold", def.ID, name)
-				continue
-			}
-			if spec.Value != int64(1) {
-				t.Errorf("%s: %s default = %v, want 1", def.ID, name, spec.Value)
-			}
-			if spec.ValueType != health.ThresholdInt64 {
-				t.Errorf("%s: %s value type = %v, want ThresholdInt64", def.ID, name, spec.ValueType)
-			}
-			if spec.Category != health.DefaultThreshold {
-				t.Errorf("%s: %s category = %v, want DefaultThreshold", def.ID, name, spec.Category)
-			}
-			if spec.Unit != "count" {
-				t.Errorf("%s: %s unit = %q, want count", def.ID, name, spec.Unit)
-			}
 		}
 	}
 }
@@ -479,13 +434,14 @@ func TestXidErrors_NVLink5_FatalIsCritical(t *testing.T) {
 	}
 }
 
-func TestXidErrors_NVLink5_NonfatalIsWarningNoAction(t *testing.T) {
+// TestXidErrors_NVLink5_UnmatchedNonfatalIsWarning pins a Nonfatal
+// occurrence the decode table has no row for: no row says to ignore it,
+// so it reports WARNING with monitor rather than the INFO a confirmed
+// IGNORE gets.
+func TestXidErrors_NVLink5_UnmatchedNonfatalIsWarning(t *testing.T) {
 	nv, err := xidCatalog(t).EvaluateAll(nvlink5MeasurementFor(146, false))
 	if err != nil {
 		t.Fatalf("EvaluateAll: %v", err)
-	}
-	if nv.OverallSeverity != health.Warning {
-		t.Errorf("OverallSeverity = %v, want WARNING", nv.OverallSeverity)
 	}
 	v, ok := checkResult(nv, "gpu_xid_146")
 	if !ok {
@@ -494,160 +450,139 @@ func TestXidErrors_NVLink5_NonfatalIsWarningNoAction(t *testing.T) {
 	if v.Severity != health.Warning {
 		t.Errorf("gpu_xid_146 severity = %v, want WARNING", v.Severity)
 	}
-	if !v.RecommendedAction.Equal(health.NoAction) {
-		t.Errorf("RecommendedAction = %v, want NoAction", v.RecommendedAction)
+	if !v.RecommendedAction.Equal(health.Monitor) {
+		t.Errorf("RecommendedAction = %v, want monitor", v.RecommendedAction)
 	}
 }
 
-// A Fatal occurrence also counts toward xid_counts; it must not
-// additionally be reported as Nonfatal (issue #126).
-func TestXidErrors_NVLink5_FatalIsNotAlsoNonfatal(t *testing.T) {
-	nv, err := xidCatalog(t).EvaluateAll(nvlink5MeasurementFor(149, true))
-	if err != nil {
-		t.Fatalf("EvaluateAll: %v", err)
-	}
-	v, ok := checkResult(nv, "gpu_xid_149")
-	if !ok {
-		t.Fatalf("gpu_xid_149 verdict not found")
-	}
-	want := []string{"GPU Xid 149 detected: NVLink NETIR error (Fatal)."}
-	if !slices.Equal(v.Messages, want) {
-		t.Errorf("Messages = %q, want %q", v.Messages, want)
-	}
-}
-
-func TestXidErrors_NVLink5_FatalAndNonfatalReportsBoth(t *testing.T) {
-	m := nvlink5MeasurementFor(149, true)
-	m.XidCounts[149] = 2
-	m.EventCount = 2
-	m.Events = append(m.Events, xid.XidEvent{
-		PCIAddress: "0000:01:00",
-		XidCode:    149,
-		NVLink5:    &xid.NVLink5Detail{SubComponent: "NETIR_LINK_EVT", Link: 9},
-	})
+// TestXidErrors_NVLink5_ConfirmedIgnoreIsInfoNoAction is the other half:
+// a row the table resolves to IGNORE costs the node nothing. Xid 148
+// NVLPW_CTRL is disambiguated by ErrorStatus alone, so it matches without
+// a driver version.
+func TestXidErrors_NVLink5_ConfirmedIgnoreIsInfoNoAction(t *testing.T) {
+	m := nvlink5MeasurementFor(148, false)
+	m.Events[0].NVLink5 = &xid.NVLink5Detail{SubComponent: "NVLPW_CTRL", ErrorStatus: "0x80000000", Link: 8}
 	nv, err := xidCatalog(t).EvaluateAll(m)
 	if err != nil {
 		t.Fatalf("EvaluateAll: %v", err)
 	}
-	v, ok := checkResult(nv, "gpu_xid_149")
+	if nv.OverallSeverity != health.Info {
+		t.Errorf("OverallSeverity = %v, want INFO", nv.OverallSeverity)
+	}
+	v, ok := checkResult(nv, "gpu_xid_148")
 	if !ok {
-		t.Fatalf("gpu_xid_149 verdict not found")
+		t.Fatalf("gpu_xid_148 verdict not found")
 	}
-	if v.Severity != health.Critical {
-		t.Errorf("gpu_xid_149 severity = %v, want CRITICAL", v.Severity)
-	}
-	want := []string{
-		"GPU Xid 149 detected: NVLink NETIR error (Fatal).",
-		"GPU Xid 149 detected: NVLink NETIR error (Nonfatal).",
-	}
-	if !slices.Equal(v.Messages, want) {
-		t.Errorf("Messages = %q, want %q", v.Messages, want)
+	if v.Severity != health.Info || !v.RecommendedAction.Equal(health.NoAction) {
+		t.Errorf("gpu_xid_148 = %v %v, want INFO with no action", v.Severity, v.RecommendedAction)
 	}
 }
 
-func TestXidErrors_NVLink5_OccurrencesCountFatalAndNonfatalSeparately(t *testing.T) {
-	m := nvlink5MeasurementFor(149, true)
-	m.XidCounts[149] = 2
-	m.EventCount = 2
-	m.Events = append(m.Events, xid.XidEvent{
+// TestXidErrors_NVLink5_ConfirmedAndUnconfirmedResetsCountTogether pins
+// both kinds of reset against one occurrences threshold: they are the
+// same outcome, and splitting them would let two resets pass at 2.
+func TestXidErrors_NVLink5_ConfirmedAndUnconfirmedResetsCountTogether(t *testing.T) {
+	cat := xidCatalog(t, thresholdOverride("gpu_xid_144", "occurrences", 2))
+	confirmed := xid.XidEvent{
 		PCIAddress: "0000:01:00",
-		XidCode:    149,
-		NVLink5:    &xid.NVLink5Detail{SubComponent: "NETIR_LINK_EVT", Link: 9},
-	})
-
-	// WithOverrides replaces the whole set, so both thresholds go in one.
-	cat := xidCatalog(t, catalog.WithOverrides(catalog.NewOverrideSet(
-		catalog.Override{CheckID: "gpu_xid_149", ThresholdName: "fatal_occurrences", Value: int64(2)},
-		catalog.Override{CheckID: "gpu_xid_149", ThresholdName: "nonfatal_occurrences", Value: int64(2)},
-	)))
-	v, err := cat.Evaluate("gpu_xid_149", m)
-	if err != nil {
-		t.Fatal(err)
+		XidCode:    144,
+		NVLink5:    &xid.NVLink5Detail{SubComponent: "SAW_MVB", ErrorStatus: "0x00000002", Fatal: true, Link: 8},
 	}
-	if v.Severity != health.Pass {
-		t.Errorf("one Fatal plus one Nonfatal severity = %v, want PASS", v.Severity)
-	}
-
-	m.XidCounts[149] = 3
-	m.FatalXidCounts[149] = 2
-	m.EventCount = 3
-	m.Events = append(m.Events, xid.XidEvent{
+	unconfirmed := xid.XidEvent{
 		PCIAddress: "0000:01:00",
-		XidCode:    149,
-		NVLink5:    &xid.NVLink5Detail{SubComponent: "NETIR_LINK_EVT", Fatal: true, Link: 10},
-	})
-	v, err = cat.Evaluate("gpu_xid_149", m)
-	if err != nil {
-		t.Fatal(err)
+		XidCode:    144,
+		NVLink5:    &xid.NVLink5Detail{SubComponent: "UNKNOWN_FUTURE_SUBCODE", ErrorStatus: "0x12345678", Fatal: true, Link: 8},
 	}
-	if v.Severity != health.Critical {
-		t.Errorf("two Fatal plus one Nonfatal severity = %v, want CRITICAL", v.Severity)
-	}
-	want := []string{"GPU Xid 149 detected: NVLink NETIR error (Fatal)."}
-	if !slices.Equal(v.Messages, want) {
-		t.Errorf("Messages = %q, want %q", v.Messages, want)
-	}
-}
-
-func TestXidErrors_NVLink5_OccurrencesThresholdsCanBeOverriddenIndependently(t *testing.T) {
-	m := nvlink5MeasurementFor(149, true)
-	m.XidCounts[149] = 2
-	m.EventCount = 2
-	m.Events = append(m.Events, xid.XidEvent{
-		PCIAddress: "0000:01:00",
-		XidCode:    149,
-		NVLink5:    &xid.NVLink5Detail{SubComponent: "NETIR_LINK_EVT", Link: 9},
-	})
-
-	tests := []struct {
-		name         string
-		option       catalog.Option
-		wantMessage  string
-		wantSeverity health.Severity
+	const confirmedMsg, unconfirmedMsg = "resolves this occurrence to a GPU reset", "does not confirm a reset"
+	for _, tt := range []struct {
+		name     string
+		events   []xid.XidEvent
+		messages []string
+		want     health.Severity
 	}{
-		{
-			name:         "raising Nonfatal threshold leaves Fatal detection unchanged",
-			option:       thresholdOverride("gpu_xid_149", "nonfatal_occurrences", 2),
-			wantSeverity: health.Critical,
-			wantMessage:  "GPU Xid 149 detected: NVLink NETIR error (Fatal).",
-		},
-		{
-			name:         "raising Fatal threshold leaves Nonfatal detection unchanged",
-			option:       thresholdOverride("gpu_xid_149", "fatal_occurrences", 2),
-			wantSeverity: health.Warning,
-			wantMessage:  "GPU Xid 149 detected: NVLink NETIR error (Nonfatal).",
-		},
-	}
-	for _, tt := range tests {
+		{name: "one confirmed and one unconfirmed", events: []xid.XidEvent{confirmed, unconfirmed}, want: health.Critical, messages: []string{confirmedMsg, unconfirmedMsg}},
+		{name: "two unconfirmed", events: []xid.XidEvent{unconfirmed, unconfirmed}, want: health.Critical, messages: []string{unconfirmedMsg}},
+		{name: "one confirmed", events: []xid.XidEvent{confirmed}, want: health.Pass},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			v, err := xidCatalog(t, tt.option).Evaluate("gpu_xid_149", m)
+			n := int64(len(tt.events))
+			m := xid.XidMeasurement{
+				Since:          "boot",
+				XidCounts:      map[int64]int64{144: n},
+				FatalXidCounts: map[int64]int64{144: n},
+				Events:         tt.events,
+				EventCount:     n,
+			}
+			v, err := cat.Evaluate("gpu_xid_144", m)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v.Severity != tt.wantSeverity {
-				t.Errorf("Severity = %v, want %v", v.Severity, tt.wantSeverity)
+			if v.Severity != tt.want {
+				t.Fatalf("severity = %v %q, want %v", v.Severity, v.Messages, tt.want)
 			}
-			if !slices.Equal(v.Messages, []string{tt.wantMessage}) {
-				t.Errorf("Messages = %q, want [%q]", v.Messages, tt.wantMessage)
+			if len(v.Messages) != len(tt.messages) {
+				t.Fatalf("Messages = %q, want %d", v.Messages, len(tt.messages))
+			}
+			for i, want := range tt.messages {
+				if !strings.Contains(v.Messages[i], want) {
+					t.Errorf("Messages[%d] = %q, want it to contain %q", i, v.Messages[i], want)
+				}
 			}
 		})
 	}
 }
 
-func TestXidErrors_NVLink5_ZeroNonfatalThresholdDoesNotMatchFatalOccurrence(t *testing.T) {
-	v, err := xidCatalog(
-		t,
-		thresholdOverride("gpu_xid_149", "nonfatal_occurrences", 0),
-	).Evaluate("gpu_xid_149", nvlink5MeasurementFor(149, true))
+// TestXidErrors_NVLink5_LinkFatalParentIsUnconfirmed pins the Xid 149
+// parent and subtype checks for a Link-Fatal 149.4 with no driver
+// version: the parent cannot place it in a row and says so (WARNING), and
+// the subtype keeps its reset.
+func TestXidErrors_NVLink5_LinkFatalParentIsUnconfirmed(t *testing.T) {
+	m := nvlink5SubXidCodeMeasurementFor("149.4", false)
+	m.Events[0].NVLink5.LinkFatal = true
+	nv, err := xidCatalog(t).EvaluateAll(m)
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	parent, ok := checkResult(nv, "gpu_xid_149")
+	if !ok {
+		t.Fatalf("gpu_xid_149 verdict not found")
+	}
+	if parent.Severity != health.Warning || len(parent.Messages) != 1 || !strings.Contains(parent.Messages[0], "no confirmed entry") {
+		t.Errorf("gpu_xid_149 = %v %q, want WARNING saying the table has no confirmed entry", parent.Severity, parent.Messages)
+	}
+	subtype, ok := checkResult(nv, "gpu_xid_149_4")
+	if !ok {
+		t.Fatalf("gpu_xid_149_4 verdict not found")
+	}
+	if subtype.Severity != health.Critical {
+		t.Errorf("gpu_xid_149_4 severity = %v, want CRITICAL", subtype.Severity)
+	}
+}
+
+// TestXidErrors_NVLink5_OccurrencesGatesEachBucket pins the occurrences
+// threshold on the resolution rules: a bucket fires once this code has
+// resolved to it at least that many times.
+func TestXidErrors_NVLink5_OccurrencesGatesEachBucket(t *testing.T) {
+	cat := xidCatalog(t, thresholdOverride("gpu_xid_149", "occurrences", 2))
+
+	once := nvlink5MeasurementFor(149, true)
+	v, err := cat.Evaluate("gpu_xid_149", once)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Severity != health.Pass {
+		t.Errorf("one occurrence with occurrences=2: severity = %v, want PASS", v.Severity)
+	}
+
+	twice := nvlink5MeasurementFor(149, true)
+	twice.Events = append(twice.Events, twice.Events[0])
+	twice.XidCounts[149], twice.FatalXidCounts[149], twice.EventCount = 2, 2, 2
+	v, err = cat.Evaluate("gpu_xid_149", twice)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v.Severity != health.Critical {
-		t.Errorf("Severity = %v, want CRITICAL", v.Severity)
-	}
-	want := []string{"GPU Xid 149 detected: NVLink NETIR error (Fatal)."}
-	if !slices.Equal(v.Messages, want) {
-		t.Errorf("Messages = %q, want %q", v.Messages, want)
+		t.Errorf("two occurrences with occurrences=2: severity = %v, want CRITICAL", v.Severity)
 	}
 }
 
@@ -706,7 +641,7 @@ func TestXidErrors_NVLink5SubXidCode_Critical(t *testing.T) {
 	}
 }
 
-func TestXidErrors_NVLink5SubXidCode_Warning(t *testing.T) {
+func TestXidErrors_NVLink5SubXidCode_IgnoreIsInfo(t *testing.T) {
 	// Subcode 149.26 is one of the two rows (with 149.28) whose
 	// decode-table resolution is IGNORE rather than RESET_GPU.
 	nv, err := xidCatalog(t).EvaluateAll(nvlink5SubXidCodeMeasurementFor("149.26", false))
@@ -717,8 +652,8 @@ func TestXidErrors_NVLink5SubXidCode_Warning(t *testing.T) {
 	if !ok {
 		t.Fatalf("gpu_xid_149_26 verdict not found")
 	}
-	if v.Severity != health.Warning {
-		t.Errorf("gpu_xid_149_26 severity = %v, want WARNING", v.Severity)
+	if v.Severity != health.Info {
+		t.Errorf("gpu_xid_149_26 severity = %v, want INFO", v.Severity)
 	}
 	if !v.RecommendedAction.Equal(health.NoAction) {
 		t.Errorf("RecommendedAction = %v, want NoAction", v.RecommendedAction)
@@ -760,8 +695,8 @@ func TestXidErrors_NVLink5SubXidCode_OccurrencesOverride(t *testing.T) {
 
 func TestXidErrors_NVLink5SubXidCode_AdditiveWithBaseline(t *testing.T) {
 	// A "149.4" Fatal event fires both the per-subcode check and the
-	// baseline gpu_xid_149 Fatal/Nonfatal check: subcode checks are
-	// additive, not a replacement.
+	// code-level gpu_xid_149 check: subcode checks are additive, not a
+	// replacement.
 	nv, err := xidCatalog(t).EvaluateAll(nvlink5SubXidCodeMeasurementFor("149.4", true))
 	if err != nil {
 		t.Fatalf("EvaluateAll: %v", err)
@@ -930,9 +865,8 @@ func TestXidErrors_VerdictScopesAndGroupsEvents(t *testing.T) {
 			"xid_counts": map[int64]int64{48: 1},
 		}},
 		{checkID: "gpu_xid_149", want: map[string]any{
-			"events":           []xid.XidEvent{grouped(link, 1)},
-			"xid_counts":       map[int64]int64{149: 1},
-			"fatal_xid_counts": map[int64]int64{149: 1},
+			"events":                    []xid.XidEvent{grouped(link, 1)},
+			"nvlink5_resolution_counts": map[string]int64{"149.RESET_GPU_UNCONFIRMED": 1},
 		}},
 		{checkID: "gpu_xid_149_4", want: map[string]any{
 			"events":              []xid.XidEvent{grouped(link, 1)},
@@ -1115,8 +1049,8 @@ func TestXidErrors_OccurrencesCountPerGPU(t *testing.T) {
 	})
 }
 
-// A Fatal 149 on one GPU and a Nonfatal 149 on another are two findings, not
-// one node result carrying both messages.
+// A reset-class 149 on one GPU and an IGNORE-class 149 on another are two
+// findings, not one node result carrying both messages.
 func TestXidErrors_NVLink5PerGPU(t *testing.T) {
 	nv, err := xidCatalog(t).EvaluateAll(
 		onGPU(nvlink5SubXidCodeMeasurementFor("149.4", true), "GPU-a", "0018:01:00"),
@@ -1126,11 +1060,11 @@ func TestXidErrors_NVLink5PerGPU(t *testing.T) {
 		t.Fatalf("EvaluateAll: %v", err)
 	}
 	results := resultsFor(nv, "gpu_xid_149")
-	if v := results["GPU-a"]; v.Severity != health.Critical || !slices.Equal(v.Messages, []string{"GPU Xid 149 detected: NVLink NETIR error (Fatal)."}) {
-		t.Errorf("GPU-a gpu_xid_149 = %v %q, want CRITICAL with only the Fatal message", v.Severity, v.Messages)
+	if v := results["GPU-a"]; v.Severity != health.Critical || len(v.Messages) != 1 || !slices.Equal(v.AffectedEntities, []string{"GPU-a"}) {
+		t.Errorf("GPU-a gpu_xid_149 = %v %q %v, want CRITICAL with one message naming GPU-a", v.Severity, v.Messages, v.AffectedEntities)
 	}
-	if v := results["GPU-b"]; v.Severity != health.Warning || !slices.Equal(v.Messages, []string{"GPU Xid 149 detected: NVLink NETIR error (Nonfatal)."}) {
-		t.Errorf("GPU-b gpu_xid_149 = %v %q, want WARNING with only the Nonfatal message", v.Severity, v.Messages)
+	if v := results["GPU-b"]; v.Severity != health.Warning || len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no confirmed entry") {
+		t.Errorf("GPU-b gpu_xid_149 = %v %q, want WARNING with only the unconfirmed message", v.Severity, v.Messages)
 	}
 	subCode := resultsFor(nv, "gpu_xid_149_4")
 	if subCode["GPU-a"].Severity != health.Critical || subCode["GPU-b"].Severity != health.Pass {
@@ -1202,7 +1136,7 @@ func TestXidErrors_VR(t *testing.T) {
 	}{
 		{name: "Xid 79 is critical", checkID: "gpu_xid_79", measurement: measurementFor(79), wantSeverity: health.Critical},
 		{name: "Fatal NVLink5 Xid 146 is critical", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, true), wantSeverity: health.Critical},
-		{name: "Nonfatal NVLink5 Xid 146 is a warning", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, false), wantSeverity: health.Warning},
+		{name: "unmatched Nonfatal NVLink5 Xid 146 is a warning", checkID: "gpu_xid_146", measurement: nvlink5MeasurementFor(146, false), wantSeverity: health.Warning},
 		{name: "Xid 13 is a warning", checkID: "gpu_xid_13", measurement: measurementFor(13), wantSeverity: health.Warning},
 		{name: "a code no check covers is unknown", checkID: unknownID, measurement: measurementFor(9999), wantSeverity: health.Warning},
 		{name: "an informational code is info", checkID: informationalID, measurement: measurementFor(14), wantSeverity: health.Info},
@@ -1315,5 +1249,47 @@ func TestXidErrors_ActionedCodesLeaveInformational(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestXidErrors_NVLink5_OneOccurrenceOneMessage pins that one occurrence
+// resolves to one bucket. Rules are not first-match-wins: every rule
+// whose expression matches contributes its message, so an occurrence
+// counted under two buckets would report two contradictory findings.
+// Severity alone would not show it.
+func TestXidErrors_NVLink5_OneOccurrenceOneMessage(t *testing.T) {
+	nv, err := xidCatalog(t).EvaluateAll(nvlink5MeasurementFor(146, true))
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	v, ok := checkResult(nv, "gpu_xid_146")
+	if !ok {
+		t.Fatalf("gpu_xid_146 verdict not found")
+	}
+
+	if len(v.Messages) != 1 {
+		t.Errorf("Messages = %q, want exactly one", v.Messages)
+	}
+}
+
+// TestXidErrors_NVLink5_NonfatalStillReports is the other half of not
+// escalating: the event must still appear in the verdict. Dropping the
+// rule entirely would silence it, leaving no record that the fault
+// occurred at all.
+func TestXidErrors_NVLink5_NonfatalStillReports(t *testing.T) {
+	nv, err := xidCatalog(t).EvaluateAll(nvlink5MeasurementFor(146, false))
+	if err != nil {
+		t.Fatalf("EvaluateAll: %v", err)
+	}
+	v, ok := checkResult(nv, "gpu_xid_146")
+	if !ok {
+		t.Fatalf("gpu_xid_146 verdict not found")
+	}
+
+	if v.Severity != health.Warning {
+		t.Errorf("Severity = %v, want WARNING", v.Severity)
+	}
+	if len(v.Messages) != 1 || !strings.Contains(v.Messages[0], "no confirmed entry") {
+		t.Errorf("Messages = %q, want one message saying the table has no confirmed entry", v.Messages)
 	}
 }

@@ -132,6 +132,11 @@ which needs systemd 236 or later; without a readable kernel journal for the
 current boot, `gpu_xid_*` and `rdma_linkflap_fatal` return collection-failure
 verdicts. Neither falls back to `/dev/kmsg`, whose ring buffer cannot show
 that nothing was logged in the window.
+
+The three `ib_fabric_*` checks read the host's InfiniBand sysfs by default on
+B200, GB200, B300, GB300, and VR. If the deployment intentionally has no
+RDMA devices, list the three fabric check IDs in `disabled_checks`.
+
 `ib_port_state` is experimental, so it runs only once the config enables it (see
 [Experimental checks](#experimental-checks) below). When it does, it reads
 `/sys/class/infiniband`, which the container sees
@@ -145,7 +150,9 @@ a collection failure, not a skip: the check assumes the run sees the node's
 RDMA devices, which holds on a bare-metal host, in a container or Kubernetes
 worker on host sysfs, and in a VM with HCAs or SR-IOV VFs passed through. A
 deployment without InfiniBand, or a tenant guest with no RDMA device assigned,
-leaves the check unenabled, or lists it in `disabled_checks`.
+leaves the check unenabled, or lists it in `disabled_checks`. The three
+`ib_fabric_*` checks run by default and report UNKNOWN when no port is found,
+so that deployment lists them in `disabled_checks` as well.
 
 The `rdma_topo` check requires access to the host PCI topology. To run it,
 pass `--execution-context OPERATOR_INFRA` to `run` or `serve` (`collect` does not
@@ -176,18 +183,25 @@ link flags).
 The binary links NVML via cgo, so it is a Linux artifact and needs the NVIDIA
 driver and `libnvidia-ml` on the host at runtime (and `journalctl` on
 PATH for Xid checks). The GPU power, power-limit, pstate, and throttle checks,
-and `nvlink_fabric`, read DCGM: the node must run the DCGM hostengine (`nv-hostengine`, listening on
-`localhost` unless `HV_DCGM_ADDRESS` names another address) and provide the DCGM 4 client library (`libdcgm.so.4`, from the
-DCGM package). If the hostengine is unreachable or the library is missing,
-those checks report a collection failure, never a PASS; the binary does not
-fall back to NVML for them. To install DCGM 4 and start the `nvidia-dcgm`
-service that runs `nv-hostengine`, follow NVIDIA's
+and `nvlink_fabric`, read DCGM through the DCGM 4 client library
+(`libdcgm.so.4`, from the DCGM package). `run` and `collect` connect to the
+DCGM hostengine (`nv-hostengine`, listening on `localhost` unless
+`HV_DCGM_ADDRESS` names another address). When none answers, they start DCGM
+inside the process for that run instead, unless `dcgm_mode: standalone` is set
+or the node shows signs of another engine (see [DCGM modes](#dcgm-modes)).
+Embedded DCGM needs root with `CAP_SYS_PTRACE`, as a root shell on the host
+has, because the checks before the start read PID 1's `/proc` entries.
+`serve` always needs a running hostengine. If no DCGM is reachable or the
+library is missing, those checks report a collection failure, never a PASS; the
+binary does not fall back to NVML for them. To install DCGM 4 and start the
+`nvidia-dcgm` service that runs `nv-hostengine`, follow NVIDIA's
 [DCGM Getting Started guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html)
 (supported platforms,
 [installation](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#installation),
 and
 [post-install](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#post-install)
-steps). For a hostengine run by the GPU Operator, see [DCGM modes](#dcgm-modes). Place the binary on each node (config-management, image bake, or a
+steps). For the DCGM and driver releases the checks need, see
+[DCGM and driver compatibility](compatibility.md). For a hostengine run by the GPU Operator, see [DCGM modes](#dcgm-modes). Place the binary on each node (config-management, image bake, or a
 shared mount) alongside any override config (below).
 
 ### Local verdict service
@@ -450,8 +464,8 @@ spec:
 A `cron` entry or `systemd` timer running `health-validation run` and piping
 stdout to your log shipper is a complete integration for non-scheduler fleets.
 
-> **Cadence note.** Omit `--cadence` and all registered
-> checks run on every invocation. Pass `--cadence=CONTINUOUS|PROLOG|MAINTENANCE`
+> **Cadence note.** Omit `--cadence` to apply no cadence filter. Active checks
+> require `--include-active`. Pass `--cadence=CONTINUOUS|PROLOG|MAINTENANCE`
 > to run checks whose declared cadence covers that window (Continuous
 > ⊂ Prolog ⊂ Maintenance); checks outside it are reported as
 > `CADENCE_MISMATCH` skips. A job-time run that must not evaluate Prolog checks
@@ -793,6 +807,9 @@ than presenting rack GUID bytes as a chassis serial.
 
 ### DCGM modes
 
+The DCGM release a library caller needs depends on which signals it requests;
+see [DCGM and driver compatibility](compatibility.md#the-collect-library-and-extended-catalogs).
+
 `source/dcgm` has two constructors. Each returns the same `*dcgm.Source`, so
 the DCGM sensor emits the same signals in both modes:
 
@@ -850,11 +867,53 @@ the variable. `scan-one-off-evaluate` takes the same list in `--dcgm-address`;
 `--dcgm-socket` still marks a single plain address as a socket but cannot be
 combined with a list or a `unix:` entry.
 
-The check cannot see DCGM embedded in any other process, including another
-one-shot run that started embedded DCGM at the same time, so do not overlap
-one-shot runs on a node. A root run without `CAP_SYS_PTRACE` on a `/proc`
-mounted with `hidepid=2` or `4` can read PID 1 but not other users' processes,
-so the check can miss an `nv-hostengine` run as another user.
+When no hostengine answers, `run` and `collect` start DCGM inside the process
+for that run and stop it when the command ends. They do so only when all of
+these hold, and otherwise report the failed connect as before:
+
+- `dcgm_mode` is `auto`, the default. `dcgm_mode: standalone` turns the
+  fallback off.
+- `HV_DCGM_ADDRESS` is not set. A configured hostengine that does not answer is
+  a failure.
+- No `nvidia-dcgm.service`, `dcgm.service`, or `cuda-dcgm.service` unit is
+  enabled on the host, in `/etc`, `/run`, `/usr/lib`, or `/lib` under
+  `systemd/system`, read through `/proc/1/root`. Such a node expects its own
+  hostengine, which may be stopped or still starting. A unit directory that
+  cannot be read also refuses.
+- The engine check above passes. It runs again after the start, in case a
+  hostengine came up at the same time.
+- No other `health-validation` run holds embedded DCGM. Runs share a lock, the
+  abstract unix socket `@health-validation-dcgm-embedded`, so overlapping runs
+  cannot both start an engine. The lock reaches only runs in the same network
+  namespace, so a run outside the host network namespace, or one that cannot
+  read PID 1's, refuses.
+- `__DCGM_DBG_FILE` is not `-`.
+- The process can read PID 1's `/proc/1/root` and `/proc/1/ns/net`. When PID 1
+  holds every capability, as systemd does, that takes `CAP_SYS_PTRACE`. The
+  container profiles above drop it, so they refuse and need `nv-hostengine` on
+  the node.
+
+Every check that reads DCGM then carries the message `collected through
+embedded DCGM: no DCGM hostengine answered`. When the fallback did not give a
+working engine, it carries one that says so instead: `embedded DCGM not
+started: REASON`, `embedded DCGM failed to start: REASON`, `embedded DCGM
+started, then stopped: REASON`, or `embedded DCGM is still in its first native
+call: REASON`. A check that could not collect adds the message to its
+`measurement unavailable: ` entry instead, so it keeps one message. Published
+metrics carry the resource attribute `health_validation.dcgm_mode`: `embedded`,
+or `standalone` when the run opened a hostengine session, even one that did not
+answer. A run that opened no DCGM session leaves it out. `collect` output has no
+verdict, so it only logs the choice on stderr. The connect retry, the checks,
+and the embedded start all run inside one collection call, so keep
+`collection_timeout_seconds` at 30 or more. `serve` keeps its DCGM source for
+the life of the process, so it never starts embedded DCGM. Embedded DCGM inside
+a container is untested.
+
+The check cannot see DCGM embedded in any other process. The example has no
+lock, so do not overlap its one-shot runs on a node. When PID 1 holds every
+capability, a run that can read it under `hidepid` sees every process: root is in
+the mount's default `gid=0` group for `hidepid=1` or `2`, and `hidepid=4` shows
+PID 1 only to a run with `CAP_SYS_PTRACE`.
 
 Every mode loads `libdcgm.so.4`, which the `health-validation` container image
 does not include. In standalone mode, the loaded `libdcgm.so.4` must be the same
@@ -879,7 +938,7 @@ Embedded DCGM writes ERROR-level logs to `/var/log/nv-hostengine.log`. Set
 `__DCGM_DBG_FILE` to another path and `__DCGM_DBG_LVL` to change the level. A
 run that cannot write the file loses these logs without an error. Do not set
 `__DCGM_DBG_FILE` to `-`, which sends DCGM logs to stdout, where the example
-writes its JSON.
+writes its JSON. The CLI refuses embedded DCGM when it is set.
 
 ### Register and collect
 

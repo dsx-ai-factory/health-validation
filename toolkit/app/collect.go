@@ -220,7 +220,21 @@ func (a *App) builtinCollect(ctx context.Context, cycle *collect.Cycle) ([]colle
 		collectadapters.XID(func() map[string]string {
 			return gpuinventory.UUIDsByPCI(inventory.Cached(cycle))
 		}),
-		collectadapters.InfiniBand(),
+		// The fabric measurement's per-GPU average divides by the GPUs
+		// enumerated this cycle. run and serve reuse discovery's snapshot;
+		// collect skips discovery, so this may be the read that takes it. A
+		// GPU whose handle failed still counts, or its share of the bandwidth
+		// would be credited to the others.
+		collectadapters.InfiniBand(func() (int64, error) {
+			snapshot := inventory.Snapshot(ctx, cycle)
+			if count, ok := gpuinventory.Slots(snapshot); ok {
+				return count, nil
+			}
+			if cause := inventory.Cause(cycle); cause != nil {
+				return 0, cause
+			}
+			return 0, fmt.Errorf("GPU enumeration failed: %s", snapshot.GetCollectionError().GetDetail())
+		}),
 		collectadapters.NVLink(),
 	}
 	if !a.noDCGMHealth {
@@ -283,6 +297,11 @@ func (g powerDrawGate) Build(obs []*observation.Observation) []health.Measuremen
 // category present with a nil set requests every signal declared for it.
 type requiredSignals map[health.Category]map[string]bool
 
+// signalFilter selects a raw input by the catalog fields its adapter fills.
+type signalFilter interface {
+	keeps(health.Category, []string) bool
+}
+
 // requiredFor returns the catalog signals the runnable checks require.
 func requiredFor(runnable []*health.CheckDefinition) requiredSignals {
 	required := make(requiredSignals)
@@ -325,14 +344,13 @@ func newCycle(timeout time.Duration) (*collect.Cycle, error) {
 
 // collectSensorsContext resolves registered sensors and adapters, plus the given
 // built-ins, collects every source once under cycle, and returns toolkit
-// sensors that convert the cached observations. required narrows collection to
-// the signals runnable checks require; an adapter or source left with none is
-// skipped. Registrations are validated against every declared signal first,
-// so whether a registration is valid does not depend on which checks run.
+// sensors that convert the cached observations. An adapter or source left with
+// no selected signals is skipped. Registrations are validated against every
+// declared signal first so their validity is independent of signal selection.
 // Each source gets its own timeout budget; the toolkit watchdog then bounds
 // only adapter conversion. Registration errors and panics are returned so the
 // CLI exits 2 before anything is measured.
-func (a *App) collectSensorsContext(ctx context.Context, cycle *collect.Cycle, builtinSources []collect.Sensor, builtinAdapters []CollectAdapter, required requiredSignals) (sensors []toolkit.Sensor, err error) {
+func (a *App) collectSensorsContext(ctx context.Context, cycle *collect.Cycle, builtinSources []collect.Sensor, builtinAdapters []CollectAdapter, required signalFilter) (sensors []toolkit.Sensor, err error) {
 	adapters := slices.Concat(a.collectAdapters, builtinAdapters)
 	if len(a.collectSources) == 0 && len(builtinSources) == 0 && len(adapters) == 0 {
 		return nil, nil
@@ -457,14 +475,14 @@ func (s collectRegistration) MeasureWithPartial(ctx context.Context, publish fun
 // sources on runner for the signals that required keeps. Claims are validated
 // against every declared signal; a claimed or bare caller source left with
 // no needed signal is not registered.
-func (a *App) registerSources(runner *collectbridge.Runner, adapters []declaredAdapter, builtinSources []collect.Sensor, required requiredSignals) ([]collectbridge.Binding, error) {
+func (a *App) registerSources(runner *collectbridge.Runner, adapters []declaredAdapter, builtinSources []collect.Sensor, required signalFilter) ([]collectbridge.Binding, error) {
 	var declared, requested []string
 	var bindings []collectbridge.Binding
 	for _, d := range adapters {
 		var signals []string
 		for _, signal := range d.signals {
 			declared = append(declared, signal)
-			if required.keeps(d.category, d.feeds[signal]) {
+			if required == nil || required.keeps(d.category, d.feeds[signal]) {
 				signals = append(signals, signal)
 			}
 		}

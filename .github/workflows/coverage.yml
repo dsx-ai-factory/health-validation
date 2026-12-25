@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Go coverage
+
+# copy-pr-bot pushes approved PR commits to pull-request/<n>. Runs on main give
+# Codecov the base each pull request is compared against. Skip release tags.
+on:
+  push:
+    branches:
+      - main
+      - "pull-request/[0-9]+"
+
+permissions: {}
+
+# Each main commit gets its own group, so no main run is cancelled or replaced
+# while pending: Codecov compares pull requests against main commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Bazel Go coverage
+    if: github.repository == 'dsx-ai-factory/health-validation' && !github.event.deleted
+    runs-on: linux-amd64-cpu4
+    timeout-minutes: 60
+    # Report only: a coverage failure never blocks the pull request.
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      # Flags live in .bazel/coverage.bazelrc. If any test fails the step fails, so
+      # the steps below are skipped and a partial report is never uploaded.
+      - name: Measure Go unit tests
+        run: |
+          bazel coverage --config=ci -- //...
+          cp bazel-out/_coverage/_coverage_report.dat coverage.dat
+
+      # Informational: a Codecov outage never fails the job. The organization
+      # allows uploads without a token for public repositories.
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.dat
+          disable_search: true
+          fail_ci_if_error: false
+
+      - name: Upload LCOV
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage-${{ github.run_attempt }}
+          path: coverage.dat
+          if-no-files-found: error
+          retention-days: 14

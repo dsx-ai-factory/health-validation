@@ -6,6 +6,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestDCGMStandaloneOptionsUnsetUsesDefaultAddress(t *testing.T) {
 func TestHostBackendRejectsInvalidDCGMAddress(t *testing.T) {
 	t.Setenv(envDCGMAddress, "a:1,,b:1")
 	host := newHostBackend().(*nvmlHost)
-	if _, _, _, err := host.dcgm.open(); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
+	if _, err := host.dcgm.open(context.Background(), nil); err == nil || !strings.Contains(err.Error(), envDCGMAddress) {
 		t.Fatalf("open() error = %v, want one naming %s", err, envDCGMAddress)
 	}
 }
@@ -100,8 +101,8 @@ func (m dcgmCounterMeasurement) EntityID() string        { return m.GPUID }
 func TestGPUAdapterReadsDCGMOnlySignalsFromBuiltinDCGM(t *testing.T) {
 	host := newHostBackend().(*nvmlHost)
 	dcgm := &recordingSensor{id: dcgmsensor.ID, signals: host.dcgm.signals}
-	host.dcgm.open = func() (collect.Sensor, func() error, func() bool, error) {
-		return dcgm, func() error { return nil }, func() bool { return false }, nil
+	host.dcgm.open = func(context.Context, *collect.Cycle) (dcgmSession, error) {
+		return dcgmSession{dcgmOpened: dcgmOpened{sensor: dcgm, close: func() error { return nil }, closed: func() bool { return false }}, mode: dcgmModeStandalone}, nil
 	}
 	ids := []string{gpusignals.PCIeReplayCount.ID(), gpusignals.NVLinkEffectiveErrorCount.ID()}
 	adapter, err := GPUAdapter[dcgmCounterMeasurement]("dcgm-counters", map[string]string{

@@ -103,6 +103,39 @@ type hostBackend interface {
 	close() error
 }
 
+// embeddedDCGMHost is a host that can run DCGM inside this process when no
+// hostengine answers. Only the linux backend can.
+type embeddedDCGMHost interface {
+	setDCGMEmbedded(allowed bool)
+	releaseEmbeddedDCGM() error
+	// dcgmSessionInfo reports the open DCGM session's mode and why embedded
+	// DCGM was not started, if it was considered.
+	dcgmSessionInfo() (mode, refusal string)
+}
+
+func (a *App) dcgmSessionInfo() (mode, refusal string) {
+	if host, ok := a.host.(embeddedDCGMHost); ok {
+		return host.dcgmSessionInfo()
+	}
+	return "", ""
+}
+
+// allowEmbeddedDCGM sets whether this command may start embedded DCGM and
+// returns the release a one-shot command defers, so the engine stops when the
+// command ends.
+func (a *App) allowEmbeddedDCGM(allowed bool, stderr io.Writer) func() {
+	host, ok := a.host.(embeddedDCGMHost)
+	if !ok {
+		return func() {}
+	}
+	host.setDCGMEmbedded(allowed)
+	return func() {
+		if err := host.releaseEmbeddedDCGM(); err != nil {
+			fmt.Fprintf(stderr, "%s: stop embedded DCGM: %v\n", a.prog, err)
+		}
+	}
+}
+
 // App is the health-validation CLI, assembled with the builder methods and
 // run with [App.Run].
 type App struct {
@@ -318,7 +351,8 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 	nodeID := fs.String("node-id", a.nodeID,
 		"identifier of the node under test (overrides the configured default or system hostname)")
 	cadenceFlag := fs.String("cadence", "",
-		"evaluate checks whose scheduling cadence covers this window (CONTINUOUS, PROLOG, MAINTENANCE); omit to run every registered check")
+		"evaluate checks whose scheduling cadence covers this window (CONTINUOUS, PROLOG, MAINTENANCE)")
+	includeActive := fs.Bool("include-active", false, "allow active hardware diagnostics for this run")
 	executionContextFlag := fs.String("execution-context", health.TenantGuest.String(),
 		"execution context used to select checks (OPERATOR_INFRA, TENANT_GUEST, OUT_OF_BAND)")
 	registerXidTimeFlags(fs)
@@ -340,6 +374,7 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	request.includeActive = *includeActive
 
 	// Load the config before touching the hardware so a typo is reported as a
 	// config error rather than surfacing after a full collection — and so the
@@ -351,6 +386,7 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
+	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	request.audit = true
 	request.xidJournal = xidJournal
 	verdict, err := a.evaluateOnce(context.Background(), cfg, request)
@@ -359,17 +395,18 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	code := writeVerdict(verdict, a.prog, request.NodeID, stdout, stderr)
-	publishMetrics(cfg.Metrics, verdict, request.NodeID)
+	dcgmMode, _ := a.dcgmSessionInfo()
+	publishMetrics(cfg.Metrics, verdict, request.NodeID, dcgmMode)
 	return code
 }
 
 // sensors returns the collect-backed sensors, whose
 // sources are measured once now under cycle.
-func (a *App) sensors(cycle *collect.Cycle, required requiredSignals, xidJournal collect.Sensor) ([]toolkit.Sensor, error) {
+func (a *App) sensors(cycle *collect.Cycle, required signalFilter, xidJournal collect.Sensor) ([]toolkit.Sensor, error) {
 	return a.sensorsContext(context.Background(), cycle, required, xidJournal)
 }
 
-func (a *App) sensorsContext(ctx context.Context, cycle *collect.Cycle, required requiredSignals, xidJournal collect.Sensor) ([]toolkit.Sensor, error) {
+func (a *App) sensorsContext(ctx context.Context, cycle *collect.Cycle, required signalFilter, xidJournal collect.Sensor) ([]toolkit.Sensor, error) {
 	builtinSources, builtinAdapters := a.builtinCollect(ctx, cycle)
 	if xidJournal != nil {
 		for i, source := range builtinSources {
@@ -386,7 +423,7 @@ func (a *App) sensorsContext(ctx context.Context, cycle *collect.Cycle, required
 // a node's health must not read differently because a collector was down. It
 // runs after the verdict has already been written to stdout, so a slow
 // collector cannot delay the operator's primary output.
-func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID string) {
+func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID, dcgmMode string) {
 	if !cfg.Enabled {
 		return
 	}
@@ -402,6 +439,7 @@ func publishMetrics(cfg MetricsConfig, verdict health.NodeVerdict, nodeID string
 		NodeID:             nodeID,
 		ServiceVersion:     info.Version,
 		CatalogVersion:     info.CatalogVersion,
+		DCGMMode:           dcgmMode,
 		Timeout:            timeout,
 	})
 	if err != nil {
@@ -622,26 +660,23 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
+	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	cat, timeout, err := buildCatalog(cfg, a.customChecks, "", health.DriverVersion{}, health.TenantGuest)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	categories, skipped, err := collectionCategories(cat, cfg)
+	selection, err := selectForCollection(cat, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	if len(skipped) > 0 {
+	if len(selection.dcgmHealth) > 0 {
 		fmt.Fprintf(stderr, "%s: collect does not read DCGM health, so it leaves out %s; use run or serve to evaluate them\n",
-			a.prog, strings.Join(skipped, ", "))
+			a.prog, strings.Join(selection.dcgmHealth, ", "))
 	}
-	// Whole categories, not runnable signals: a batch may be evaluated later
-	// under a different cadence or config. So a disabled experimental check's
-	// signals are still read when an enabled check keeps its category selected.
-	required := make(requiredSignals, len(categories))
-	for category := range categories {
-		required[category] = nil
+	if len(selection.active) > 0 {
+		fmt.Fprintf(stderr, "%s: %s\n", a.prog, selection.activeNotice())
 	}
 	cycle, err := newCycle(timeout)
 	if err != nil {
@@ -650,17 +685,17 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	collection := *a
 	collection.noDCGMHealth = true
-	allSensors, err := collection.sensors(cycle, required, xidJournal)
+	allSensors, err := collection.sensors(cycle, selection, xidJournal)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: register collect sensors: %v\n", a.prog, err)
 		return exitError
 	}
-	sensors, err := collectionSensors(allSensors, categories)
+	sensors, err := collectionSensors(allSensors, selection.categories)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
 	}
-	batch, err := collectionOutput(uuid.NewString(), resolvedNodeID, toolkit.CollectMeasurementsWithTimeout(timeout, sensors...))
+	batch, err := selection.collectionOutput(uuid.NewString(), resolvedNodeID, toolkit.CollectMeasurementsWithTimeout(timeout, sensors...))
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: prepare observation batch: %v\n", a.prog, err)
 		return exitError
@@ -677,54 +712,63 @@ func (a *App) collectCommand(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// collectionCategories returns the categories to collect. It leaves out the
-// DCGM health checks, which collect cannot save for replay, and returns the
-// enabled ones it left out so the caller can say so.
-func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Category]bool, []string, error) {
+type rawCollection struct {
+	categories map[health.Category]bool
+	activeOnly map[string]bool // Qualified catalog field names as written to the replay batch.
+	active     []string
+	dcgmHealth []string
+}
+
+func (s rawCollection) activeNotice() string {
+	return "collect omits active checks: " + strings.Join(s.active, ", ") + "; use run --include-active"
+}
+
+func (s rawCollection) keeps(category health.Category, fields []string) bool {
+	if !s.categories[category] {
+		return false
+	}
+	// A raw batch preserves unclassified fields and fields shared with passive checks for replay.
+	return len(fields) == 0 || slices.ContainsFunc(fields, func(field string) bool {
+		return !s.activeOnly[category.String()+"."+field]
+	})
+}
+
+func selectForCollection(cat *catalog.Catalog, cfg *Config) (rawCollection, error) {
 	disabled := make(map[string]bool, len(cfg.DisabledChecks))
 	for _, id := range cfg.DisabledChecks {
 		disabled[strings.TrimSpace(id)] = true
 	}
-	wanted := make(map[health.Category]bool)
-	var notEnabled, skipped []string
-	if len(cfg.Checks) == 0 {
-		for _, check := range cat.List(catalog.Filter{}) {
-			if disabled[check.ID] {
-				continue
+	selection := rawCollection{categories: make(map[health.Category]bool), activeOnly: make(map[string]bool)}
+	var notEnabled []string
+	checks := cat.List(catalog.Filter{})
+	for _, check := range checks {
+		if check.ExecutionClass == health.Active {
+			for _, field := range check.RequiredSignals {
+				selection.activeOnly[check.Category.String()+"."+field] = true
 			}
-			// An experimental check the config leaves off will not run, so it
-			// must not pull its sensor in either.
-			if cfg.experimentalOff(check) {
-				notEnabled = append(notEnabled, check.ID)
-				continue
-			}
-			if dcgmhealth.IsCheck(check.ID) {
-				skipped = append(skipped, check.ID)
-				continue
-			}
-			wanted[check.Category] = true
-		}
-	} else {
-		for _, checkID := range sortedKeys(cfg.Checks) {
-			if disabled[checkID] {
-				continue
-			}
-			check, err := cat.Get(checkID)
-			if err != nil {
-				return nil, nil, err
-			}
-			if cfg.experimentalOff(check) {
-				notEnabled = append(notEnabled, checkID)
-				continue
-			}
-			if dcgmhealth.IsCheck(checkID) {
-				skipped = append(skipped, checkID)
-				continue
-			}
-			wanted[check.Category] = true
 		}
 	}
-	if len(wanted) == 0 {
+	for _, check := range checks {
+		if check.ExecutionClass == health.Passive {
+			for _, field := range check.RequiredSignals {
+				delete(selection.activeOnly, check.Category.String()+"."+field)
+			}
+		}
+		if _, named := cfg.Checks[check.ID]; (len(cfg.Checks) != 0 && !named) || disabled[check.ID] {
+			continue
+		}
+		switch {
+		case check.ExecutionClass == health.Active:
+			selection.active = append(selection.active, check.ID)
+		case cfg.experimentalOff(check):
+			notEnabled = append(notEnabled, check.ID)
+		case dcgmhealth.IsCheck(check.ID):
+			selection.dcgmHealth = append(selection.dcgmHealth, check.ID)
+		default:
+			selection.categories[check.Category] = true
+		}
+	}
+	if len(selection.categories) == 0 {
 		// Name the cause: the selection is not empty, its checks are off or
 		// belong to run and serve.
 		var causes []string
@@ -732,15 +776,18 @@ func collectionCategories(cat *catalog.Catalog, cfg *Config) (map[health.Categor
 			causes = append(causes, fmt.Sprintf("experimental checks not enabled: %s; enable them under experimental in the config",
 				strings.Join(notEnabled, ", ")))
 		}
-		if len(skipped) > 0 {
-			causes = append(causes, fmt.Sprintf("collect does not read DCGM health: %s; use run or serve", strings.Join(skipped, ", ")))
+		if len(selection.dcgmHealth) > 0 {
+			causes = append(causes, fmt.Sprintf("collect does not read DCGM health: %s; use run or serve", strings.Join(selection.dcgmHealth, ", ")))
+		}
+		if len(selection.active) > 0 {
+			causes = append(causes, selection.activeNotice())
 		}
 		if len(causes) > 0 {
-			return nil, nil, fmt.Errorf("config selects no checks to collect (%s)", strings.Join(causes, "; "))
+			return selection, fmt.Errorf("config selects no checks to collect (%s)", strings.Join(causes, "; "))
 		}
-		return nil, nil, fmt.Errorf("config selects no checks to collect")
+		return selection, fmt.Errorf("config selects no checks to collect")
 	}
-	return wanted, skipped, nil
+	return selection, nil
 }
 
 func collectionSensors(sensors []toolkit.Sensor, categories map[health.Category]bool) ([]toolkit.Sensor, error) {
@@ -766,14 +813,19 @@ func collectionSensors(sensors []toolkit.Sensor, categories map[health.Category]
 // attributing each sensor's observations to "toolkit.<sensor>", or to the
 // source of a provisional or source-level entity key. Host-wide measurements
 // target nodeID.
-func collectionOutput(collectionID, nodeID string, groups []toolkit.SensorMeasurements) (*observation.ObservationBatch, error) {
+func (s rawCollection) collectionOutput(collectionID, nodeID string, groups []toolkit.SensorMeasurements) (*observation.ObservationBatch, error) {
 	batch := &observation.ObservationBatch{CollectionId: collectionID}
 	for _, group := range groups {
 		exported, err := observations.FromMeasurements(group.Sensor, nodeID, group.CollectedAt, group.Measurements...)
 		if err != nil {
 			return nil, fmt.Errorf("%s sensor: %w", group.Sensor, err)
 		}
-		batch.Observations = append(batch.Observations, exported...)
+		// A mixed adapter can export a zero value or a missing-input error for an unrequested field.
+		for _, o := range exported {
+			if !s.activeOnly[o.GetSignalId()] {
+				batch.Observations = append(batch.Observations, o)
+			}
+		}
 	}
 	return batch, observation.ValidateBatch(batch)
 }

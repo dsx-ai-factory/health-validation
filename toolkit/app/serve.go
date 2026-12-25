@@ -86,6 +86,9 @@ func (a *App) serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	// serve keeps one DCGM source for the life of the process, so an embedded
+	// engine would run indefinitely; dcgm_mode cannot turn it on here.
+	a.allowEmbeddedDCGM(false, stderr)
 	if *requestTimeout <= collectionTimeout(cfg) {
 		return fail(fmt.Errorf("--request-timeout must exceed collection_timeout_seconds (%s)", collectionTimeout(cfg)))
 	}
@@ -197,6 +200,7 @@ func (agent *verdictAgent) request(req *healthv1.EvaluateRequest) (evaluationReq
 	if req == nil {
 		return request, status.Error(codes.InvalidArgument, "evaluate request is required")
 	}
+	request.includeActive = req.GetIncludeActive()
 	if req.NodeId != nil {
 		nodeID := strings.TrimSpace(req.GetNodeId())
 		if nodeID == "" {
@@ -372,7 +376,8 @@ func (agent *verdictAgent) afterResponse(_ context.Context, _ *healthv1.Evaluate
 		slog.Warn("metrics publishing skipped", "error", err)
 		return
 	}
-	publishMetrics(agent.cfg.Metrics, verdict, verdict.NodeID)
+	dcgmMode, _ := agent.app.dcgmSessionInfo()
+	publishMetrics(agent.cfg.Metrics, verdict, verdict.NodeID, dcgmMode)
 }
 
 func (agent *verdictAgent) setTracker(tracker *collect.CallTracker) {

@@ -4,6 +4,98 @@
 
 InfiniBand covers InfiniBand network health: port state, error rates, and link integrity.
 
+## InfiniBand Fabric Bandwidth per GPU
+
+`ib_fabric_bandwidth_per_gpu`
+
+Sums the negotiated rates of unique active east/west physical ports and divides by the local GPU count. Reports CRITICAL when the average falls below the minimum, which defaults to the value for the detected GPU architecture.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_active_gbps`</nobr>, <nobr>`fabric_gpu_count`</nobr>, <nobr>`fabric_active_gbps_per_gpu`</nobr>, <nobr>`fabric_down_ports`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`min_fabric_gbps_per_gpu`</nobr> | B200: 400, B300: 800, GB200: 400, GB300: 800, VR: 1600 | Gb/s | <nobr>`DEFAULT`</nobr> | Minimum aggregate active east/west bandwidth per GPU. A nonnegative configuration override replaces the architecture default. |
+
+**Rules**
+
+- **CRITICAL** when `fabric_active_gbps_per_gpu < min_fabric_gbps_per_gpu`
+  - Message: Active east/west bandwidth is $\{fabric_active_gbps_per_gpu\} Gb/s per GPU ($\{fabric_active_gbps\} Gb/s over $\{fabric_gpu_count\} GPUs), below the minimum of $\{min_fabric_gbps_per_gpu\} Gb/s per GPU. Down ports: $\{fabric_down_ports\}. Restore down ports, check for links that trained below their rated speed, or set min_fabric_gbps_per_gpu if this node has lower bandwidth by design.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
+## InfiniBand Fabric Link Layer
+
+`ib_fabric_link_layer`
+
+Reports CRITICAL if the east/west fabric mixes InfiniBand and Ethernet or has no identified ports. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_link_layers`</nobr>, <nobr>`fabric_port_link_layers`</nobr>, <nobr>`fabric_excluded_devices`</nobr> |
+
+**Rules**
+
+- **CRITICAL** when `size(fabric_ports) == 0`
+  - Message: No east/west fabric was identified. Networking devices were excluded with the following reasons: $\{fabric_excluded_devices\}. If this node is not expected to have an east/west fabric, add ib_fabric_ports, ib_fabric_link_layer and ib_fabric_bandwidth_per_gpu to disabled_checks.
+- **CRITICAL** when `size(fabric_link_layers) > 1`
+  - Message: More than one link layer is observed on east/west ports ($\{fabric_link_layers\}): $\{fabric_port_link_layers\}. Check the link type configuration of these ports.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
+## InfiniBand Fabric Ports
+
+`ib_fabric_ports`
+
+Requires at least one east/west port and checks that every non-excluded port is ACTIVE with its physical link up. Reports UNKNOWN, not CRITICAL, when the RDMA ports could not be read at all.
+
+| Property | Value |
+|---|---|
+| Provenance | <nobr>`nvidia`</nobr> |
+| Condition scope | <nobr>`CLUSTER`</nobr> |
+| Execution class | <nobr>`PASSIVE`</nobr> |
+| Scheduling cadence | <nobr>`CONTINUOUS`</nobr> |
+| Maturity | <nobr>`stable`</nobr> |
+| Execution contexts | <nobr>`OPERATOR_INFRA`</nobr>, <nobr>`TENANT_GUEST`</nobr> |
+| Architectures | <nobr>`B200`</nobr>, <nobr>`B300`</nobr>, <nobr>`GB200`</nobr>, <nobr>`GB300`</nobr>, <nobr>`VR`</nobr> |
+| Required signals | <nobr>`fabric_ports`</nobr>, <nobr>`fabric_active_ports`</nobr>, <nobr>`fabric_down_ports`</nobr>, <nobr>`fabric_excluded_devices`</nobr>, <nobr>`fabric_vf_parents`</nobr>, <nobr>`fabric_port_states`</nobr>, <nobr>`fabric_port_physical_states`</nobr> |
+
+**Thresholds**
+
+| Name | Value | Unit | Category | Description |
+|---|---|---|---|---|
+| <nobr>`excluded_ports`</nobr> | [] |  | <nobr>`DEFAULT`</nobr> | East/west ports this check does not fail when down, each as fabric_down_ports names it: "&lt;device>/&lt;port>" for InfiniBand ("mlx5_3/1"), "&lt;device>/&lt;phys_port_name>" for Ethernet ("mlx5_3/p0"). Empty by default. For a rail that is deliberately down on every node that reads the config. It affects this check only: a down port adds no bandwidth to ib_fabric_bandwidth_per_gpu whether or not it is listed, and a listed port that is up still counts. A misspelled entry excludes nothing. |
+
+**Rules**
+
+- **CRITICAL** when `size(fabric_ports) == 0`
+  - Message: No east/west fabric was identified. Networking devices were excluded with the following reasons: $\{fabric_excluded_devices\}. If this node is not expected to have an east/west fabric, add ib_fabric_ports, ib_fabric_link_layer and ib_fabric_bandwidth_per_gpu to disabled_checks.
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && !(p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp"))`
+  - Message: At least one east/west port does not have its physical link up; physical states: $\{fabric_port_physical_states\}. Check that the port is enabled and connected.
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"])`
+  - Message: At least one east/west port has its link up but is in INIT or ARMED instead of ACTIVE; port states: $\{fabric_port_states\}. This can indicate a problem with the subnet manager.
+- **CRITICAL** when `fabric_down_ports.exists(p, !(p in excluded_ports) && p in fabric_port_physical_states && fabric_port_physical_states[p] == "LinkUp" && !(p in fabric_port_states && fabric_port_states[p] in ["INIT", "ARMED"]))`
+  - Message: At least one east/west port has its physical link up but is neither ACTIVE nor waiting for a subnet manager; port states: $\{fabric_port_states\}. Check the port and driver state on the host.
+
+**Recommended action:** operational state `drain`; remediation `service_required`
+
 ## InfiniBand Port State
 
 `ib_port_state`
