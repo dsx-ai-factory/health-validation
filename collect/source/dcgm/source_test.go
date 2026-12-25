@@ -25,6 +25,7 @@ var (
 
 type fakeNative struct {
 	healthEnumerationErr   error
+	hostengineErr          error
 	uuidErr                error
 	inventoryErr           error
 	enumerationErr         error
@@ -38,11 +39,13 @@ type fakeNative struct {
 	inventory              map[uint]*observation.GPUDevice
 	inventoryEntries       map[uint]*observation.GPUInventoryEntry
 	releaseRead            chan struct{}
+	hostengineBuildInfo    string
 	healthIndices          []uint
 	gpuIndices             []uint
 	healthEnumerationCalls atomic.Int32
 	enumerationCalls       atomic.Int32
 	cleanupCalls           atomic.Int32
+	hostengineCalls        atomic.Int32
 	initCalls              atomic.Int32
 	inventoryCalls         atomic.Int32
 	uuidCalls              atomic.Int32
@@ -91,6 +94,11 @@ func (native *fakeNative) HealthGPUIndices() ([]uint, error) {
 		return slices.Clone(native.healthIndices), nil
 	}
 	return []uint{0}, nil
+}
+
+func (native *fakeNative) HostengineBuildInfo() (string, error) {
+	native.hostengineCalls.Add(1)
+	return native.hostengineBuildInfo, native.hostengineErr
 }
 
 func (native *fakeNative) ReadGPUUUIDs(gpuIndices []uint) (map[uint]GPUIdentityEntry, error) {

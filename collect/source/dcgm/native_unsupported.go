@@ -41,6 +41,10 @@ func (unsupportedNative) WatchHealth(uint64, *uint) (healthWatch, error) {
 	return nil, unsupportedError()
 }
 
+func (unsupportedNative) HostengineBuildInfo() (string, error) {
+	return "", unsupportedError()
+}
+
 func unsupportedError() error {
 	return &dcgmError{
 		category: observation.CollectionErrorCategoryUnsupported,

@@ -56,6 +56,12 @@ const (
 	// grace period, and for which it found no fault, so an empty report is not
 	// read as a PASS.
 	ResultInsufficientHistory int64 = -1
+
+	// ResultUnevaluated is not a DCGM result either. An adapter sets it for a
+	// system the hostengine accepts a watch for without evaluating it, because
+	// the hostengine predates the system (see [Unevaluated]), and for which it
+	// found no fault, so an empty report is not read as a PASS.
+	ResultUnevaluated int64 = -2
 )
 
 // System is one DCGM health system.

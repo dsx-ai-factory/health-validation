@@ -711,6 +711,68 @@ func TestDCGMHealthWarmedUpOrUnknownHistoryIsAPass(t *testing.T) {
 	}
 }
 
+// hostengineReport is a report of one GPU read from a hostengine of version.
+func hostengineReport(version string, entity *observation.DCGMHealthEntityResult) *observation.Observation {
+	r := report(gpuGroup(entity))
+	r.HostengineVersion = version
+	return reportObservation(r)
+}
+
+// A hostengine older than DCGM 4.5.0 accepts the driver watch without
+// evaluating it, so there a driver system with no incident is not a PASS. The
+// other systems still are, a version that cannot be read keeps the PASS, and a
+// reported fault still wins.
+func TestDCGMHealthDriverOnOldHostengineIsNotAPass(t *testing.T) {
+	clean := gpuEntity("GPU-A", "0000:19:00.0")
+	old := build(t, hostengineReport("4.4.2", clean))[0]
+	values := signalValues(old)
+	if values[dcgmhealth.SignalDriverResult] != dcgmhealth.ResultUnevaluated {
+		t.Errorf("driver result = %v, want unevaluated", values[dcgmhealth.SignalDriverResult])
+	}
+	if text, _ := values[dcgmhealth.SignalDriverIncidents].(string); !strings.Contains(text, "DCGM 4.4.2") {
+		t.Errorf("driver incidents = %q, want the hostengine version", text)
+	}
+	if values[dcgmhealth.SignalMemoryResult] != dcgmhealth.ResultPass || len(old.Errors()) != 0 {
+		t.Errorf("memory result = %v and errors = %v, want PASS and none", values[dcgmhealth.SignalMemoryResult], old.Errors())
+	}
+	for _, version := range []string{"4.5.0", "4.10.0", "", "unknown"} {
+		if v := signalValues(build(t, hostengineReport(version, clean))[0])[dcgmhealth.SignalDriverResult]; v != dcgmhealth.ResultPass {
+			t.Errorf("hostengine %q: driver result = %v, want PASS", version, v)
+		}
+	}
+	faulted := gpuEntity("GPU-A", "0000:19:00.0", withCode(incident(healthsignals.SystemDriver, observation.DCGMHealthResultFail, "reboot requested"), 126))
+	if v := signalValues(build(t, hostengineReport("4.4.2", faulted))[0])[dcgmhealth.SignalDriverResult]; v != dcgmhealth.ResultFail {
+		t.Errorf("driver result with a FAIL = %v, want the reported FAIL", v)
+	}
+}
+
+// End to end, the driver recovery checks on an old hostengine report INFO
+// without a drain instead of PASS, and the other checks are unaffected.
+func TestDCGMHealthDriverOnOldHostengineEvaluatesToInfo(t *testing.T) {
+	nv, err := catalog.New(catalog.WithArchitecture("GB200"), catalog.WithExecutionContext(health.OperatorInfra), catalog.WithAllExperimentalChecks()).
+		EvaluateAll(build(t, hostengineReport("4.4.2", gpuEntity("GPU-A", "0000:19:00.0")))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := 0
+	for _, v := range nv.CheckResults {
+		switch {
+		case strings.HasPrefix(v.CheckID, "dcgm_health_gpu_recovery_"):
+			recovery++
+			if v.Severity != health.Info || v.RecommendedAction.OperationalState == health.OperationalDrain {
+				t.Errorf("%s = %v with %v, want INFO without a drain", v.CheckID, v.Severity, v.RecommendedAction.OperationalState)
+			}
+		case v.CheckID == "dcgm_health_row_remap_failure" || v.CheckID == "dcgm_health_unknown_gpu":
+			if v.Severity != health.Pass {
+				t.Errorf("%s = %v, want PASS", v.CheckID, v.Severity)
+			}
+		}
+	}
+	if recovery != 5 {
+		t.Errorf("driver recovery results = %d, want 5", recovery)
+	}
+}
+
 // A group DCGM may have cut off at its incident limit cannot show a system
 // healthy by having no incident, but a fault that did come back still counts.
 func TestDCGMHealthTruncatedGroupIsNotAPass(t *testing.T) {
