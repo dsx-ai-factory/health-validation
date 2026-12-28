@@ -541,7 +541,7 @@ func TestEthernetFabricUsesPhysicalNetdevs(t *testing.T) {
 			}
 			check(m, "ib_fabric_ports", health.Critical)
 			check(m, "ib_fabric_bandwidth_per_gpu", health.Pass)
-			// One fabric_excluded_ports entry covers the rail with and without its GID.
+			// One excluded_ports entry covers the rail with and without its GID.
 			excluded := func() {
 				t.Helper()
 				check(collectInfiniBandFabric(t, runnable, fsys, func() (int64, error) { return 1, nil }, "parent/p1"), "ib_fabric_ports", health.Pass)

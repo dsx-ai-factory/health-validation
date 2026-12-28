@@ -888,10 +888,10 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
-func TestInfiniBandFabricExcludedPortsConfig(t *testing.T) {
-	cfg := mustLoadConfig(t, writeConfig(t, "infiniband:\n  fabric_excluded_ports:\n    - mlx5_6/p0\n"))
-	if got := cfg.InfiniBand.FabricExcludedPorts; !slices.Equal(got, []string{"mlx5_6/p0"}) {
-		t.Errorf("fabric_excluded_ports = %v, want [mlx5_6/p0]", got)
+func TestInfiniBandExcludedPortsConfig(t *testing.T) {
+	cfg := mustLoadConfig(t, writeConfig(t, "infiniband:\n  excluded_ports:\n    - mlx5_6/p0\n"))
+	if got := cfg.InfiniBand.ExcludedPorts; !slices.Equal(got, []string{"mlx5_6/p0"}) {
+		t.Errorf("excluded_ports = %v, want [mlx5_6/p0]", got)
 	}
 }
 

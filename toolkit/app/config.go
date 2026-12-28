@@ -109,16 +109,16 @@ type MetricsConfig struct {
 	Enabled            bool              `yaml:"enabled"`
 }
 
-// InfiniBandConfig sets how the east/west fabric is assembled for the
-// ib_fabric_* checks. A port named in FabricExcludedPorts is left out of the
-// fabric whatever its state, by the label the fabric signals give it:
+// InfiniBandConfig names ports that collection ignores whatever their state,
+// so neither ib_port_state nor the ib_fabric_* checks see them:
 //
 //	infiniband:
-//	  fabric_excluded_ports:
-//	    - mlx5_3/1    # InfiniBand: <device>/<port>
-//	    - mlx5_6/p0   # Ethernet: <device>/<phys_port_name>
+//	  excluded_ports:
+//	    - mlx5_5      # every port on the device
+//	    - mlx5_3/1    # <device>/<port>
+//	    - mlx5_6/p0   # Ethernet fabric uplink: <device>/<phys_port_name>
 type InfiniBandConfig struct {
-	FabricExcludedPorts []string `yaml:"fabric_excluded_ports"`
+	ExcludedPorts []string `yaml:"excluded_ports"`
 }
 
 // DCGMHealthConfig sets how DCGM samples health for the dcgm_health_* checks.

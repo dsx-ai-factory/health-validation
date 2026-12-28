@@ -6,6 +6,7 @@ package collectadapters
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/catalog/infiniband"
@@ -20,9 +21,9 @@ const linkFlapSinceUnknown = "boot"
 // CLI's link-flap measurement and the port measurements from the collect
 // sysfs port sensor, and from those plus each device's identity the node's
 // fabric measurement, whose per-GPU average divides by gpuCount (nil fails
-// that average alone). A port named in fabricExcludedPorts is left out of the
-// fabric measurement whatever its state.
-func InfiniBand(gpuCount GPUCounter, fabricExcludedPorts ...string) *infiniBandAdapter {
+// that average alone). A port named in excludedPorts, by its label or its
+// bare device name, gets no port measurement and is left out of the fabric.
+func InfiniBand(gpuCount GPUCounter, excludedPorts ...string) *infiniBandAdapter {
 	a := newDomainAdapter(health.InfiniBand, erroredInfiniBand)
 	for signal, fields := range fabricFeeds {
 		a.feeds[signal] = append(a.feeds[signal], fields...)
@@ -30,20 +31,32 @@ func InfiniBand(gpuCount GPUCounter, fabricExcludedPorts ...string) *infiniBandA
 	a.complete = func(measurements []health.Measurement) []health.Measurement {
 		return completePorts(completeLinkFlap(measurements))
 	}
-	return &infiniBandAdapter{domainAdapter: a, gpuCount: gpuCount, fabricExcludedPorts: fabricExcludedPorts}
+	return &infiniBandAdapter{domainAdapter: a, gpuCount: gpuCount, excludedPorts: excludedPorts}
 }
 
 type infiniBandAdapter struct {
 	*domainAdapter
-	gpuCount            GPUCounter
-	fabricExcludedPorts []string
+	gpuCount      GPUCounter
+	excludedPorts []string
 }
 
 // Build adds the fabric measurement, which the converter cannot build: it
 // joins every port with its device's identity, which no port field carries.
 func (a *infiniBandAdapter) Build(obs []*observation.Observation) []health.Measurement {
 	measurements := a.domainAdapter.Build(obs)
-	return append(measurements, buildFabric(measurements, obs, a.gpuCount, a.fabricExcludedPorts))
+	fabric := buildFabric(measurements, obs, a.gpuCount, a.excludedPorts)
+	measurements = slices.DeleteFunc(measurements, func(m health.Measurement) bool {
+		port, ok := m.(infiniband.PortMeasurement)
+		return ok && port.Device != "" && portExcluded(a.excludedPorts, port.EntityID())
+	})
+	return append(measurements, fabric)
+}
+
+// portExcluded reports whether excluded names label ("<device>/<port>") or
+// its device.
+func portExcluded(excluded []string, label string) bool {
+	device, _, _ := strings.Cut(label, "/")
+	return slices.Contains(excluded, label) || slices.Contains(excluded, device)
 }
 
 // erroredInfiniBand fails every measurement type of the category, so a

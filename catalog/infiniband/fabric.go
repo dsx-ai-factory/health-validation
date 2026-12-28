@@ -65,7 +65,7 @@ func FabricLinkLayer() health.CheckDefinition {
 // ACTIVE with its link up, and a node with NVIDIA RDMA devices but no
 // east/west port, so a misclassified node fails rather than passing on an
 // empty set. The expected set is the set present, less any port
-// the config's infiniband.fabric_excluded_ports drops. A port whose state could not be read reports
+// the config's infiniband.excluded_ports drops. A port whose state could not be read reports
 // UNKNOWN, never down. It reads no rate, so an unreadable one leaves it
 // evaluating.
 func FabricPorts() health.CheckDefinition {

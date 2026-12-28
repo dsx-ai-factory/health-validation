@@ -164,6 +164,12 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 	ports := make(map[string]physicalPort)
 	aliases := make(map[string]string)
 	for _, device := range names {
+		// An excluded device is ignored whatever its state, unreadable included.
+		fail := func(err error) {
+			if !slices.Contains(excludedPorts, device) {
+				fabric.AddError(err, identityDerived...)
+			}
+		}
 		id := devices[device]
 		if id == nil {
 			id = &deviceIdentity{err: errors.New("hca_type was not collected")}
@@ -177,14 +183,14 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		role, reason := infiniband.ClassifyDevice(id.boardID, id.hcaType)
 		if role == infiniband.RoleVirtualFunction {
 			if inventoryErr == nil {
-				fabric.AddError(fmt.Errorf("device %s is a virtual function, and the sensor reported no physical port for it", device), identityDerived...)
+				fail(fmt.Errorf("device %s is a virtual function, and the sensor reported no physical port for it", device))
 			}
 			continue
 		}
 		if role == infiniband.RoleBoardUnknown && id.boardErr != nil {
 			// The PSID was not read, so the board may be east/west. An
 			// empty PSID is excluded below.
-			fabric.AddError(fmt.Errorf("device %s: PSID unreadable, so its role cannot be determined: %w", device, id.boardErr), identityDerived...)
+			fail(fmt.Errorf("device %s: PSID unreadable, so its role cannot be determined: %w", device, id.boardErr))
 			continue
 		}
 		if role != infiniband.RoleEastWest {
@@ -195,12 +201,12 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 			continue
 		}
 		if id.physicalDevice.GetCollectionError() != nil {
-			fabric.AddError(fmt.Errorf("device %s: %s", device, describeOutcome(id.physicalDevice)), identityDerived...)
+			fail(fmt.Errorf("device %s: %s", device, describeOutcome(id.physicalDevice)))
 			continue
 		}
 		ethernet := id.physicalDevice.GetValue().GetEthernetUplinks()
 		if len(id.physicalPorts) == 0 && len(ethernet.GetPorts()) == 0 {
-			fabric.AddError(fmt.Errorf("east/west device %s: no physical port was reported", device), identityDerived...)
+			fail(fmt.Errorf("east/west device %s: no physical port was reported", device))
 			continue
 		}
 		// The first RDMA name to expose a port labels it; names are sorted,
@@ -222,17 +228,17 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		for _, number := range slices.Sorted(maps.Keys(id.physicalPorts)) {
 			member := id.physicalPorts[number]
 			if member.GetValue() == nil {
-				fabric.AddError(fmt.Errorf("port %s/%d: cannot identify its physical port: %s", device, number, describeOutcome(member)), identityDerived...)
+				fail(fmt.Errorf("port %s/%d: cannot identify its physical port: %s", device, number, describeOutcome(member)))
 				continue
 			}
 			address, err := observation.CanonicalPCIAddress(member.GetValue().GetStringValue())
 			if err != nil {
-				fabric.AddError(fmt.Errorf("port %s/%d: cannot identify its physical port: %w", device, number, err), identityDerived...)
+				fail(fmt.Errorf("port %s/%d: cannot identify its physical port: %w", device, number, err))
 				continue
 			}
 			port, measured := byDevice[device][number]
 			if !measured {
-				fabric.AddError(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number), identityDerived...)
+				fail(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number))
 				continue
 			}
 			record(fmt.Sprintf("pci/%s/%d", address, number), port.EntityID(), port)
@@ -242,33 +248,33 @@ func buildFabric(measurements []health.Measurement, obs []*observation.Observati
 		}
 		for _, uplink := range ethernet.GetPorts() {
 			if uplink.GetPhysPortName() == "" || uplink.GetNetdev() == "" {
-				fabric.AddError(fmt.Errorf("physical Ethernet port on %s lacks a port or netdev name", device), identityDerived...)
+				fail(fmt.Errorf("physical Ethernet port on %s lacks a port or netdev name", device))
 				continue
 			}
 			address, err := observation.CanonicalPCIAddress(uplink.GetPciAddress())
 			if err != nil {
-				fabric.AddError(fmt.Errorf("device %s uplink %s: cannot identify its physical port: %w", device, uplink.GetNetdev(), err), identityDerived...)
+				fail(fmt.Errorf("device %s uplink %s: cannot identify its physical port: %w", device, uplink.GetNetdev(), err))
 				continue
 			}
 			port := ethernetPort(uplink)
 			if number := uplink.GetRdmaPort(); number != 0 {
 				measured, ok := byDevice[device][int64(number)]
 				if !ok {
-					fabric.AddError(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number), identityDerived...)
+					fail(fmt.Errorf("port %s/%d: its state and rate were not collected", device, number))
 					continue
 				}
 				port = measured
 			}
 			// A GID mapping can come and go, so the RDMA port number is not
-			// part of the label an operator names in fabric_excluded_ports.
+			// part of the label an operator names in excluded_ports.
 			record("ethernet/"+address+"/"+uplink.GetPhysPortName(), device+"/"+uplink.GetPhysPortName(), port)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(ports)) {
 		p := ports[key]
 		delete(aliases, p.device)
-		if slices.ContainsFunc(p.labels, func(l string) bool { return slices.Contains(excludedPorts, l) }) {
-			fabric.ExcludedDevices[p.label] = "listed in infiniband.fabric_excluded_ports"
+		if slices.ContainsFunc(p.labels, func(l string) bool { return portExcluded(excludedPorts, l) }) {
+			fabric.ExcludedDevices[p.label] = "listed in infiniband.excluded_ports"
 			continue
 		}
 		hcaTypes[p.hcaType] = true

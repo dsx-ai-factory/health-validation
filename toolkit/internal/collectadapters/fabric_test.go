@@ -79,8 +79,14 @@ func TestFabricExcludesListedPorts(t *testing.T) {
 		deviceIdentityObservations("mlx5_0", "MT_0000000838", "MT4129", "0000:17:00.0"), portObservations("mlx5_0", 1, "InfiniBand", 400),
 		deviceIdentityObservations("mlx5_1", "MT_0000000838", "MT4129", "0000:17:00.1"), downPortObservations("mlx5_1", 1, "InfiniBand", 400),
 		deviceIdentityObservations("mlx5_2", "DEL0000000042", "MT4133", "0000:01:02.0"), portObservations("mlx5_2", 1, "Ethernet", 200),
+		// An excluded device's unreadable PSID does not fail the fabric.
+		[]*observation.Observation{deviceObservation(ibsignals.BoardID, "mlx5_9", nil), deviceObservation(ibsignals.HCAType, "mlx5_9", stringValue("MT4129"))},
 	)
-	fabric := oneOf[infiniband.FabricMeasurement](t, InfiniBand(fourGPUs, "mlx5_1/1", "mlx5_2/1", "mlx5_9").Build(obs))
+	measurements := InfiniBand(fourGPUs, "mlx5_1/1", "mlx5_2", "mlx5_9").Build(obs)
+	if port := oneOf[infiniband.PortMeasurement](t, measurements); port.Device != "mlx5_0" {
+		t.Errorf("port measurement for %s, want only mlx5_0", port.EntityID())
+	}
+	fabric := oneOf[infiniband.FabricMeasurement](t, measurements)
 	if len(fabric.Errors()) != 0 {
 		t.Fatalf("errors = %v", fabric.Errors())
 	}

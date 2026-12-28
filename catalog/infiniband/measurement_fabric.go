@@ -34,8 +34,8 @@ const (
 	SignalFabricPortRatesGbps      = "fabric_port_rates_gbps"
 	// SignalFabricPortBoardIDs reports board IDs when the source supplies them.
 	SignalFabricPortBoardIDs = "fabric_port_board_ids"
-	// SignalFabricExcludedDevices maps each NVIDIA RDMA device left out of
-	// the east/west set to the reason.
+	// SignalFabricExcludedDevices maps each NVIDIA RDMA device, or port the
+	// config excludes, left out of the east/west set to the reason.
 	SignalFabricExcludedDevices = "fabric_excluded_devices"
 	// SignalFabricVFParents maps resolved RDMA VFs to their parent PCI address.
 	SignalFabricVFParents = "fabric_vf_parents"
