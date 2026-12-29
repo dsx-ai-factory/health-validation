@@ -117,12 +117,16 @@ func (r *Reader) ReadKernelBootRange(ctx context.Context, from, to *int64, each 
 
 // cursorFields are the fields of a journal cursor as journald writes it,
 // s=SEQNUM_ID;i=SEQNUM;b=BOOT_ID;m=MONOTONIC;t=REALTIME;x=XOR_HASH, mapped to
-// their most hexadecimal digits. The two IDs are 128-bit and always have 32.
+// their most hexadecimal digits. The two IDs are 128-bit and always have 32;
+// journald writes the four numbers without leading zeros.
 var cursorFields = map[byte]int{'s': 32, 'i': 16, 'b': 32, 'm': 16, 't': 16, 'x': 16}
 
 // ValidateCursor accepts only a cursor in the form journalctl writes, each of
 // its six fields once in lowercase hexadecimal. journalctl reads a cursor it
-// cannot place from the nearest entry, so a typo would otherwise pass.
+// cannot place from the nearest entry, so a typo would otherwise pass. A
+// zero-padded number is rejected too: journalctl places it on the same entry
+// but writes that entry's cursor unpadded, so the two would not compare equal
+// and the cursor's own entry would be read again.
 func ValidateCursor(cursor string) error {
 	_, err := parseCursor(cursor)
 	return err
@@ -142,6 +146,7 @@ func parseCursor(cursor string) (map[byte]string, error) {
 		}
 		width, known := cursorFields[key[0]]
 		if !known || value == "" || len(value) > width || (width == 32 && len(value) != width) ||
+			(width != 32 && len(value) > 1 && value[0] == '0') ||
 			strings.Trim(value, "0123456789abcdef") != "" {
 			return invalid()
 		}
@@ -211,14 +216,21 @@ func (r *Reader) probe(ctx context.Context) error {
 }
 
 func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(Entry) error, allowNoEntriesExit bool) (int, error) {
-	lines := &lineWriter{each: each}
+	// A callback that returns ErrStop has all it needs, so journalctl is
+	// stopped rather than left to write out the rest of the boot.
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	lines := &lineWriter{each: each, stop: stop}
 	stderr := &prefixWriter{max: maxStderr}
-	runErr := r.run(ctx, args, lines, stderr)
+	runErr := r.run(runCtx, args, lines, stderr)
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("journalctl: %w", err)
 	}
 	if lines.err != nil && !errors.Is(lines.err, ErrStop) {
 		return 0, lines.err
+	}
+	if errors.Is(lines.err, ErrStop) && stopResult(runErr) {
+		runErr = nil
 	}
 	// Some journalctl versions return exit 1 for an empty time window.
 	var exitErr *exec.ExitError
@@ -240,6 +252,17 @@ func (r *Reader) readKernelBoot(ctx context.Context, args []string, each func(En
 	return lines.entries, nil
 }
 
+// stopResult reports whether err is how journalctl ends when its read is
+// stopped: killed by the cancelled context, or the context error itself.
+// Any other failure is still returned.
+func stopResult(err error) bool {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return !exitErr.Exited()
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrWaitDelay)
+}
+
 func runJournalctl(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, "journalctl", args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -256,6 +279,7 @@ func runJournalctl(ctx context.Context, args []string, stdout, stderr io.Writer)
 type lineWriter struct {
 	err     error
 	each    func(Entry) error
+	stop    func()
 	pending []byte
 	entries int
 }
@@ -302,6 +326,9 @@ func (w *lineWriter) line() {
 	}
 	w.entries++
 	w.err = w.each(entry)
+	if errors.Is(w.err, ErrStop) && w.stop != nil {
+		w.stop()
+	}
 }
 
 func decode(line []byte) (Entry, error) {
