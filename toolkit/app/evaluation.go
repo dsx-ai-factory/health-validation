@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/dsx-ai-factory/health-validation/catalog"
 	"github.com/dsx-ai-factory/health-validation/catalog/health"
 	"github.com/dsx-ai-factory/health-validation/collect"
+	xidsignals "github.com/dsx-ai-factory/health-validation/collect/signals/xid"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
+	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectbridge"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/gpuinventory"
 )
 
@@ -22,6 +25,7 @@ type evaluationRequest struct {
 	xidClaim         *boundedXidClaim
 	Cadence          *health.SchedulingCadence
 	NodeID           string
+	xidCursor        string
 	ExecutionContext health.ExecutionContext
 	audit            bool
 	includeActive    bool
@@ -30,6 +34,47 @@ type evaluationRequest struct {
 type boundedXidClaim struct {
 	sensor collect.Sensor
 	index  int
+}
+
+// cursorXidSource is an Xid source that can read from a journal cursor.
+type cursorXidSource interface {
+	WithCursor(cursor string, to *time.Time) (collect.Sensor, error)
+}
+
+// claimedXidSource returns the caller sensor that supplies the Xid signals and
+// its index, or -1 when the built-in journal sensor does. A valid claim includes
+// the whole family, including the scan marker.
+func (a *App) claimedXidSource() (collect.Sensor, int) {
+	for i, source := range a.collectSources {
+		if slices.Contains(source.claims, xidsignals.ScanWindow.ID()) {
+			return source.sensor, i
+		}
+	}
+	return nil, -1
+}
+
+// resultXidCursor returns where this request's Xid scan ended, or the cursor
+// passed in when there is none. The scan must have been accepted: one that
+// finishes as its deadline expires is discarded, and its cursor would move a
+// consumer past entries that were never evaluated.
+func (a *App) resultXidCursor(request evaluationRequest, sensors []toolkit.Sensor) string {
+	accepted := slices.ContainsFunc(sensors, func(s toolkit.Sensor) bool {
+		bridged, ok := s.(*collectbridge.Sensor)
+		return ok && bridged.Accepted(xidsignals.ScanWindow.ID())
+	})
+	if !accepted {
+		return request.xidCursor
+	}
+	source, claim := a.claimedXidSource()
+	if claim < 0 {
+		source = request.xidJournal
+	}
+	if reporter, ok := source.(interface{ JournalCursor() string }); ok && !isNilCollectInput(source) {
+		if cursor := reporter.JournalCursor(); cursor != "" {
+			return cursor
+		}
+	}
+	return request.xidCursor
 }
 
 // evaluateOnce owns only per-request state. Its caller owns backend and source
@@ -53,6 +98,7 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 		slog.Warn("architecture discovery failed", "err", discoveryErr)
 		verdict := discoveryFailureVerdict(discoveryErr, errors.Is(inventory.Cause(cycle), gpuinventory.ErrSourceBusy))
 		verdict.NodeID = request.NodeID
+		verdict.XidCursor = request.xidCursor
 		return verdict, nil
 	}
 	warnUnknownArchitecture(slog.Default(), arch, snapshot)
@@ -101,5 +147,6 @@ func (a *App) evaluateOnce(ctx context.Context, cfg *Config, request evaluationR
 	mode, refusal := a.dcgmSessionInfo()
 	annotateDCGMMode(&verdict, cat, mode, refusal, a.collectSources)
 	verdict.NodeID = request.NodeID
+	verdict.XidCursor = collectionApp.resultXidCursor(request, sensors)
 	return verdict, nil
 }

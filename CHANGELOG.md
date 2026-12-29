@@ -65,6 +65,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Features
 
+- Read only the Xids logged since the last call. Every verdict can carry
+  `xid_cursor`, the journal cursor of the last kernel entry read; pass it back
+  with `run --xid-cursor`, or as `xid_cursor` in a verdict API request, and the
+  next read starts after it. The cursor replaces `xid_from` and works with
+  `xid_to`. A server built before this change ignores the gRPC field, so upgrade
+  servers before gRPC clients. A `WithCollect` sensor that supplies the Xid
+  signals accepts cursors by implementing
+  `WithCursor(cursor string, to *time.Time) (collect.Sensor, error)`. Verdict
+  schema 0.9. ([#479](https://github.com/dsx-ai-factory/health-validation/pull/479), [#208](https://github.com/dsx-ai-factory/health-validation/issues/208))
+
 - The `ib_fabric_ports`, `ib_fabric_link_layer`, and
   `ib_fabric_bandwidth_per_gpu` checks run by default on supported platforms
   and recommend draining the node for down east/west ports, mixed link layers,

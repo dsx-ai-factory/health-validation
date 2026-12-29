@@ -132,6 +132,7 @@ NodeVerdict aggregates per-check verdicts into a node-level health assessment.
 | <nobr>`Timestamp`</nobr> | <nobr>`timestamp`</nobr> | <nobr>`time.Time`</nobr> |  |
 | <nobr>`NodeID`</nobr> | <nobr>`node_id`</nobr> | <nobr>`string`</nobr> | Opaque identifier for the node under test. |
 | <nobr>`TraceID`</nobr> | <nobr>`trace_id`</nobr> | <nobr>`string`</nobr> | Shared by all checks in this run; echoed on each CheckVerdict. |
+| <nobr>`XidCursor`</nobr> | <nobr>`xid_cursor`</nobr> | <nobr>`string`</nobr> | XidCursor is the journal cursor the next Xid read resumes from. Omitted when this run cannot name one, such as after a failed Xid read with no cursor passed in. |
 | <nobr>`SeverityByDomain`</nobr> | <nobr>`severity_by_domain`</nobr> | [<nobr>`map[Category]Severity`</nobr>](#severity) |  |
 | <nobr>`AffectedComponents`</nobr> | <nobr>`affected_components`</nobr> | [<nobr>`[]AffectedComponent`</nobr>](#affectedcomponent) |  |
 | <nobr>`CheckResults`</nobr> | <nobr>`check_results`</nobr> | [<nobr>`[]CheckVerdict`</nobr>](#checkverdict) |  |

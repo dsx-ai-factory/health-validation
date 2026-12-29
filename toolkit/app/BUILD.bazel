@@ -40,6 +40,7 @@ go_library(
         "//collect/signals/xid",
         "//collect/source/dcgm",
         "//collect/source/infiniband",
+        "//collect/source/journal",
         "//internal/version",
         "//proto/go/health/v1:health",
         "//toolkit",

@@ -23,6 +23,9 @@ type timeRanges struct {
 	from    *time.Time
 	to      *time.Time
 	gpuFrom map[string]time.Time
+	// cursor, when set, replaces from and gpuFrom: the scan reads the
+	// entries after it.
+	cursor string
 }
 
 // NewWithTimeRanges filters the current boot's Xid entries to the interval
@@ -105,6 +108,26 @@ func (s *sensor) WithTimeBounds(from, to *time.Time) (collect.Sensor, error) {
 	return NewWithTimeRanges(s.reader, from, to, s.ranges.gpuFrom)
 }
 
+// WithCursor returns an independent sensor sharing the reader that scans the
+// entries after cursor, a journal cursor from an earlier scan, up to to. The
+// cursor replaces this sensor's node-wide and per-GPU start times; an omitted
+// to inherits this sensor's end time. A scan that reaches an entry stamped
+// after to stops there, so the next scan resumes from the entry before it.
+func (s *sensor) WithCursor(cursor string, to *time.Time) (collect.Sensor, error) {
+	if err := journal.ValidateCursor(cursor); err != nil {
+		return nil, err
+	}
+	if to == nil {
+		to = s.ranges.to
+	}
+	next, err := NewWithTimeRanges(s.reader, nil, to, nil)
+	if err != nil {
+		return nil, err
+	}
+	next.(*sensor).ranges.cursor = cursor
+	return next, nil
+}
+
 func normalizePCIAddress(address string) string {
 	return strings.TrimSuffix(strings.ToLower(address), ".0")
 }
@@ -156,6 +179,9 @@ func (r timeRanges) bounded() bool {
 
 func (r timeRanges) description() string {
 	window := "boot"
+	if r.cursor != "" {
+		window += " after cursor"
+	}
 	if r.from != nil {
 		window += " from=" + unixSeconds(*r.from)
 	}

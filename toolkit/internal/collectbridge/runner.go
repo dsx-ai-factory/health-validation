@@ -295,9 +295,23 @@ type Sensor struct {
 	runner   *Runner
 	prepared *observation.ObservationBatch
 	binding  Binding
+	degraded atomic.Bool
 }
 
 func (s *Sensor) Name() string { return s.binding.Name }
+
+// Accepted reports whether this sensor's binding includes signalID, the bridge
+// kept a value for it and no failure, and the toolkit used the sensor's
+// measurements, so a source whose batch was discarded, failed, or timed out in
+// conversion is not taken as read. All sensors of a run share one runner, so
+// only the sensor that consumes signalID can accept it.
+func (s *Sensor) Accepted(signalID string) bool {
+	if s.degraded.Load() || !slices.Contains(s.binding.Signals, signalID) {
+		return false
+	}
+	observed := s.runner.Observe(signalID)
+	return len(observed) > 0 && !slices.ContainsFunc(observed, func(o *observation.Observation) bool { return o.GetValue() == nil })
+}
 
 // Category is the catalog category of the bound adapter's measurements.
 func (s *Sensor) Category() health.Category { return s.binding.Category }
@@ -309,4 +323,8 @@ func (s *Sensor) Measure(context.Context) ([]health.Measurement, error) {
 	return s.binding.Build(s.runner.Observe(s.binding.Signals...)), nil
 }
 
-func (s *Sensor) Errored(err error) []health.Measurement { return s.binding.Errored(err) }
+// Errored is called in place of Measure's result after a timeout or failure.
+func (s *Sensor) Errored(err error) []health.Measurement {
+	s.degraded.Store(true)
+	return s.binding.Errored(err)
+}

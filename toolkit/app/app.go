@@ -57,6 +57,7 @@ import (
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
 	xidsensor "github.com/dsx-ai-factory/health-validation/collect/sensors/xid"
 	dcgmsource "github.com/dsx-ai-factory/health-validation/collect/source/dcgm"
+	"github.com/dsx-ai-factory/health-validation/collect/source/journal"
 	"github.com/dsx-ai-factory/health-validation/internal/version"
 	"github.com/dsx-ai-factory/health-validation/toolkit"
 	"github.com/dsx-ai-factory/health-validation/toolkit/internal/collectbridge"
@@ -356,6 +357,8 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 	executionContextFlag := fs.String("execution-context", health.TenantGuest.String(),
 		"execution context used to select checks (OPERATOR_INFRA, TENANT_GUEST, OUT_OF_BAND)")
 	registerXidTimeFlags(fs)
+	fs.String("xid-cursor", "",
+		"read Xid journal entries after this journal cursor, the xid_cursor of an earlier verdict, up to --xid-to (optional; replaces --xid-from)")
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
@@ -364,6 +367,15 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	xidJournal, err := xidJournalFromFlags(fs)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
+		return exitError
+	}
+	xidSource, xidClaim := a.claimedXidSource()
+	if xidClaim < 0 {
+		xidSource = xidJournal
+	}
+	xidSource, xidCursor, err := xidCursorFromFlags(fs, xidSource)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
 		return exitError
@@ -388,7 +400,12 @@ func (a *App) runCommand(args []string, stdout, stderr io.Writer) int {
 
 	defer a.allowEmbeddedDCGM(cfg.dcgmEmbeddedAllowed(), stderr)()
 	request.audit = true
-	request.xidJournal = xidJournal
+	request.xidJournal, request.xidCursor = xidJournal, xidCursor
+	if xidClaim < 0 {
+		request.xidJournal = xidSource
+	} else if xidCursor != "" {
+		request.xidClaim = &boundedXidClaim{index: xidClaim, sensor: xidSource}
+	}
 	verdict, err := a.evaluateOnce(context.Background(), cfg, request)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", a.prog, err)
@@ -622,6 +639,39 @@ func xidJournalFromFlags(fs *flag.FlagSet) (collect.Sensor, error) {
 		return nil, fmt.Errorf("invalid --xid-from/--xid-to bounds: %w", err)
 	}
 	return sensor, nil
+}
+
+// xidCursorFromFlags scopes sensor to --xid-cursor when it is set, keeping
+// --xid-to as the end.
+func xidCursorFromFlags(fs *flag.FlagSet, sensor collect.Sensor) (collect.Sensor, string, error) {
+	var cursor string
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "xid-cursor" {
+			cursor, set = f.Value.String(), true
+		}
+	})
+	if !set {
+		return sensor, "", nil
+	}
+	if from := fs.Lookup("xid-from").Value.(*xidFromFlag); from.from != nil || len(from.gpuFrom) > 0 {
+		return nil, "", fmt.Errorf("--xid-cursor replaces --xid-from; pass only one")
+	}
+	if err := journal.ValidateCursor(cursor); err != nil {
+		return nil, "", fmt.Errorf("invalid --xid-cursor: %w", err)
+	}
+	withCursor, ok := sensor.(cursorXidSource)
+	if !ok || isNilCollectInput(sensor) {
+		return nil, "", fmt.Errorf("the configured Xid source does not support --xid-cursor")
+	}
+	scoped, err := withCursor.WithCursor(cursor, fs.Lookup("xid-to").Value.(*xidToFlag).to)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid --xid-cursor/--xid-to: %w", err)
+	}
+	if isNilCollectInput(scoped) {
+		return nil, "", fmt.Errorf("the configured Xid source returned no sensor for --xid-cursor")
+	}
+	return scoped, cursor, nil
 }
 
 // collectCommand runs only the sensors selected by checks listed in config.

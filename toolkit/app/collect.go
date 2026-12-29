@@ -75,6 +75,9 @@ type CollectAdapter interface {
 // must implement WithTimeBounds(from, to *time.Time) (collect.Sensor, error),
 // with bounds at microsecond precision and the window (from, to]. It must
 // return an independently configured sensor and support concurrent calls.
+// To accept a journal cursor in run or serve, it must likewise implement
+// WithCursor(cursor string, to *time.Time) (collect.Sensor, error). A verdict
+// names the cursor its scan ended at when it implements JournalCursor() string.
 // Each registered collect source has its own timeout budget.
 // Timeout blocking is keyed by sensor ID, not the underlying source. Shared
 // NVML/DCGM sources must prevent new calls while a timed-out call is running.

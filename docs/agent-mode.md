@@ -61,7 +61,7 @@ listener must be trusted.
 | Active diagnostics | Off | Set `include_active` to `true` in the request to enable eligible active checks |
 | `--execution-context` | `TENANT_GUEST` | Optional `execution_context` selects `OPERATOR_INFRA`, `TENANT_GUEST`, or `OUT_OF_BAND` |
 | `--config` | No overrides | Thresholds, disabled checks, collection timeout, and metrics are loaded once at startup |
-| `--xid-from`, `--xid-to` | Current boot's Xid history | Optional `xid_from` / `xid_to` replace the node-wide time bounds for one request |
+| `--xid-from`, `--xid-to` | Current boot's Xid history | Optional `xid_from` / `xid_to` replace the node-wide time bounds for one request; optional `xid_cursor` replaces the start |
 
 Omitted request fields inherit the service defaults. Overrides do not change
 later requests. Cadence is a nested window, Continuous ⊂ Prolog ⊂ Maintenance;
@@ -106,7 +106,35 @@ curl -X POST http://127.0.0.1:8080/verdict \
   -d '{"xid_from":"2026-11-26T10:00:00Z","xid_to":"2026-11-26T11:00:00.4Z"}'
 ```
 
-GET accepts all five request fields as query parameters, once each.
+A consumer that polls can keep its place with a journal cursor instead of
+times. A verdict's `xid_cursor` is the cursor of the last kernel entry
+the Xid read reached; send it back as the request's `xid_cursor` and the next
+read covers only the entries after it, up to `xid_to` when one is set. A read
+that stops at `xid_to` returns the cursor of the last entry at or before it, so
+the next read resumes there. When nothing new was read, the Xid read failed or
+timed out, or the verdict is `collection_source_busy`, the verdict returns the
+cursor passed in, so a consumer never moves past entries
+that were not read. Requests with `xid_from`, or with no Xid fields, return a
+cursor too, so a consumer can switch to cursors, for example after a reboot.
+`xid_cursor` is omitted when no cursor was passed in and the Xid read failed or
+found no entry, so keep using time bounds until a verdict carries one. The
+service keeps no cursor state between requests.
+
+The cursor replaces `xid_from`, including per-GPU `--xid-from` starts: a request
+with both fails, as does a cursor that is not in the form journalctl writes,
+with HTTP 400 or gRPC `INVALID_ARGUMENT`. A cursor from an earlier boot, or one
+whose entry the journal has rotated out, reads the current boot from the nearest
+entry. If a custom sensor supplies the Xid signals, it must implement
+`WithCursor(cursor string, to *time.Time) (collect.Sensor, error)`; otherwise a
+request with `xid_cursor` fails validation. Its verdicts name a new cursor only
+when it implements `JournalCursor() string`. In a query, percent-encode the
+cursor's `;` and `=` characters.
+
+```shell
+curl -G http://127.0.0.1:8080/verdict --data-urlencode "xid_cursor=$cursor"
+```
+
+GET accepts all seven request fields as query parameters, once each.
 POST accepts a JSON request body, without query overrides; `{}` and an empty
 body both use defaults. Unknown fields, malformed values, duplicate query
 parameters, and bodies larger than 1 MiB fail validation. Use the enum names
@@ -365,7 +393,7 @@ a handler that returns proto messages, keeping `agentkit/verdictserver` independ
 catalog and toolkit. `toolkit/verdictproto` is the conversion boundary; the
 catalog and raw collection packages acquire no dependency on it.
 
-The source of truth is the current `NodeVerdict` JSON schema **0.8**, including
+The source of truth is the current `NodeVerdict` JSON schema **0.9**, including
 ordered remediation actions. The proto package is `health.verdict.v1`; its major
 version identifies the wire API, while `schema_version` identifies the verdict
 content. Keep additive fields compatible within the wire API and never reuse

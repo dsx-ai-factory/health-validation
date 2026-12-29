@@ -7,17 +7,17 @@ The generated Go package is
 It is separate from the raw observation API in `collect/proto`.
 
 Each request evaluates one node. Optional request fields select the scheduling
-cadence, execution context, node identifier, and Xid time bounds (`xid_from` /
+cadence, execution context, node identifier, Xid time bounds (`xid_from` /
 `xid_to`, `google.protobuf.Timestamp` with at most microsecond precision, window
-`(from, to]`); omission uses the server's
-defaults. Set `include_active` to `true` to allow eligible active diagnostics
+`(from, to]`), and a journal cursor (`xid_cursor`) that replaces `xid_from`;
+omission uses the server's defaults. Set `include_active` to `true` to allow eligible active diagnostics
 for that request. All verdict severities are successful responses. An inability to
 produce a verdict is a transport error. HTTP clients use `GET /verdict` with
 optional query parameters or `POST /verdict` with an `EvaluateRequest` JSON body.
 See [agent operation](../docs/agent-mode.md) for request examples and error codes.
 
 The fields follow the current catalog
-[`NodeVerdict` schema](../catalog/health/node-verdict.schema.json), version **0.8**.
+[`NodeVerdict` schema](../catalog/health/node-verdict.schema.json), version **0.9**.
 `schema_version` describes the verdict JSON contract; the `v1` protobuf namespace
 versions the RPC and field-number contract. Clients must check `schema_version`
 before acting. Preserve protobuf field numbers on additive changes; reserve

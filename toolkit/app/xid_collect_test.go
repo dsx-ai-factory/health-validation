@@ -241,3 +241,60 @@ func TestWithCollectRejectsPartialXidClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCommandXidCursorFlag(t *testing.T) {
+	cursor := "s=0123456789abcdef0123456789abcdef;i=1a2b;b=fedcba9876543210fedcba9876543210;m=5f5e100;t=63a1b2c3d4e5f;x=9a8b7c6d5e4f3a2b"
+	for name, tc := range map[string]struct {
+		stderr string
+		args   []string
+	}{
+		"with --xid-from":         {args: []string{"--xid-cursor", cursor, "--xid-from", "100"}, stderr: "--xid-cursor replaces --xid-from"},
+		"with a per-GPU start":    {args: []string{"--xid-cursor", cursor, "--xid-from", "0000:01:00=100"}, stderr: "--xid-cursor replaces --xid-from"},
+		"malformed":               {args: []string{"--xid-cursor", "c1"}, stderr: "invalid --xid-cursor"},
+		"empty":                   {args: []string{"--xid-cursor="}, stderr: "invalid --xid-cursor"},
+		"--xid-to not after zero": {args: []string{"--xid-cursor", cursor, "--xid-to", "0"}, stderr: "end time must be a positive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			a := testApp()
+			a.WithCollect(xidAppSensor{calls: &calls, obs: []*observation.Observation{xidAppMarker()}}, xidsignals.All().IDs()...)
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"run", "--node-id", testNodeID}, tc.args...)
+			if code := a.Run(args, &stdout, &stderr); code != exitError || stdout.Len() != 0 {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.stderr) || calls != 0 {
+				t.Fatalf("stderr=%q calls=%d, want %q before collection", stderr.String(), calls, tc.stderr)
+			}
+		})
+	}
+
+	run := func(source collect.Sensor, args ...string) (int, string, string) {
+		a := testApp().WithCollect(source, xidsignals.All().IDs()...)
+		var stdout, stderr bytes.Buffer
+		code := a.Run(append([]string{"run", "--node-id", testNodeID}, args...), &stdout, &stderr)
+		var verdict health.NodeVerdict
+		if stdout.Len() > 0 {
+			if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return code, verdict.XidCursor, stderr.String()
+	}
+
+	calls := 0
+	code, _, stderr := run(xidAppSensor{calls: &calls}, "--xid-cursor", cursor)
+	if code != exitError || calls != 0 || !strings.Contains(stderr, "does not support --xid-cursor") {
+		t.Fatalf("claimed source without cursor support: exit=%d calls=%d stderr=%q", code, calls, stderr)
+	}
+
+	source := newCursorXidSensor(journalCursorAt(2))
+	code, got, stderr := run(source, "--xid-cursor", cursor)
+	if code != exitOK || *source.started != cursor || got != source.next {
+		t.Fatalf("exit=%d started after %q, xid_cursor=%q, want %q; stderr=%q", code, *source.started, got, source.next, stderr)
+	}
+	code, got, stderr = run(source)
+	if code != exitOK || *source.started != "" || got != source.next {
+		t.Fatalf("without a cursor: exit=%d started after %q, xid_cursor=%q; stderr=%q", code, *source.started, got, stderr)
+	}
+}

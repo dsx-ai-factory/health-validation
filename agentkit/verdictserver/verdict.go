@@ -423,7 +423,7 @@ func urlQuery(request *http.Request) (map[string]any, error) {
 			return nil, fmt.Errorf("request parameter %q must occur once", name)
 		}
 		switch name {
-		case "cadence", "execution_context", "node_id", "xid_from", "xid_to":
+		case "cadence", "execution_context", "node_id", "xid_from", "xid_to", "xid_cursor":
 			values[name] = entries[0]
 		case "include_active":
 			switch entries[0] {

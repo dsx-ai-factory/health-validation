@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -742,4 +743,164 @@ func TestWithTimeBoundsPreservesDefaultsAndGPUOverrides(t *testing.T) {
 	require.Equal(t, 2, count, "GPU-specific start must retain the older event")
 	_, err = base.WithTimeBounds(nil, unixAt(100))
 	require.Error(t, err, "upper bound must exceed inherited global and GPU starts")
+}
+
+const startCursor = "s=0123456789abcdef0123456789abcdef;i=1a2b;b=fedcba9876543210fedcba9876543210;m=5f5e100;t=63a1b2c3d4e5f;x=9a8b7c6d5e4f3a2b"
+
+// recording returns stdout for every read and records each read's arguments.
+func recording(stdout string, args *[][]string) journal.Runner {
+	return func(_ context.Context, got []string, out, _ io.Writer) error {
+		*args = append(*args, got)
+		_, _ = io.WriteString(out, stdout)
+		return nil
+	}
+}
+
+func measureSensor(t *testing.T, s collect.Sensor) *observation.ObservationBatch {
+	t.Helper()
+	cycle, err := collect.NewCycle("cycle-1", scanTime)
+	require.NoError(t, err)
+	batch, err := s.Measure(context.Background(), collect.WithCycle(cycle))
+	require.NoError(t, err)
+	require.NoError(t, observation.ValidateBatch(batch))
+	return batch
+}
+
+func codes(t *testing.T, batch *observation.ObservationBatch) []string {
+	t.Helper()
+	var cursors []string
+	for _, o := range batch.GetObservations() {
+		if o.GetSignalId() == xidsignals.Code.ID() {
+			cursors = append(cursors, o.GetTarget().GetJournalEntry().GetCursor())
+		}
+	}
+	return cursors
+}
+
+func TestCursorScan(t *testing.T) {
+	xid := "NVRM: Xid (PCI:0000:01:00): 79"
+	for _, tt := range []struct {
+		to         *time.Time
+		name       string
+		stdout     string
+		wantCursor string
+		wantCodes  []string
+	}{
+		{
+			name: "reads after the cursor and returns the last entry's",
+			stdout: entryLine(startCursor, time.Unix(100, 0), xid) +
+				entryLine("c2", time.Unix(150, 0), xid) +
+				entryLine("c3", time.Unix(160, 0), "usb 1-1: new device"),
+			wantCodes:  []string{"c2"},
+			wantCursor: "c3",
+		},
+		{
+			name: "stops at the first entry after to",
+			to:   unixAt(200),
+			stdout: entryLine(startCursor, time.Unix(100, 0), xid) +
+				entryLine("c2", time.Unix(150, 0), xid) +
+				entryLine("c3", time.Unix(200, 0), xid) +
+				entryLine("c4", time.Unix(200, 1000), xid) +
+				entryLine("c5", time.Unix(199, 0), xid),
+			wantCodes:  []string{"c2", "c3"},
+			wantCursor: "c3",
+		},
+		{
+			name:       "nothing after the cursor keeps it",
+			stdout:     entryLine(startCursor, time.Unix(100, 0), xid),
+			wantCursor: startCursor,
+		},
+		{
+			name:       "everything after to keeps the cursor",
+			to:         unixAt(200),
+			stdout:     entryLine(startCursor, time.Unix(100, 0), xid) + entryLine("c2", time.Unix(250, 0), xid),
+			wantCursor: startCursor,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var args [][]string
+			base, err := NewWithTimeRanges(journal.New(recording(tt.stdout, &args)), nil, tt.to, nil)
+			require.NoError(t, err)
+			s, err := base.(*sensor).WithCursor(startCursor, nil)
+			require.NoError(t, err)
+			batch := measureSensor(t, s)
+			require.Equal(t, tt.wantCodes, codes(t, batch))
+			require.Equal(t, tt.wantCursor, s.(*sensor).JournalCursor())
+			require.Contains(t, args[0], "--cursor="+startCursor)
+			require.NotContains(t, strings.Join(args[0], " "), "--since")
+			require.Empty(t, base.(*sensor).JournalCursor(), "the source sensor keeps no cursor of its own")
+			window := keyed(t, batch)[xidsignals.ScanWindow.ID()+"|"].GetValue().GetStringValue()
+			require.True(t, strings.HasPrefix(window, "boot after cursor"), window)
+		})
+	}
+}
+
+func TestCursorScanFailureReportsNoCursor(t *testing.T) {
+	base, err := NewWithTimeRanges(journal.New(failing("", "", fs.ErrPermission)), nil, nil, nil)
+	require.NoError(t, err)
+	s, err := base.(*sensor).WithCursor(startCursor, nil)
+	require.NoError(t, err)
+	batch := measureSensor(t, s)
+	requireScanFailure(t, batch, len(xidsignals.All()), observation.CollectionErrorCategoryPermissionDenied)
+	require.Empty(t, s.(*sensor).JournalCursor())
+}
+
+// A time-window scan also names a cursor, so a consumer can switch from
+// windows to cursors, for example after a reboot.
+func TestTimeWindowScanReportsCursor(t *testing.T) {
+	xid := "NVRM: Xid (PCI:0000:01:00): 79"
+	stdout := entryLine("c1", time.Unix(150, 0), xid) +
+		entryLine("c2", time.Unix(250, 0), xid) +
+		entryLine("c3", time.Unix(180, 0), xid)
+
+	bounded, err := NewWithTimeRanges(journal.New(lines(stdout)), unixAt(100), unixAt(200), nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1", "c3"}, codes(t, measureSensor(t, bounded)), "a window still reads past a later-stamped entry")
+	require.Equal(t, "c1", bounded.(*sensor).JournalCursor(), "the cursor stays before the first entry after to")
+
+	perGPU, err := NewWithTimeRanges(journal.New(lines(stdout)), nil, nil, gpuStarts(map[string]int64{"0000:01:00": 100}))
+	require.NoError(t, err)
+	measureSensor(t, perGPU)
+	require.Equal(t, "c3", perGPU.(*sensor).JournalCursor())
+
+	whole := New(journal.New(lines(stdout)))
+	measureSensor(t, whole)
+	require.Equal(t, "c3", whole.(*sensor).JournalCursor())
+
+	empty, err := NewWithTimeRanges(journal.New(func(_ context.Context, args []string, out, _ io.Writer) error {
+		if slices.Contains(args, "-n") {
+			_, _ = io.WriteString(out, entryLine("probe", time.Unix(50, 0), "boot"))
+		}
+		return nil
+	}), unixAt(100), nil, nil)
+	require.NoError(t, err)
+	measureSensor(t, empty)
+	require.Empty(t, empty.(*sensor).JournalCursor(), "an empty window names no entry")
+}
+
+func TestWithCursor(t *testing.T) {
+	base, err := NewWithTimeRanges(journal.New(lines("")), unixAt(100), unixAt(400), gpuStarts(map[string]int64{"0008:06:00": 100}))
+	require.NoError(t, err)
+
+	inherited, err := base.(*sensor).WithCursor(startCursor, nil)
+	require.NoError(t, err)
+	ranges := inherited.(*sensor).ranges
+	require.Nil(t, ranges.from, "the cursor replaces the node-wide start")
+	require.Empty(t, ranges.gpuFrom, "the cursor replaces per-GPU starts")
+	require.Equal(t, time.Unix(400, 0), *ranges.to)
+	require.Equal(t, startCursor, ranges.cursor)
+	require.Empty(t, base.(*sensor).ranges.cursor)
+
+	ended, err := base.(*sensor).WithCursor(startCursor, unixAt(300))
+	require.NoError(t, err)
+	require.Equal(t, time.Unix(300, 0), *ended.(*sensor).ranges.to)
+
+	_, err = base.(*sensor).WithCursor("s=1", nil)
+	require.ErrorIs(t, err, journal.ErrInvalidCursor)
+	_, err = base.(*sensor).WithCursor(startCursor, &time.Time{})
+	require.Error(t, err, "end time must be positive")
+
+	rebounded, err := inherited.(*sensor).WithTimeBounds(unixAt(150), nil)
+	require.NoError(t, err)
+	require.Empty(t, rebounded.(*sensor).ranges.cursor, "time bounds replace a cursor")
 }
