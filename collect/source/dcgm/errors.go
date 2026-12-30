@@ -6,6 +6,8 @@ package dcgm
 import (
 	"context"
 	"errors"
+	"strings"
+	"syscall"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
 	"github.com/dsx-ai-factory/health-validation/collect/observation"
@@ -58,6 +60,11 @@ func collectionError(err error) observation.CollectionError {
 		category = observation.CollectionErrorCategoryTimeout
 	case errors.Is(err, collect.ErrCollectionCanceled), errors.Is(err, context.Canceled), errors.Is(err, ErrInUse),
 		errors.Is(err, errClosed):
+		category = observation.CollectionErrorCategoryUnavailable
+	case errors.Is(err, syscall.ECONNREFUSED):
+		category = observation.CollectionErrorCategoryUnavailable
+	case strings.HasPrefix(err.Error(), "error connecting to nv-hostengine:"):
+		// go-dcgm formats this error without wrapping the underlying cause.
 		category = observation.CollectionErrorCategoryUnavailable
 	default:
 		if failure != nil {

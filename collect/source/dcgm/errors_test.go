@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"syscall"
 	"testing"
 
 	"github.com/dsx-ai-factory/health-validation/collect"
@@ -78,6 +80,20 @@ func TestCollectionError(t *testing.T) {
 			name:         "unknown source error",
 			err:          errors.New("unknown DCGM failure"),
 			wantCategory: observation.CollectionErrorCategorySourceError,
+		},
+		{
+			name: "hostengine connection refused",
+			err: &net.OpError{
+				Op:  "dial",
+				Net: "tcp",
+				Err: syscall.ECONNREFUSED,
+			},
+			wantCategory: observation.CollectionErrorCategoryUnavailable,
+		},
+		{
+			name:         "hostengine connection error without wrapped cause",
+			err:          errors.New("error connecting to nv-hostengine: Host engine connection invalid/disconnected"),
+			wantCategory: observation.CollectionErrorCategoryUnavailable,
 		},
 	}
 
