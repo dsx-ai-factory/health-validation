@@ -5,6 +5,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixes
+
+- DCGM hostengine connection failures now report `UNAVAILABLE` instead of
+  `SOURCE_ERROR`, including go-dcgm errors that do not wrap the underlying
+  cause. ([#481](https://github.com/dsx-ai-factory/health-validation/pull/481))
+
 ## [v0.4.0] - 2026-12-09
 
 Covers everything since `catalog/v0.3.2` and `toolkit/v0.3.2`. Build, CI,
